@@ -17,7 +17,10 @@
 <br/>
 <p align="center">
 
-<a href="https://github.com/jinkun1998/another.Music/releases">
+<a href="https://github.com/jinkun1998/another.Music/releases/latest">
+    <img src="https://img.shields.io/github/v/release/jinkun1998/another.Music?include_prereleases&color=2997ff&style=for-the-badge" alt="Latest Release" height="28">
+</a>
+  <a href="https://github.com/jinkun1998/another.Music/releases">
     <img src="https://shieldcn.dev/github/downloads/jinkun1998/another.Music.svg?mode=dark&radius=999&font=geist&split=true&height=28&fontSize=13&labelColor=1e1e2e&labelTextColor=ffffff&color=313244&valueColor=ffffff&logoColor=fab387" alt="Downloads">
 </a>
   <a href="https://github.com/jinkun1998/another.Music/stargazers">
