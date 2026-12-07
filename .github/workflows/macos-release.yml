@@ -24,11 +24,6 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
-      - name: Set up Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '16.2'
-
       - name: Get version from tag
         run: |
           if [ -n "$TAG" ]; then
