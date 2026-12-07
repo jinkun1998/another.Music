@@ -91,6 +91,7 @@ import SwiftUI
                         .background(isActive ? Color.white.opacity(0.07) : Color.clear)
                         .contentShape(Rectangle())
                         .onTapGesture { player.playAt(index: idx) }
+                        .songContextMenu(for: song)
                     }
                 }
             }

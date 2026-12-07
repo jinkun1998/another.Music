@@ -28,6 +28,7 @@ import SwiftUI
                     MiniPlayerTrackInfo(track: track, incomingTrack: incomingTrack)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: onExpandPlayer)
+                        .songContextMenu(for: track)
 
                     // Transport controls
                     HStack(spacing: 4) {

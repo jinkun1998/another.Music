@@ -33,6 +33,9 @@ import AppKit
             )
             .onAppear {
                 AnotherMusicIPCService.shared.start()
+                if YouTubeAuthManager.shared.isSignedIn {
+                    Task { await YouTubeAuthManager.shared.syncYouTubeLibrary() }
+                }
             }
             .onOpenURL { url in
                 AnotherMusicIPCService.shared.handleURL(url)
@@ -93,6 +96,7 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
     @State private var selectedTab: String = "Home"
     @State private var isPlayerExpanded: Bool = false
     @State private var collection: SongItem?
+    @State private var shareCardPayload: SongSharePayload? = nil
 
     private func handle(_ song: SongItem, _ queue: [SongItem]) {
         if song.kind == .song {
@@ -208,10 +212,18 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onReceive(NotificationCenter.default.publisher(for: .gotoSearch)) { _ in selectedTab = "Search" }
+                .onReceive(NotificationCenter.default.publisher(for: .openSongShareCard)) { note in
+                    if let song = note.object as? SongItem {
+                        shareCardPayload = SongSharePayload(song: song)
+                    }
+                }
+            }
+            .sheet(item: $shareCardPayload) { payload in
+                SongShareCardSheet(payload: payload)
             }
             .overlay {
                 if let c = collection {
-                    AlbumDetailView(item: c, onPlay: { s, q in player.play(song: s, newQueue: q) }, onClose: { collection = nil })
+                    AlbumDetailView(item: c, onPlay: { s, q in player.play(song: s, newQueue: q, isCollectionContext: true) }, onClose: { collection = nil })
                         .transition(.opacity)
                 }
             }

@@ -80,6 +80,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     private var originalQueue: [SongItem] = []
 
     @Published public var currentTrack: SongItem?
+    @Published public private(set) var currentStreamInfo: StreamFormatInfo? = nil
     @Published public var isPlaying: Bool = false
     public private(set) var progress: Double = 0.0
     public private(set) var positionSec: Double = 0.0
@@ -89,7 +90,14 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     @Published public var currentIndex: Int = -1
     @Published public var isShuffle: Bool = false
     @Published public var repeatMode: RepeatMode = .off
-    @Published public var isAutoplay: Bool = true
+    @Published public var isAutoplay: Bool = true {
+        didSet { UserDefaults.standard.set(isAutoplay, forKey: "autoplayEnabled") }
+    }
+    @Published public var dynamicUpNextEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(dynamicUpNextEnabled, forKey: "dynamicUpNextEnabled") }
+    }
+    private var recentNextBySeed: [String: [String]] = [:]
+    private var sessionSuggestedIds: [String] = []
     @Published public var sleepTimerOption: SleepTimerOption = .off
     @Published public var sleepTimerRemainingSec: Int = 0
     private var sleepTimer: Timer?
@@ -128,11 +136,11 @@ public final class AudioPlayerService: NSObject, ObservableObject {
 
     // Dual-Deck Crossmix Engine (Phase 2 AutoMix)
     private var secondaryPlayer: AVPlayer?
-    private var preloadedTrack: (song: SongItem, item: AVPlayerItem, durSec: Double)?
+    private var preloadedTrack: (song: SongItem, item: AVPlayerItem, durSec: Double, streamInfo: StreamFormatInfo)?
     private var preloadTask: Task<Void, Never>?
     private var crossmixTimer: Timer?
     private var crossmixDurationTarget: Double = 0
-    private var crossmixPreloaded: (song: SongItem, item: AVPlayerItem, durSec: Double)?
+    private var crossmixPreloaded: (song: SongItem, item: AVPlayerItem, durSec: Double, streamInfo: StreamFormatInfo)?
 
     // Play & Skip tracking (Listening Signals)
     private var activeListenedSec: Double = 0.0
@@ -194,6 +202,11 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
         self.isEqEnabled = UserDefaults.standard.bool(forKey: "eqEnabled")
         super.init()
+        self.isAutoplay = UserDefaults.standard.object(forKey: "autoplayEnabled") as? Bool ?? true
+        self.dynamicUpNextEnabled = UserDefaults.standard.object(forKey: "dynamicUpNextEnabled") as? Bool ?? true
+        if let v = UserDefaults.standard.object(forKey: "playerVolume") as? NSNumber {
+            self.volume = min(max(v.floatValue, 0), 1)
+        }
         setupRemoteCommands()
         restoreLastTrack()
     }
@@ -251,8 +264,12 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         updateNowPlaying()
     }
 
-    public func play(song: SongItem, newQueue: [SongItem] = [], resumeAt: Double? = nil) {
+    public func play(song: SongItem, newQueue: [SongItem] = [], resumeAt: Double? = nil, isCollectionContext: Bool = false) {
         guard song.kind == .song else { return }
+        var newQueue = newQueue
+        if !newQueue.isEmpty && !isCollectionContext && dynamicUpNextEnabled && isAutoplay {
+            newQueue = [song]
+        }
         if self.currentTrack?.id != song.id {
             handleTrackDeparture()
         }
@@ -312,10 +329,11 @@ public final class AudioPlayerService: NSObject, ObservableObject {
 
         resolveTask?.cancel()
         resolveTask = Task {
-            let resolved = await InnerTubeService.shared.resolveStream(videoId: song.id)
+            let resolved = await InnerTubeService.shared.resolveStreamDetailed(videoId: song.id)
             guard !Task.isCancelled else { return }
             guard let stream = resolved else {
                 // ponytail: skip unplayable track; stops when queue ends
+                self.currentStreamInfo = nil
                 self.isPlaying = false
                 if self.currentIndex + 1 < self.queue.count { self.next(autoAdvance: true) }
                 return
@@ -326,7 +344,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             }
 
             guard let url = URL(string: stream.url) else { return }
-            self.startPlayback(url: url)
+            self.startPlayback(url: url, streamInfo: stream)
         }
     }
 
@@ -405,24 +423,103 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     private func loadRadio(seed: SongItem) {
         radioTask?.cancel()
         radioTask = Task {
-            let history = LibraryStore.shared.history
-            let liked = LibraryStore.shared.likedSongs
-            let existingIds = Set(self.queue.map(\.id))
-            let avoidSongIds = LibraryStore.shared.avoidSongIds()
-            let avoidArtists = LibraryStore.shared.avoidArtists()
-            let recommended = await InnerTubeService.shared.fetchSmartQueueRecommendations(
-                current: seed,
-                history: history,
-                liked: liked,
-                existingQueueIds: existingIds,
-                avoidSongIds: avoidSongIds,
-                avoidArtists: avoidArtists
-            )
+            let recommended = await self.fetchRecommendations(seed: seed)
             guard !Task.isCancelled else { return }
             let newTracks = recommended.filter { r in !self.queue.contains(where: { $0.id == r.id }) }
             guard !newTracks.isEmpty else { return }
+            self.recordSuggestions(newTracks, seed: seed)
             self.queue.append(contentsOf: newTracks)
             self.originalQueue.append(contentsOf: newTracks)
+        }
+    }
+
+    private func fetchRecommendations(seed: SongItem) async -> [SongItem] {
+        let store = LibraryStore.shared
+        return await InnerTubeService.shared.fetchSmartQueueRecommendations(
+            current: seed,
+            history: store.history,
+            liked: store.likedSongs,
+            playStats: store.playStats,
+            youtubeHistory: store.youtubeHistory,
+            existingQueueIds: Set(self.queue.map(\.id)),
+            avoidSongIds: store.avoidSongIds(),
+            avoidArtists: store.avoidArtists(),
+            recentlySuggestedIds: Set(sessionSuggestedIds),
+            previousNextIdsForSeed: Set(recentNextBySeed[seed.id] ?? [])
+        )
+    }
+
+    private func recordSuggestions(_ tracks: [SongItem], seed: SongItem) {
+        if let first = tracks.first {
+            var list = recentNextBySeed[seed.id] ?? []
+            list.append(first.id)
+            if list.count > 6 { list.removeFirst(list.count - 6) }
+            recentNextBySeed[seed.id] = list
+        }
+        sessionSuggestedIds.append(contentsOf: tracks.prefix(5).map(\.id))
+        if sessionSuggestedIds.count > 60 { sessionSuggestedIds.removeFirst(sessionSuggestedIds.count - 60) }
+    }
+
+    public func playNext(_ song: SongItem) {
+        guard song.kind == .song else { return }
+        guard !queue.isEmpty, currentTrack != nil else {
+            play(song: song, newQueue: [song], isCollectionContext: true)
+            return
+        }
+        queue.removeAll(where: { $0.id == song.id && $0.id != currentTrack?.id })
+        originalQueue.removeAll(where: { $0.id == song.id && $0.id != currentTrack?.id })
+        let curIdx = queue.firstIndex(where: { $0.id == currentTrack?.id }) ?? currentIndex
+        currentIndex = curIdx
+        queue.insert(song, at: min(curIdx + 1, queue.count))
+        originalQueue.append(song)
+    }
+
+    public func appendToQueue(_ song: SongItem) {
+        guard song.kind == .song else { return }
+        guard !queue.isEmpty, currentTrack != nil else {
+            play(song: song, newQueue: [song], isCollectionContext: true)
+            return
+        }
+        if !queue.contains(where: { $0.id == song.id }) {
+            queue.append(song)
+            originalQueue.append(song)
+        }
+    }
+
+    public func purgeBlockedFromQueue() {
+        let store = LibraryStore.shared
+        let songIds = store.avoidSongIds()
+        let artists = store.avoidArtists()
+        let blocked: (SongItem) -> Bool = { store.isBlocked($0, avoidSongIds: songIds, avoidArtists: artists) }
+        let currentBlocked = currentTrack.map(blocked) ?? false
+        let curId = currentTrack?.id
+
+        queue.removeAll(where: { blocked($0) && $0.id != curId })
+        originalQueue.removeAll(where: { blocked($0) && $0.id != curId })
+
+        guard currentBlocked, let cur = currentTrack else {
+            if let curId { currentIndex = queue.firstIndex(where: { $0.id == curId }) ?? currentIndex }
+            return
+        }
+        let oldIdx = queue.firstIndex(where: { $0.id == cur.id }) ?? currentIndex
+        queue.removeAll(where: { $0.id == cur.id })
+        originalQueue.removeAll(where: { $0.id == cur.id })
+        cancelCrossmix()
+        cancelPauseFade()
+
+        if !queue.isEmpty {
+            let idx = min(max(oldIdx, 0), queue.count - 1)
+            currentIndex = idx
+            play(song: queue[idx])
+        } else if isAutoplay, let seed = store.usualListens(limit: 5).first(where: { $0.id != cur.id }) {
+            play(song: seed, newQueue: [seed], isCollectionContext: false)
+        } else {
+            player?.pause()
+            player = nil
+            currentTrack = nil
+            currentIndex = -1
+            isPlaying = false
+            updateNowPlaying()
         }
     }
 
@@ -470,7 +567,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
     }
 
-    private func startPlayback(url: URL) {
+    private func startPlayback(url: URL, streamInfo: StreamFormatInfo) {
         if let token = timeObserverToken {
             player?.removeTimeObserver(token)
             timeObserverToken = nil
@@ -489,6 +586,10 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .timeDomain
+
+        self.currentStreamInfo = streamInfo
+        LiveAudioAnalyzer.shared.resetTrackStats()
+        LiveAudioAnalyzer.shared.attachTap(to: item)
 
         let newPlayer = AVPlayer(playerItem: item)
         newPlayer.automaticallyWaitsToMinimizeStalling = false
@@ -654,7 +755,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         let nextSong = queue[nextIdx]
         if let thumb = nextSong.thumbnail { ImageCache.shared.preload(urlString: thumb) }
         preloadTask = Task {
-            let res = await InnerTubeService.shared.resolveStream(videoId: nextSong.id)
+            let res = await InnerTubeService.shared.resolveStreamDetailed(videoId: nextSong.id)
             guard !Task.isCancelled, let stream = res, let url = URL(string: stream.url) else {
                 self.preloadTask = nil
                 return
@@ -668,7 +769,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             sec.automaticallyWaitsToMinimizeStalling = false
             sec.volume = 0
             // sec.preroll removed
-            let pre = (song: nextSong, item: item, durSec: dur)
+            let pre = (song: nextSong, item: item, durSec: dur, streamInfo: stream)
             self.secondaryPlayer = sec
             self.preloadedTrack = pre
             self.preloadTask = nil
@@ -737,7 +838,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
     }
 
-    private func startCrossmix(to pre: (song: SongItem, item: AVPlayerItem, durSec: Double), duration: Double) {
+    private func startCrossmix(to pre: (song: SongItem, item: AVPlayerItem, durSec: Double, streamInfo: StreamFormatInfo), duration: Double) {
         guard !isTransitioning, let sec = secondaryPlayer else { return }
         isTransitioning = true
         transitionProgress = 0.0
@@ -802,7 +903,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
     }
 
-    private func finishCrossmix(to pre: (song: SongItem, item: AVPlayerItem, durSec: Double), overlapSec: Double) {
+    private func finishCrossmix(to pre: (song: SongItem, item: AVPlayerItem, durSec: Double, streamInfo: StreamFormatInfo), overlapSec: Double) {
         let old = player
         old?.pause()
         old?.rate = 1.0
@@ -836,6 +937,9 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         statusObservation = nil
 
         let newItem = pre.item
+        self.currentStreamInfo = pre.streamInfo
+        LiveAudioAnalyzer.shared.resetTrackStats()
+        LiveAudioAnalyzer.shared.attachTap(to: newItem)
         attachObservers(to: newPlayer, item: newItem)
 
         if self.currentTrack?.id != pre.song.id {
@@ -1062,6 +1166,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     public func setVolume(_ vol: Float) {
         let clamped = min(max(vol, 0.0), 1.0)
         self.volume = clamped
+        UserDefaults.standard.set(clamped, forKey: "playerVolume")
         if pauseFadeTimer == nil {
             self.player?.volume = clamped
             self.secondaryPlayer?.volume = clamped
@@ -1082,21 +1187,10 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             play(song: queue[0])
         } else if isAutoplay, let current = currentTrack {
             Task {
-                let history = LibraryStore.shared.history
-                let liked = LibraryStore.shared.likedSongs
-                let existingIds = Set(self.queue.map(\.id))
-                let avoidSongIds = LibraryStore.shared.avoidSongIds()
-                let avoidArtists = LibraryStore.shared.avoidArtists()
-                let recommended = await InnerTubeService.shared.fetchSmartQueueRecommendations(
-                    current: current,
-                    history: history,
-                    liked: liked,
-                    existingQueueIds: existingIds,
-                    avoidSongIds: avoidSongIds,
-                    avoidArtists: avoidArtists
-                )
+                let recommended = await self.fetchRecommendations(seed: current)
                 let newTracks = recommended.filter { r in !self.queue.contains(where: { $0.id == r.id }) }
                 if !newTracks.isEmpty {
+                    self.recordSuggestions(newTracks, seed: current)
                     self.queue.append(contentsOf: newTracks)
                     self.originalQueue.append(contentsOf: newTracks)
                     self.next(autoAdvance: autoAdvance)

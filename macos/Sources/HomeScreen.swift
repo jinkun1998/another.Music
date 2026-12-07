@@ -10,6 +10,7 @@ public struct HomeScreen: View {
     @State private var isLoading: Bool = true
     @State private var heroCards: [HeroCardModel] = []
     @State private var gachaCandidates: [SongItem] = []
+    @State private var showingRecapSheet: Bool = false
 
     public init(
         onPlay: @escaping (SongItem, [SongItem]) -> Void,
@@ -30,7 +31,7 @@ public struct HomeScreen: View {
                     LazyVStack(alignment: .leading, spacing: 28) {
                         TimelineView(.everyMinute) { context in
                             let hour = Calendar.current.component(.hour, from: context.date)
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            HStack(alignment: .center, spacing: 12) {
                                 Text(timeGreeting(hour: hour, name: library.username))
                                     .font(.system(size: 36, weight: .bold, design: .rounded))
                                     .tracking(-0.8)
@@ -41,6 +42,29 @@ public struct HomeScreen: View {
                                             endPoint: .bottomTrailing
                                         )
                                     )
+
+                                Spacer()
+
+                                if !library.history.isEmpty || !library.likedSongs.isEmpty || !library.youtubeHistory.isEmpty {
+                                    Button(action: {
+                                        AppHaptics.alignment()
+                                        showingRecapSheet = true
+                                    }) {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "sparkles")
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                            Text("Rewrap")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                        }
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 7)
+                                        .background(Color.white.opacity(0.10))
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                                    }
+                                    .buttonStyle(AppleMusicPressButtonStyle(pressedScale: 0.94))
+                                }
                             }
                             .padding(.horizontal, 36)
                         }
@@ -120,24 +144,64 @@ public struct HomeScreen: View {
         .onChange(of: library.likedSongs.count) { _, _ in
             refreshHeroCards()
         }
-        .task {
-            let res = await InnerTubeService.shared.fetchHome(
-                history: LibraryStore.shared.history,
-                liked: LibraryStore.shared.likedSongs,
-                avoidSongIds: LibraryStore.shared.avoidSongIds(),
-                avoidArtists: LibraryStore.shared.avoidArtists()
-            )
-            self.sections = res
-            self.isLoading = false
-            self.refreshHeroCards()
+        .onChange(of: library.youtubeHistory.count) { _, _ in
+            refreshHeroCards()
         }
+        .onChange(of: library.blockedArtists) { _, _ in
+            filterBlockedFromSections()
+        }
+        .onChange(of: library.blockedSongIds) { _, _ in
+            filterBlockedFromSections()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .youtubeLibraryDidSync)) { _ in
+            Task { await loadHome() }
+        }
+        .task {
+            await loadHome()
+        }
+        .sheet(isPresented: $showingRecapSheet) {
+            RecapStorySheet(onPlay: onPlay)
+        }
+    }
+
+    private func loadHome() async {
+        let res = await InnerTubeService.shared.fetchHome(
+            history: library.history,
+            liked: library.likedSongs,
+            playStats: library.playStats,
+            youtubeHistory: library.youtubeHistory,
+            avoidSongIds: library.avoidSongIds(),
+            avoidArtists: library.avoidArtists()
+        )
+        self.sections = res
+        self.isLoading = false
+        self.refreshHeroCards()
+    }
+
+    private func filterBlockedFromSections() {
+        let ids = library.avoidSongIds()
+        let artists = library.avoidArtists()
+        sections = sections.compactMap { sec in
+            let items = sec.items.filter { item in
+                !ids.contains(item.id) &&
+                !LibraryStore.isArtistBlocked(item.kind == .artist ? item.title : item.artist, avoidArtists: artists)
+            }
+            return items.isEmpty ? nil : HomeSection(id: sec.id, title: sec.title, label: sec.label, items: items, isTrackGrid: sec.isTrackGrid)
+        }
+        refreshHeroCards()
     }
 
     private func refreshHeroCards() {
         let avoidSongIds = library.avoidSongIds()
         let avoidArtists = library.avoidArtists()
+        let usual = library.usualListens(limit: 30)
+        var seenIds = Set(usual.map(\.id))
+        var combinedHistory = usual
+        for item in library.history where seenIds.insert(item.id).inserted {
+            combinedHistory.append(item)
+        }
         self.heroCards = buildHeroCards(
-            history: library.history,
+            history: combinedHistory,
             liked: library.likedSongs,
             sections: sections,
             currentTrack: player.currentTrack,
@@ -146,7 +210,7 @@ public struct HomeScreen: View {
             avoidArtists: avoidArtists
         )
         self.gachaCandidates = buildGachaCandidates(
-            history: library.history,
+            history: combinedHistory,
             liked: library.likedSongs,
             sections: sections,
             avoidSongIds: avoidSongIds,
@@ -215,20 +279,7 @@ public struct TrackRow: View {
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .onTapGesture(perform: onPlay)
-        .contextMenu {
-            Button(LibraryStore.shared.isLiked(song) ? "Unlike" : "Like") {
-                LibraryStore.shared.toggleLike(song)
-            }
-            Divider()
-            Button("Don't recommend this song") {
-                LibraryStore.shared.blockSong(id: song.id)
-            }
-            if !song.artist.isEmpty && song.artist != "YouTube Music" {
-                Button("Don't recommend \(song.artist)") {
-                    LibraryStore.shared.blockArtist(song.artist)
-                }
-            }
-        }
+        .songContextMenu(for: song)
     }
 }
 
@@ -265,21 +316,6 @@ private struct SongCard: View {
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onPlay)
-        .contextMenu {
-            if item.kind == .song {
-                Button(LibraryStore.shared.isLiked(item) ? "Unlike" : "Like") {
-                    LibraryStore.shared.toggleLike(item)
-                }
-                Divider()
-                Button("Don't recommend this song") {
-                    LibraryStore.shared.blockSong(id: item.id)
-                }
-                if !item.artist.isEmpty && item.artist != "YouTube Music" {
-                    Button("Don't recommend \(item.artist)") {
-                        LibraryStore.shared.blockArtist(item.artist)
-                    }
-                }
-            }
-        }
+        .songContextMenu(for: item, artistOnly: item.kind == .artist)
     }
 }

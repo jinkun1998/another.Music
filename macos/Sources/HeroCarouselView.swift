@@ -1220,6 +1220,19 @@ public struct HeroCarouselView: View {
                     }
                 }
             )
+            .contextMenu {
+                if let landed = gachaState.landedSong, !gachaState.isRolling {
+                    Button("Play Next") { AudioPlayerService.shared.playNext(landed) }
+                    Button("Add to Queue") { AudioPlayerService.shared.appendToQueue(landed) }
+                    Divider()
+                    Button("Do not suggest this song") {
+                        LibraryStore.shared.blockSong(id: landed.id, title: landed.title, artist: landed.artist)
+                    }
+                    ForEach(LibraryStore.extractArtistTokens(from: landed.artist), id: \.self) { name in
+                        Button("Do not suggest \(name)") { LibraryStore.shared.blockArtist(name) }
+                    }
+                }
+            }
         } else {
             let isThisCardPlaying = isAudioPlaying && (card.songItem?.id == currentPlayingTrackId)
             HeroCardView(
@@ -1236,6 +1249,21 @@ public struct HeroCarouselView: View {
                     onNavigateCollection(song)
                 }
             )
+            .contextMenu {
+                if let song = card.songItem {
+                    if song.kind == .song {
+                        Button("Play Next") { AudioPlayerService.shared.playNext(song) }
+                        Button("Add to Queue") { AudioPlayerService.shared.appendToQueue(song) }
+                        Divider()
+                        Button("Do not suggest this song") {
+                            LibraryStore.shared.blockSong(id: song.id, title: song.title, artist: song.artist)
+                        }
+                    }
+                    ForEach(LibraryStore.extractArtistTokens(from: song.artist), id: \.self) { name in
+                        Button("Do not suggest \(name)") { LibraryStore.shared.blockArtist(name) }
+                    }
+                }
+            }
         }
     }
 
@@ -1291,7 +1319,7 @@ public func buildHeroCards(
     var seenMediaIds = Set<String>()
 
     // 1. Keep Listening / Now Playing / Continue (Card 0)
-    if let current = currentTrack, !avoidSongIds.contains(current.id), !avoidArtists.contains(current.artist.lowercased()) {
+    if let current = currentTrack, !avoidSongIds.contains(current.id), !LibraryStore.isArtistBlocked(current.artist, avoidArtists: avoidArtists) {
         seenMediaIds.insert(current.id)
         result.append(
             HeroCardModel(
@@ -1304,7 +1332,7 @@ public func buildHeroCards(
                 initialLabel: HeroLabel(text: isPlaying ? "Now playing" : "Continue")
             )
         )
-    } else if let lastPlayed = history.first(where: { !avoidSongIds.contains($0.id) && !avoidArtists.contains($0.artist.lowercased()) }) {
+    } else if let lastPlayed = history.first(where: { !avoidSongIds.contains($0.id) && !LibraryStore.isArtistBlocked($0.artist, avoidArtists: avoidArtists) }) {
         seenMediaIds.insert(lastPlayed.id)
         result.append(
             HeroCardModel(
@@ -1342,7 +1370,7 @@ public func buildHeroCards(
     }
 
     // 3. Recommendation cards from Home shelves with contextual seed labels
-    let sampleLiked = liked.filter { !avoidSongIds.contains($0.id) && !avoidArtists.contains($0.artist.lowercased()) }
+    let sampleLiked = liked.filter { !avoidSongIds.contains($0.id) && !LibraryStore.isArtistBlocked($0.artist, avoidArtists: avoidArtists) }
     var likedIndex = 0
 
     for section in sections {
@@ -1350,7 +1378,7 @@ public func buildHeroCards(
             guard !seenMediaIds.contains(item.id),
                   item.thumbnail != nil,
                   !avoidSongIds.contains(item.id),
-                  !avoidArtists.contains(item.artist.lowercased()) else { continue }
+                  !LibraryStore.isArtistBlocked(item.artist, avoidArtists: avoidArtists) else { continue }
 
             if item.kind == .song {
                 seenMediaIds.insert(item.id)
@@ -1410,7 +1438,7 @@ public func buildHeroCards(
     if result.count < 3 {
         for song in liked where !seenMediaIds.contains(song.id) &&
                                !avoidSongIds.contains(song.id) &&
-                               !avoidArtists.contains(song.artist.lowercased()) {
+                               !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists) {
             seenMediaIds.insert(song.id)
             result.append(
                 HeroCardModel(
@@ -1441,7 +1469,7 @@ public func buildGachaCandidates(
     var seen = Set<String>()
 
     for song in (history + liked) where song.thumbnail != nil && !song.thumbnail!.isEmpty {
-        guard !avoidSongIds.contains(song.id), !avoidArtists.contains(song.artist.lowercased()) else { continue }
+        guard !avoidSongIds.contains(song.id), !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
         if !seen.contains(song.id) {
             seen.insert(song.id)
             pool.append(song)
@@ -1450,7 +1478,7 @@ public func buildGachaCandidates(
 
     for section in sections {
         for item in section.items where item.kind == .song && item.thumbnail != nil && !item.thumbnail!.isEmpty {
-            guard !avoidSongIds.contains(item.id), !avoidArtists.contains(item.artist.lowercased()) else { continue }
+            guard !avoidSongIds.contains(item.id), !LibraryStore.isArtistBlocked(item.artist, avoidArtists: avoidArtists) else { continue }
             if !seen.contains(item.id) {
                 seen.insert(item.id)
                 pool.append(item)

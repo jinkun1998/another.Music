@@ -663,4 +663,311 @@ final class AnotherMusicTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
         XCTAssertEqual(prevCount, 1, "Must not double-advance in same gesture")
     }
+
+    func testYouTubeAuthCookieParsingAndSapisidHash() {
+        let cookie = "SID=abc; __Secure-3PAPISID=xyz123; HSID=q"
+        XCTAssertEqual(YouTubeAuthManager.parseCookieMap(cookie)["HSID"], "q")
+        XCTAssertEqual(YouTubeAuthManager.extractSapisid(from: cookie), "xyz123")
+        XCTAssertEqual(YouTubeAuthManager.extractSapisid(from: "SAPISID=first; __Secure-3PAPISID=second"), "first")
+        XCTAssertNil(YouTubeAuthManager.extractSapisid(from: "SID=abc"))
+
+        let header = YouTubeAuthManager.makeSapisidHashHeader(sapisid: "xyz123", timestamp: 1700000000)
+        XCTAssertTrue(header.hasPrefix("SAPISIDHASH 1700000000_"))
+        XCTAssertEqual(header.count, "SAPISIDHASH 1700000000_".count + 40)
+
+        XCTAssertNil(YouTubeAuthManager.normalizePageId(from: "personalId||"))
+        XCTAssertEqual(YouTubeAuthManager.normalizePageId(from: "acct||brand9"), "brand9")
+        XCTAssertNil(YouTubeAuthManager.normalizePageId(from: nil))
+    }
+
+    @MainActor
+    func testMultiArtistExtractionAndBlocking() {
+        XCTAssertEqual(LibraryStore.extractArtistTokens(from: "Drake & 21 Savage"), ["Drake", "21 Savage"])
+        XCTAssertEqual(LibraryStore.extractArtistTokens(from: "A, B feat. C"), ["A", "B", "C"])
+        XCTAssertEqual(LibraryStore.extractArtistTokens(from: "YouTube Music"), [])
+        XCTAssertTrue(LibraryStore.isArtistBlocked("Drake & 21 Savage", avoidArtists: ["drake"]))
+        XCTAssertFalse(LibraryStore.isArtistBlocked("Adele", avoidArtists: ["drake"]))
+
+        let clean1 = SongItem(id: "clean_1", title: "Clean 1", artist: "Adele", kind: .song)
+        let blockedCollab = SongItem(id: "blocked_collab", title: "Collab", artist: "Drake & 21 Savage", kind: .song)
+        let clean2 = SongItem(id: "clean_2", title: "Clean 2", artist: "Coldplay", kind: .song)
+
+        let player = AudioPlayerService.shared
+        let store = LibraryStore.shared
+        player.prepare(song: clean1, queue: [clean1, blockedCollab, clean2])
+        XCTAssertEqual(player.queue.map(\.id), ["clean_1", "blocked_collab", "clean_2"])
+
+        store.blockArtist("Drake")
+        player.purgeBlockedFromQueue()
+        XCTAssertEqual(player.queue.map(\.id), ["clean_1", "clean_2"])
+
+        store.unblockArtist("Drake")
+        player.removeFromQueue(at: 1)
+        player.removeFromQueue(at: 0)
+    }
+
+    func testDynamicNextSongVariesAcrossRepeatedPlays() {
+        let current = SongItem(id: "cur", title: "Cur", artist: "Seed", kind: .song)
+        let primary = (0..<12).map { SongItem(id: "p\($0)", title: "P\($0)", artist: "Artist\($0)", kind: .song) }
+        let bad = SongItem(id: "bad", title: "Bad", artist: "Muted Guy & Other", kind: .song)
+        var previous = Set<String>()
+        var firsts: [String] = []
+        for _ in 0..<5 {
+            let out = InnerTubeService.rankDynamicNextTracks(
+                current: current, primary: primary + [bad], secondary: [], usualListens: [],
+                avoidArtists: ["muted guy"], previousNextIdsForSeed: previous
+            )
+            XCTAssertFalse(out.contains(where: { $0.id == "bad" }))
+            guard let first = out.first else { return XCTFail("empty") }
+            XCTAssertFalse(previous.contains(first.id), "slot 0 repeated a previous pick")
+            previous.insert(first.id)
+            firsts.append(first.id)
+        }
+        XCTAssertEqual(Set(firsts).count, 5)
+    }
+
+    func testTieredHomeSectionsOrderUsualListensBeforeRelatedAndDiscovery() {
+        func song(_ id: String, _ artist: String) -> SongItem { SongItem(id: id, title: id, artist: artist, kind: .song) }
+        let usual = HomeSection(title: "Listen again", items: [song("u1", "A"), song("u2", "Muted")])
+        let related = HomeSection(title: "More like A", items: [song("r1", "B")])
+        let discovery = HomeSection(title: "Charts", items: [song("d1", "C"), song("d2", "Muted & X")])
+        let out = InnerTubeService.assembleTieredHomeSections(
+            usualShelves: [usual], ytPersonalShelves: [], relatedShelves: [related],
+            discoveryShelves: [discovery], avoidArtists: ["muted"]
+        )
+        XCTAssertEqual(out.map(\.title), ["Listen again", "More like A", "Charts"])
+        XCTAssertFalse(out.flatMap(\.items).contains(where: { $0.artist.contains("Muted") }))
+    }
+
+    @MainActor
+    func testICloudV2SnapshotMergeAndSettingsSync() throws {
+        let song = SongItem(id: "s1", title: "S", artist: "A", kind: .song)
+        let old = Date(timeIntervalSince1970: 1000)
+        let new = Date(timeIntervalSince1970: 2000)
+
+        // v1 JSON (no new fields) still decodes
+        let v1 = #"{"likedSongs":[],"history":[]}"#.data(using: .utf8)!
+        XCTAssertNoThrow(try JSONDecoder().decode(LibraryStore.Snapshot.self, from: v1))
+
+        var a = LibraryStore.Snapshot(username: "Old", profileUpdatedAt: old, totalPlayTimeSec: 10, likedSongs: [song],
+                                      likedTimestamps: ["s1": old],
+                                      playStats: ["s1": .init(playCount: 2, lastPlayedAt: old, song: song)],
+                                      settings: SyncedSettings(defaultPlayerStyle: "Vinyl", updatedAt: old))
+        var b = LibraryStore.Snapshot(username: "New", profileUpdatedAt: new, totalPlayTimeSec: 5, likedSongs: [],
+                                      playStats: ["s1": .init(playCount: 5, lastPlayedAt: new, song: song)],
+                                      unlikedSongTombstones: ["s1": new],
+                                      settings: SyncedSettings(defaultPlayerStyle: "Cover", updatedAt: new))
+        let merged = LibraryStore.mergeSnapshots(local: a, remote: b)
+        XCTAssertEqual(merged.username, "New")
+        XCTAssertEqual(merged.totalPlayTimeSec, 10)
+        XCTAssertEqual(merged.playStats?["s1"]?.playCount, 5)
+        XCTAssertEqual(merged.settings?.defaultPlayerStyle, "Cover")
+        XCTAssertTrue(merged.likedSongs.isEmpty, "newer unlike tombstone must win")
+
+        // blocked + later unblock tombstone
+        a.blockedArtists = ["x"]; a.blockedArtistTimestamps = ["x": old]
+        b.blockedArtists = []; b.unblockedArtistTombstones = ["x": new]
+        XCTAssertEqual(LibraryStore.mergeSnapshots(local: a, remote: b).blockedArtists ?? [], [])
+
+        // settings round trip
+        let defaults = UserDefaults(suiteName: "anotherMusicTests.settings")!
+        defaults.removePersistentDomain(forName: "anotherMusicTests.settings")
+        var settings = SyncedSettings(defaultPlayerStyle: "Cover", eqEnabled: true, volume: 0.4)
+        settings.recentSearches = ["abc"]
+        SettingsSyncStore.apply(settings, to: defaults)
+        let captured = SettingsSyncStore.capture(from: defaults)
+        XCTAssertTrue(captured.isContentEqual(to: settings))
+    }
+
+    func testLyricsRomanizationAndScriptDetection() {
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "Hello world"), .latin)
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "夢を見ている"), .japanese)
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "안녕하세요"), .korean)
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "你好世界"), .chinese)
+
+        XCTAssertNil(LyricsRomanizer.romanize("Hello world"))
+
+        let jpRomaji = LyricsRomanizer.romanize("夢を見ている")
+        XCTAssertNotNil(jpRomaji)
+        XCTAssertTrue(jpRomaji?.allSatisfy { $0.isASCII } ?? false)
+
+        let zhPinyin = LyricsRomanizer.romanize("你好")
+        XCTAssertNotNil(zhPinyin)
+
+        let koRom = LyricsRomanizer.romanize("안녕하세요")
+        XCTAssertNotNil(koRom)
+        XCTAssertTrue(koRom?.lowercased().contains("annyeong") ?? false)
+
+        // Song-level Japanese script hint ensures Kanji-only lines use Japanese Romaji instead of tonal Chinese Pinyin
+        let jpLines = [
+            LyricLine(timeMs: 0, text: "夢を見ている"),
+            LyricLine(timeMs: 2000, text: "東京")
+        ]
+        let songScript = LyricsRomanizer.detectSongScript(lines: jpLines)
+        XCTAssertEqual(songScript, .japanese)
+        let tokyoRomaji = LyricsRomanizer.romanize("東京", scriptHint: songScript)
+        XCTAssertNotNil(tokyoRomaji)
+        XCTAssertTrue(tokyoRomaji?.allSatisfy { $0.isASCII } ?? false)
+
+        XCTAssertEqual(LyricsLanguageOption.defaultTargetLanguageCode(preferredLanguages: ["vi-VN"]), "vi")
+        XCTAssertEqual(LyricsLanguageOption.defaultTargetLanguageCode(preferredLanguages: ["zh-Hant-TW"]), "zh-TW")
+    }
+
+    func testLyricsTranslationGTXParserAndEndpointSecurity() {
+        let gtxPayload: [Any] = [
+            [
+                ["Hello\n@@@\n", "こんにちは", NSNull(), NSNull()],
+                ["World", "世界", NSNull(), NSNull()]
+            ],
+            NSNull(),
+            "ja"
+        ]
+        let gtxData = try! JSONSerialization.data(withJSONObject: gtxPayload)
+        let parsed = LyricsTranslationService.parseGoogleGTXResponse(gtxData, expectedCount: 2)
+        XCTAssertEqual(parsed, ["Hello", "World"])
+
+        // Misaligned marker count must reject rather than shifting lines
+        XCTAssertNil(LyricsTranslationService.parseGoogleGTXResponse(gtxData, expectedCount: 3))
+
+        XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "https://openrouter.ai/api/v1/chat/completions")!))
+        XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "http://localhost:11434/v1/chat/completions")!))
+        XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "http://192.168.1.50:11434/v1/chat/completions")!))
+        XCTAssertFalse(LyricsTranslationService.allowsEndpointURL(URL(string: "http://example.com/v1/chat/completions")!))
+    }
+
+    func testLiveAudioAnalyzerFFTAndSignalPath() {
+        let sampleRate = 44_100.0
+        let count = 2048
+        let sine: [Float] = (0..<count).map { i in
+            Float(0.5 * sin(2.0 * Double.pi * 1000.0 * Double(i) / sampleRate))
+        }
+
+        let result = LiveAudioAnalyzer.analyzeFrame(left: sine, right: sine, sampleRate: sampleRate)
+        XCTAssertEqual(result.spectrumBands.count, LiveAudioMetrics.bandCount)
+        XCTAssertEqual(result.spectrogramRow.count, LiveAudioMetrics.spectrogramBinCount)
+        XCTAssertEqual(result.clippedSamples, 0)
+        XCTAssertTrue((940.0...1060.0).contains(result.dominantFrequencyHz), "Expected 1kHz peak, got \(result.dominantFrequencyHz)")
+        XCTAssertTrue((-11.5 ... -6.5).contains(result.rmsDb), "Expected ~ -9 dBFS RMS, got \(result.rmsDb)")
+        XCTAssertTrue((-7.0 ... -5.0).contains(result.leftPeakDb), "Expected ~ -6 dBFS peak, got \(result.leftPeakDb)")
+
+        let stream48 = StreamFormatInfo(
+            url: "https://example.com/audio.mp4",
+            durationMs: 180_000,
+            itag: 141,
+            mimeType: #"audio/mp4; codecs="mp4a.40.2""#,
+            bitrateBps: 256_000,
+            sampleRateHz: 48_000,
+            channels: 2
+        )
+        let dac48 = CoreAudioOutputSnapshot(deviceName: "Studio DAC", transportName: "USB Audio", nominalSampleRateHz: 48_000, bitDepth: 24, channels: 2)
+        let matched = SignalPathBuilder.build(
+            stream: stream48,
+            decodedRateHz: 48_000,
+            decodedChannels: 2,
+            output: dac48,
+            isEqEnabled: false,
+            transitionMode: .off,
+            playerVolume: 1.0,
+            spectralReachHz: 18_500
+        )
+        XCTAssertEqual(matched.stages.count, 4)
+        XCTAssertEqual(matched.stages[2].badge?.text, "Rate Matched")
+        XCTAssertEqual(matched.stages[2].badge?.tone, .good)
+
+        let dac96 = CoreAudioOutputSnapshot(deviceName: "Studio DAC", transportName: "USB Audio", nominalSampleRateHz: 96_000, bitDepth: 24, channels: 2)
+        let resampled = SignalPathBuilder.build(
+            stream: stream48,
+            decodedRateHz: 48_000,
+            decodedChannels: 2,
+            output: dac96,
+            isEqEnabled: true,
+            transitionMode: .automix,
+            playerVolume: 0.75,
+            spectralReachHz: 18_500
+        )
+        XCTAssertEqual(resampled.stages[2].badge?.text, "CoreAudio Resampled")
+        XCTAssertEqual(resampled.stages[2].badge?.tone, .warn)
+    }
+
+    func testRecapEngineRankingPersonaAndFallbacks() {
+        let s1 = SongItem(id: "id1", title: "Anthem One", artist: "Artist Alpha", duration: 200)
+        let s2 = SongItem(id: "id2", title: "Night Drive", artist: "Artist Alpha & Artist Beta", duration: 180)
+        let s3 = SongItem(id: "id3", title: "Blocked Hit", artist: "Blocked Artist", duration: 210)
+        let s4 = SongItem(id: "id4", title: "Hidden Song", artist: "Clean Artist", duration: 190)
+
+        let stats: [String: LibraryStore.PlayStat] = [
+            "id1": .init(playCount: 12, lastPlayedAt: Date(), song: s1),
+            "id2": .init(playCount: 4, lastPlayedAt: Date(), song: s2),
+            "id3": .init(playCount: 50, lastPlayedAt: Date(), song: s3),
+            "id4": .init(playCount: 40, lastPlayedAt: Date(), song: s4)
+        ]
+
+        let snap = RecapEngine.build(
+            username: "Khai",
+            userTag: "1234",
+            totalPlayTimeSec: 3600,
+            playStats: stats,
+            history: [s1, s2],
+            likedSongs: [s1],
+            youtubeHistory: [s2],
+            blockedArtists: ["blocked artist"],
+            blockedSongIds: ["id4"]
+        )
+
+        XCTAssertEqual(snap.topSongs.map(\.id), ["id1", "id2"])
+        XCTAssertEqual(snap.topArtists.first?.artist, "Artist Alpha")
+        XCTAssertEqual(snap.topArtists.first?.playCount, 16)
+        XCTAssertFalse(snap.topArtists.contains(where: { $0.artist == "Blocked Artist" }))
+        XCTAssertEqual(snap.totalPlays, 16)
+        XCTAssertEqual(snap.persona.title, "Loyal Devotee")
+
+        // Fallback when playStats is empty uses history/youtubeHistory/likedSongs cleanly
+        let fallbackSnap = RecapEngine.build(
+            username: "Khai",
+            userTag: "1234",
+            totalPlayTimeSec: 0,
+            playStats: [:],
+            history: [s1],
+            likedSongs: [s2],
+            youtubeHistory: [],
+            blockedArtists: [],
+            blockedSongIds: []
+        )
+        XCTAssertEqual(fallbackSnap.totalPlays, 2)
+        XCTAssertGreaterThan(fallbackSnap.totalListeningTimeSec, 0)
+    }
+
+    func testSyncedSettingsBackwardCompatibleDecoding() throws {
+        let olderJSON = #"{"defaultPlayerStyle":"Cover","eqEnabled":true}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(SyncedSettings.self, from: olderJSON)
+        XCTAssertEqual(decoded.defaultPlayerStyle, "Cover")
+        XCTAssertTrue(decoded.eqEnabled)
+        XCTAssertEqual(decoded.lyricsDisplayMode, LyricsDisplayMode.original.rawValue)
+        XCTAssertEqual(decoded.lyricsTranslationProvider, LyricsTranslationProvider.google.rawValue)
+        XCTAssertFalse(decoded.lyricsTargetLanguage.isEmpty)
+    }
+
+    func testPlayerPopupGuardDisablesTrackpadGestures() {
+        XCTAssertTrue(
+            PlayerPopupGuard.shouldAllowGesture(
+                isPopupFlagSet: false,
+                isKeyOrMainWindow: true,
+                isNormalLevel: true,
+                isPanel: false,
+                hasSheetParent: false,
+                hasAttachedSheet: false,
+                hasModalWindow: false,
+                hasInteractiveChildWindow: false
+            )
+        )
+
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: true, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: false, hasInteractiveChildWindow: false))
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: false, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: false, hasInteractiveChildWindow: false))
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: false, isPanel: false, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: false, hasInteractiveChildWindow: false))
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: true, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: false, hasInteractiveChildWindow: false))
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: true, hasAttachedSheet: false, hasModalWindow: false, hasInteractiveChildWindow: false))
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: true, hasModalWindow: false, hasInteractiveChildWindow: false))
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: true, hasInteractiveChildWindow: false))
+        XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: false, hasInteractiveChildWindow: true))
+    }
 }

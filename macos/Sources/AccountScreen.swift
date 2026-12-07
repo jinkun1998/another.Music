@@ -7,6 +7,7 @@ public struct AccountScreen: View {
     @ObservedObject private var library = LibraryStore.shared
     @State private var showingEditSheet: Bool = false
     @State private var showingSettingsSheet: Bool = false
+    @State private var showingRecapSheet: Bool = false
     @State private var editName: String = ""
     // ponytail: freeze ranking during profile browsing; re-rank on tab entrance
     @State private var displayedTopArtists: [(artist: String, count: Int)] = LibraryStore.shared.topArtists
@@ -140,6 +141,78 @@ public struct AccountScreen: View {
                 }
                 .padding(.horizontal, 36)
 
+                // Listening Rewrap Story Banner
+                Button(action: {
+                    AppHaptics.alignment()
+                    showingRecapSheet = true
+                }) {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(red: 0.94, green: 0.25, blue: 0.40).opacity(0.28), Color(red: 0.28, green: 0.50, blue: 0.96).opacity(0.18)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .frame(width: 44, height: 44)
+                                .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Your Rewrap")
+                                .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+
+                            Text("Top artists, most replayed songs & shareable cards")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.white.opacity(0.60))
+                        }
+
+                        Spacer()
+
+                        HStack(spacing: 6) {
+                            Text("Open Rewrap")
+                                .font(.system(size: 12, weight: .semibold))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .foregroundColor(Color(red: 12 / 255, green: 12 / 255, blue: 14 / 255))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(Color.white)
+                        .clipShape(Capsule())
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                    .background(
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Color(red: 22 / 255, green: 22 / 255, blue: 25 / 255))
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(red: 0.94, green: 0.25, blue: 0.40).opacity(0.08), Color(red: 0.25, green: 0.52, blue: 0.96).opacity(0.06), Color.clear],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                        }
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(AppleMusicPressButtonStyle(pressedScale: 0.985))
+                .padding(.horizontal, 36)
+
                 // Listening Stats Row (Matches Android ListensRow)
                 HStack(spacing: 16) {
                     StatCard(
@@ -161,6 +234,9 @@ public struct AccountScreen: View {
                     )
                 }
                 .padding(.horizontal, 36)
+
+                YouTubeAccountCard()
+                    .padding(.horizontal, 36)
 
                 // Recently Played Section
                 if !library.history.isEmpty {
@@ -218,6 +294,11 @@ public struct AccountScreen: View {
                                     .padding(.vertical, 8)
                                     .background(Color.white.opacity(0.06))
                                     .clipShape(RoundedRectangle(cornerRadius: 14))
+                                    .contextMenu {
+                                        Button("Do not suggest \(item.artist)") {
+                                            library.blockArtist(item.artist)
+                                        }
+                                    }
                                 }
                             }
                             .padding(.horizontal, 36)
@@ -230,6 +311,9 @@ public struct AccountScreen: View {
             .padding(.top, 24)
         }
         .onAppear {
+            displayedTopArtists = library.topArtists
+        }
+        .onChange(of: library.blockedArtists) { _, _ in
             displayedTopArtists = library.topArtists
         }
         .sheet(isPresented: $showingEditSheet) {
@@ -256,6 +340,9 @@ public struct AccountScreen: View {
                 .padding(14)
             }
             .frame(width: 780, height: 530)
+        }
+        .sheet(isPresented: $showingRecapSheet) {
+            RecapStorySheet(onPlay: onPlay)
         }
     }
 
@@ -345,6 +432,7 @@ private struct ProfileSongCard: View {
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onPlay)
+        .songContextMenu(for: song)
     }
 }
 

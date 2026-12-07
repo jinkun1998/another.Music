@@ -1,4 +1,65 @@
+import AppKit
 import SwiftUI
+
+// MARK: - Player Popup Gesture Guard
+
+/// Coordinates suspension of player trackpad gestures and dismiss shortcuts whenever a sheet, menu, or modal popup is open.
+public enum PlayerPopupGuard {
+    @MainActor public static var isPlayerPopupPresented: Bool = false
+
+    public static func shouldAllowGesture(
+        isPopupFlagSet: Bool,
+        isKeyOrMainWindow: Bool,
+        isNormalLevel: Bool,
+        isPanel: Bool,
+        hasSheetParent: Bool,
+        hasAttachedSheet: Bool,
+        hasModalWindow: Bool,
+        hasInteractiveChildWindow: Bool
+    ) -> Bool {
+        guard !isPopupFlagSet,
+              isKeyOrMainWindow,
+              isNormalLevel,
+              !isPanel,
+              !hasSheetParent,
+              !hasAttachedSheet,
+              !hasModalWindow,
+              !hasInteractiveChildWindow else {
+            return false
+        }
+        return true
+    }
+
+    @MainActor public static func shouldAllowPlayerGesture(
+        for window: NSWindow?,
+        requireMainWindow: Bool = false
+    ) -> Bool {
+        guard let window else { return false }
+        let isKeyOrMain: Bool
+        if requireMainWindow {
+            if let mainWin = AppDelegate.shared?.mainWindow {
+                isKeyOrMain = (window === mainWin)
+            } else {
+                isKeyOrMain = (window == NSApp.keyWindow || window.isKeyWindow || window.isMainWindow)
+            }
+        } else {
+            isKeyOrMain = (window == NSApp.keyWindow || window.isKeyWindow)
+        }
+
+        let hasInteractiveChild = window.childWindows?.contains(where: { $0.isVisible && !$0.ignoresMouseEvents }) ?? false
+
+        return shouldAllowGesture(
+            isPopupFlagSet: isPlayerPopupPresented,
+            isKeyOrMainWindow: isKeyOrMain,
+            isNormalLevel: window.level == .normal,
+            isPanel: window is NSPanel,
+            hasSheetParent: window.sheetParent != nil,
+            hasAttachedSheet: window.attachedSheet != nil,
+            hasModalWindow: NSApp.modalWindow != nil,
+            hasInteractiveChildWindow: hasInteractiveChild
+        )
+    }
+}
 
 // MARK: - Apple Music Control Button Styles & Components
 
@@ -246,7 +307,10 @@ public final class TwoFingerSwipeHandler: ObservableObject {
     public func start() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, let window = event.window, window == NSApp.keyWindow || window.isKeyWindow else {
+            guard let self,
+                  let window = event.window,
+                  (window == NSApp.keyWindow || window.isKeyWindow),
+                  PlayerPopupGuard.shouldAllowPlayerGesture(for: window) else {
                 return event
             }
 

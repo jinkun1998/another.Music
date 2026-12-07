@@ -4,11 +4,40 @@ public final class LyricsService: Sendable {
     public static let shared = LyricsService()
 
     private let session: URLSession
+    private static let noMatchCacheKey = "lyricsNoMatchCacheV1"
+    private static let noMatchTTL: TimeInterval = 7 * 24 * 60 * 60
+
+    private static var isRunningUnitTests: Bool {
+        NSClassFromString("XCTestCase") != nil ||
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     private init() {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 10
         self.session = URLSession(configuration: config)
+    }
+
+    public func clearNoMatchCache(for videoId: String) {
+        guard !Self.isRunningUnitTests, !videoId.isEmpty else { return }
+        var map = UserDefaults.standard.dictionary(forKey: Self.noMatchCacheKey) as? [String: TimeInterval] ?? [:]
+        map.removeValue(forKey: videoId)
+        UserDefaults.standard.set(map, forKey: Self.noMatchCacheKey)
+    }
+
+    private func isNegativelyCached(videoId: String, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        guard !Self.isRunningUnitTests, !videoId.isEmpty else { return false }
+        let map = UserDefaults.standard.dictionary(forKey: Self.noMatchCacheKey) as? [String: TimeInterval] ?? [:]
+        guard let cachedAt = map[videoId] else { return false }
+        return (now - cachedAt) < Self.noMatchTTL
+    }
+
+    private func recordNoMatch(videoId: String, now: TimeInterval = Date().timeIntervalSince1970) {
+        guard !Self.isRunningUnitTests, !videoId.isEmpty else { return }
+        var map = UserDefaults.standard.dictionary(forKey: Self.noMatchCacheKey) as? [String: TimeInterval] ?? [:]
+        map = map.filter { (now - $0.value) < Self.noMatchTTL }
+        map[videoId] = now
+        UserDefaults.standard.set(map, forKey: Self.noMatchCacheKey)
     }
 
     private let cleanupPatterns: [NSRegularExpression] = [
@@ -43,17 +72,51 @@ public final class LyricsService: Sendable {
         return res.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // ponytail: cascades SimpMusic(videoId) -> LRCLIB -> YouTube Captions(json3) -> YouTube Music(MPLYt) matching Android LyricsHelper
+    // ponytail: cascades SimpMusic(videoId) || LRCLIB in parallel -> YouTube Captions(json3) -> YouTube Music(MPLYt) matching Android LyricsHelper
     public func fetchLyrics(videoId: String = "", title: String, artist: String, durationSec: Int = 0) async -> [LyricLine] {
+        if isNegativelyCached(videoId: videoId) {
+            return []
+        }
+
         let cTitle = cleanTitle(title)
         let cArtist = cleanArtist(artist)
 
-        // 1. SimpMusic by YouTube videoId (synced LRC)
-        if !videoId.isEmpty, let simp = await trySimpMusic(videoId: videoId, durationSec: durationSec), !simp.isEmpty {
+        // 1. Query SimpMusic and LRCLIB in parallel for faster resolution
+        async let simpTask: [LyricLine]? = {
+            guard !videoId.isEmpty else { return nil }
+            return await trySimpMusic(videoId: videoId, durationSec: durationSec)
+        }()
+        async let lrcTask: (lines: [LyricLine], isSynced: Bool, plainFallback: [LyricLine]?) = fetchLrcLibCascade(cTitle: cTitle, cArtist: cArtist, durationSec: durationSec)
+
+        let simpLines = await simpTask
+        if let simp = simpLines, !simp.isEmpty {
             return simp
         }
 
-        // 2. LRCLIB exact + search cascade
+        let lrcResult = await lrcTask
+        if lrcResult.isSynced && !lrcResult.lines.isEmpty {
+            return lrcResult.lines
+        }
+
+        // 2. YouTube Captions (timed json3 track from InnerTube player)
+        if !videoId.isEmpty, let ytCaptions = await tryYouTubeCaptions(videoId: videoId), !ytCaptions.isEmpty {
+            return ytCaptions
+        }
+
+        // 3. YouTube Music InnerTube lyrics tab (MPLYt_...)
+        if !videoId.isEmpty, let ytPlain = await tryYouTubeMusicLyrics(videoId: videoId), !ytPlain.isEmpty {
+            return ytPlain
+        }
+
+        if let plain = lrcResult.plainFallback, !plain.isEmpty {
+            return plain
+        }
+
+        recordNoMatch(videoId: videoId)
+        return []
+    }
+
+    private func fetchLrcLibCascade(cTitle: String, cArtist: String, durationSec: Int) async -> (lines: [LyricLine], isSynced: Bool, plainFallback: [LyricLine]?) {
         var plainFallback: [LyricLine]? = nil
         var candidatePairs: [(String, String)] = [(cTitle, cArtist)]
         if cTitle.contains(" - ") {
@@ -66,34 +129,23 @@ public final class LyricsService: Sendable {
 
         for (t, a) in candidatePairs {
             if let exact = await tryGetLrcLib(title: t, artist: a, durationSec: durationSec) {
-                if exact.isSynced { return exact.lines }
+                if exact.isSynced { return (exact.lines, true, exact.lines) }
                 if plainFallback == nil { plainFallback = exact.lines }
             }
             if let searched = await trySearchLrcLib(trackName: t, artistName: a, query: nil, durationSec: durationSec) {
-                if searched.isSynced { return searched.lines }
+                if searched.isSynced { return (searched.lines, true, searched.lines) }
                 if plainFallback == nil { plainFallback = searched.lines }
             }
             if let searchedQ = await trySearchLrcLib(trackName: nil, artistName: nil, query: "\(a) \(t)", durationSec: durationSec) {
-                if searchedQ.isSynced { return searchedQ.lines }
+                if searchedQ.isSynced { return (searchedQ.lines, true, searchedQ.lines) }
                 if plainFallback == nil { plainFallback = searchedQ.lines }
             }
             if let searchedTitle = await trySearchLrcLib(trackName: nil, artistName: nil, query: t, durationSec: durationSec) {
-                if searchedTitle.isSynced { return searchedTitle.lines }
+                if searchedTitle.isSynced { return (searchedTitle.lines, true, searchedTitle.lines) }
                 if plainFallback == nil { plainFallback = searchedTitle.lines }
             }
         }
-
-        // 3. YouTube Captions (timed json3 track from InnerTube player)
-        if !videoId.isEmpty, let ytCaptions = await tryYouTubeCaptions(videoId: videoId), !ytCaptions.isEmpty {
-            return ytCaptions
-        }
-
-        // 4. YouTube Music InnerTube lyrics tab (MPLYt_...)
-        if !videoId.isEmpty, let ytPlain = await tryYouTubeMusicLyrics(videoId: videoId), !ytPlain.isEmpty {
-            return ytPlain
-        }
-
-        return plainFallback ?? []
+        return ([], false, plainFallback)
     }
 
     private func trySimpMusic(videoId: String, durationSec: Int) async -> [LyricLine]? {

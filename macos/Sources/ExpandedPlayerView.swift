@@ -9,14 +9,37 @@ import AppKit
 
     @ObservedObject private var library = LibraryStore.shared
     @AppStorage("defaultPlayerStyle") private var defaultPlayerStyle: String = "Vinyl"
+    @AppStorage("lyricsDisplayMode") private var lyricsDisplayModeRaw: String = LyricsDisplayMode.original.rawValue
+    @AppStorage("lyricsTargetLanguage") private var lyricsTargetLanguage: String = LyricsLanguageOption.defaultCode
+    @AppStorage("lyricsTranslationProvider") private var lyricsTranslationProviderRaw: String = LyricsTranslationProvider.google.rawValue
+    @AppStorage("lyricsTranslationCustomUrl") private var lyricsTranslationCustomUrl: String = ""
+    @AppStorage("lyricsTranslationCustomModel") private var lyricsTranslationCustomModel: String = ""
+
     @State private var lyrics: [LyricLine] = []
     @State private var isLoadingLyrics: Bool = false
+    @State private var romanizedLyrics: [String?] = []
+    @State private var translatedLyrics: [String?] = []
+    @State private var isTranslatingLyrics: Bool = false
+    @State private var lyricsRefreshToken: Int = 0
+    @State private var showingStreamInfo: Bool = false
+    @State private var shareCardPayload: SongSharePayload? = nil
+
     private var useVinyl: Bool { defaultPlayerStyle == "Vinyl" }
+    private var lyricsDisplayMode: LyricsDisplayMode {
+        LyricsDisplayMode(rawValue: lyricsDisplayModeRaw) ?? .original
+    }
+    private var translationProvider: LyricsTranslationProvider {
+        LyricsTranslationProvider(rawValue: lyricsTranslationProviderRaw) ?? .google
+    }
     @State private var swipeMonitor = SwipeDismissMonitor()
     @State private var isSeeking: Bool = false
     @State private var seekProgress: Double = 0.0
     @State private var showQueue: Bool = false
     @State private var dragOffset: CGFloat = 0.0
+
+    private var hasActivePopup: Bool {
+        showingStreamInfo || shareCardPayload != nil
+    }
 
     private var activeTrack: SongItem {
         player.currentTrack ?? track
@@ -54,37 +77,6 @@ import AppKit
                     .keyboardShortcut(.escape, modifiers: [])
 
                     Spacer()
-
-                    // Transition Mode Selector (AutoMix, Crossfade, Off)
-                    HStack(spacing: 6) {
-                        if player.isTransitioning {
-                            AnimatedTransitionIcon(mode: player.transitionMode, isTransitioning: true)
-                        } else {
-                            Image(systemName: player.transitionMode == .automix ? "wand.and.stars" : (player.transitionMode == .crossfade ? "waveform.badge.magnifyingglass" : "circle.slash"))
-                                .font(.system(size: 13, weight: .semibold))
-                        }
-                        Text(player.transitionMode.rawValue)
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    .foregroundColor(player.transitionMode != .off ? .white : .white.opacity(0.60))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(
-                        player.transitionMode != .off ? Color.white.opacity(0.22) : Color.white.opacity(0.10)
-                    )
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule().stroke(
-                            player.transitionMode != .off ? Color.white.opacity(0.25) : Color.white.opacity(0.15),
-                            lineWidth: 1
-                        )
-                    )
-                    .contentShape(Capsule())
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
-                            player.cycleTransitionMode()
-                        }
-                    }
 
                     // Queue drawer toggle
                     HStack(spacing: 6) {
@@ -127,7 +119,45 @@ import AppKit
                         player.setSleepTimer(next)
                     }
 
+                    // Stream Info & Live Audio Analysis
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Stream")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(showingStreamInfo ? Color.white.opacity(0.22) : Color.white.opacity(0.10))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                    .contentShape(Capsule())
+                    .onTapGesture {
+                        AppHaptics.alignment()
+                        showingStreamInfo = true
+                    }
 
+                    // Share Song Card
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Share")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.10))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                    .contentShape(Capsule())
+                    .onTapGesture {
+                        AppHaptics.alignment()
+                        let curMs = Int64(progressTracker.positionSec * 1000)
+                        let quote = lyrics.last(where: { $0.timeMs <= curMs })?.text
+                        shareCardPayload = SongSharePayload(song: activeTrack, lyricQuote: quote)
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 24)
@@ -210,6 +240,7 @@ import AppKit
                                         .lineLimit(1)
                                 }
                                 .opacity(player.isTransitioning ? (1.0 - progressTracker.uiTransitionProgress) : 1.0)
+                                .songContextMenu(for: activeTrack)
 
                                 if let incoming = player.incomingTrack {
                                     VStack(alignment: .leading, spacing: 3) {
@@ -228,16 +259,41 @@ import AppKit
 
                             Spacer()
 
-                            let targetTrack = (player.isTransitioning && progressTracker.uiTransitionProgress >= 0.5) ? (player.incomingTrack ?? activeTrack) : activeTrack
-                            Image(systemName: library.isLiked(targetTrack) ? "heart.fill" : "heart")
-                                .font(.system(size: 20))
-                                .foregroundColor(library.isLiked(targetTrack) ? .white : .white.opacity(0.7))
-                                .frame(width: 36, height: 36)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
+                            HStack(spacing: 8) {
+                                Button(action: {
                                     AppHaptics.alignment()
-                                    library.toggleLike(targetTrack)
+                                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
+                                        player.cycleTransitionMode()
+                                    }
+                                }) {
+                                    ZStack {
+                                        if player.isTransitioning {
+                                            Circle()
+                                                .fill(Color.white.opacity(0.24))
+                                                .frame(width: 38, height: 38)
+                                                .blur(radius: 8)
+                                        }
+
+                                        AnimatedTransitionIcon(mode: player.transitionMode, isTransitioning: player.isTransitioning)
+                                            .foregroundColor(player.transitionMode != .off ? .white : .white.opacity(0.42))
+                                    }
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(AppleMusicPressButtonStyle(pressedScale: 0.88))
+                                .help("Transition: \(player.transitionMode.rawValue)")
+
+                                let targetTrack = (player.isTransitioning && progressTracker.uiTransitionProgress >= 0.5) ? (player.incomingTrack ?? activeTrack) : activeTrack
+                                Image(systemName: library.isLiked(targetTrack) ? "heart.fill" : "heart")
+                                    .font(.system(size: 20))
+                                    .foregroundColor(library.isLiked(targetTrack) ? .white : .white.opacity(0.7))
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        AppHaptics.alignment()
+                                        library.toggleLike(targetTrack)
+                                    }
+                            }
                         }
                         .frame(width: deckW)
                         .padding(.top, 4)
@@ -327,7 +383,23 @@ import AppKit
                                 isLoading: isLoadingLyrics,
                                 currentTimeMs: Int64(progressTracker.positionSec * 1000),
                                 durationMs: Int64(player.durationSec * 1000),
-                                onSeek: { player.seek(to: $0) }
+                                onSeek: { player.seek(to: $0) },
+                                trackId: activeTrack.id,
+                                romanizedLines: romanizedLyrics,
+                                translatedLines: translatedLyrics,
+                                displayMode: lyricsDisplayMode,
+                                targetLanguage: lyricsTargetLanguage,
+                                isTranslating: isTranslatingLyrics,
+                                onChangeDisplayMode: { mode in
+                                    lyricsDisplayModeRaw = mode.rawValue
+                                },
+                                onChangeTargetLanguage: { code in
+                                    lyricsTargetLanguage = code
+                                },
+                                onRetryFetch: {
+                                    LyricsService.shared.clearNoMatchCache(for: activeTrack.id)
+                                    lyricsRefreshToken += 1
+                                }
                             )
                             .opacity(player.isTransitioning ? max(0.18, 1.0 - progressTracker.uiTransitionProgress) : 1.0)
                             .background(Color.white.opacity(0.04))
@@ -347,10 +419,32 @@ import AppKit
             }
         }
         .offset(y: dragOffset)
-        .onAppear { swipeMonitor.start(onDismiss: onClose) }
-        .onDisappear { swipeMonitor.stop() }
-        .task(id: activeTrack.id) {
+        .onAppear {
+            PlayerPopupGuard.isPlayerPopupPresented = hasActivePopup
+            swipeMonitor.setSuspended(hasActivePopup)
+            swipeMonitor.start(onDismiss: onClose)
+        }
+        .onDisappear {
+            PlayerPopupGuard.isPlayerPopupPresented = false
+            swipeMonitor.stop()
+        }
+        .onChange(of: hasActivePopup) { _, active in
+            PlayerPopupGuard.isPlayerPopupPresented = active
+            swipeMonitor.setSuspended(active)
+            if active {
+                dragOffset = 0
+            }
+        }
+        .sheet(isPresented: $showingStreamInfo) {
+            StreamInfoSheet(player: player)
+        }
+        .sheet(item: $shareCardPayload) { payload in
+            SongShareCardSheet(payload: payload)
+        }
+        .task(id: "\(activeTrack.id)|\(lyricsRefreshToken)") {
             self.lyrics = []
+            self.romanizedLyrics = []
+            self.translatedLyrics = []
             self.isLoadingLyrics = true
             let fetched = await LyricsService.shared.fetchLyrics(
                 videoId: activeTrack.id,
@@ -361,18 +455,57 @@ import AppKit
             if !Task.isCancelled {
                 self.lyrics = fetched
                 self.isLoadingLyrics = false
+                updateRomanizedLyrics(for: fetched, mode: lyricsDisplayMode)
             }
         }
+        .onChange(of: lyricsDisplayModeRaw) { _, _ in
+            updateRomanizedLyrics(for: lyrics, mode: lyricsDisplayMode)
+        }
+        .task(id: "\(activeTrack.id)|\(lyrics.count)|\(lyricsDisplayModeRaw)|\(lyricsTargetLanguage)|\(lyricsTranslationProviderRaw)|\(lyricsTranslationCustomUrl)|\(lyricsTranslationCustomModel)") {
+            guard !lyrics.isEmpty, lyricsDisplayMode == .translated || lyricsDisplayMode == .both else {
+                isTranslatingLyrics = false
+                return
+            }
+            isTranslatingLyrics = true
+            let result = await LyricsTranslationService.shared.translate(
+                trackId: activeTrack.id,
+                lines: lyrics,
+                targetLanguage: lyricsTargetLanguage,
+                provider: translationProvider,
+                customEndpoint: lyricsTranslationCustomUrl,
+                customModel: lyricsTranslationCustomModel
+            )
+            if !Task.isCancelled {
+                self.translatedLyrics = (result ?? []).map { $0.isEmpty ? nil : $0 }
+                self.isTranslatingLyrics = false
+            }
+        }
+    }
+
+    private func updateRomanizedLyrics(for lines: [LyricLine], mode: LyricsDisplayMode) {
+        guard !lines.isEmpty, mode == .romanized || mode == .both else {
+            return
+        }
+        let hint = LyricsRomanizer.detectSongScript(lines: lines)
+        romanizedLyrics = lines.map { LyricsRomanizer.romanize($0.text, scriptHint: hint) }
     }
 
     private var dismissDragGesture: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
+                guard !hasActivePopup else {
+                    dragOffset = 0
+                    return
+                }
                 if value.translation.height > 0 && abs(value.translation.height) > abs(value.translation.width) {
                     dragOffset = value.translation.height * 0.75
                 }
             }
             .onEnded { value in
+                guard !hasActivePopup else {
+                    dragOffset = 0
+                    return
+                }
                 if value.translation.height > 55 || value.predictedEndTranslation.height > 120 {
                     dragOffset = 0
                     onClose()
@@ -398,11 +531,24 @@ import AppKit
 private final class SwipeDismissMonitor {
     private var monitor: Any?
     private var accumulatedDeltaY: CGFloat = 0
+    private var isSuspended: Bool = false
+
+    func setSuspended(_ suspended: Bool) {
+        isSuspended = suspended
+        if suspended {
+            accumulatedDeltaY = 0
+        }
+    }
 
     func start(onDismiss: @escaping () -> Void) {
         stop()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .keyDown]) { [weak self] event in
             guard let self else { return event }
+            guard !self.isSuspended,
+                  PlayerPopupGuard.shouldAllowPlayerGesture(for: event.window, requireMainWindow: true) else {
+                self.accumulatedDeltaY = 0
+                return event
+            }
             if event.type == .keyDown && event.keyCode == 53 {
                 DispatchQueue.main.async { onDismiss() }
                 return nil
@@ -533,7 +679,8 @@ private struct AnimatedTransitionIcon: View {
 
     var body: some View {
         Image(systemName: mode == .automix ? "wand.and.stars" : (mode == .crossfade ? "waveform.badge.magnifyingglass" : "circle.slash"))
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: 18, weight: .semibold))
+            .contentTransition(.symbolEffect(.replace))
             .symbolEffect(.variableColor.iterative, isActive: isTransitioning)
             .symbolEffect(.pulse, isActive: isTransitioning)
             .scaleEffect(isTransitioning ? (pulse ? 1.18 : 0.95) : 1.0)

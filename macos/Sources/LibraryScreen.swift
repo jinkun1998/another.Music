@@ -40,14 +40,6 @@ public struct LibraryScreen: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 14) {
                         ForEach(items) { s in
                             TrackRow(song: s, onPlay: { onPlay(s, items) })
-                                .contextMenu {
-                                    Button(library.isLiked(s) ? "Unlike" : "Like") { library.toggleLike(s) }
-                                    Divider()
-                                    Button("Don't recommend this song") { library.blockSong(id: s.id) }
-                                    if !s.artist.isEmpty && s.artist != "YouTube Music" {
-                                        Button("Don't recommend \(s.artist)") { library.blockArtist(s.artist) }
-                                    }
-                                }
                         }
                     }
                     .padding(.horizontal, 36)

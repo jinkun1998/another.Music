@@ -517,6 +517,7 @@ private struct SearchResultRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
+        .songContextMenu(for: item, artistOnly: item.kind == .artist)
     }
 
     @ViewBuilder

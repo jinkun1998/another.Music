@@ -31,6 +31,11 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
     @AppStorage("backgroundGlow") private var backgroundGlow: Bool = true
     @AppStorage("tonearmInteractive") private var tonearmInteractive: Bool = true
     @AppStorage("lyricsFontSize") private var lyricsFontSize: String = "Regular"
+    @AppStorage("lyricsDisplayMode") private var lyricsDisplayMode: String = LyricsDisplayMode.original.rawValue
+    @AppStorage("lyricsTargetLanguage") private var lyricsTargetLanguage: String = LyricsLanguageOption.defaultCode
+    @AppStorage("lyricsTranslationProvider") private var lyricsTranslationProvider: String = LyricsTranslationProvider.google.rawValue
+    @AppStorage("lyricsTranslationCustomUrl") private var lyricsTranslationCustomUrl: String = ""
+    @AppStorage("lyricsTranslationCustomModel") private var lyricsTranslationCustomModel: String = ""
 
     // App Behaviour
     @AppStorage("restoreLastState") private var restoreLastState: Bool = true
@@ -56,6 +61,7 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
 
     @State private var showingClearAlert: Bool = false
     @State private var showVietQRModal: Bool = false
+    @State private var lyricsApiKeyInput: String = LyricsKeychainStore.loadAPIKey() ?? ""
 
     private var appVersionDisplay: String {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "8.4.1"
@@ -260,6 +266,67 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
                         selection: $lyricsFontSize
                     )
                 }
+
+                Divider().background(Color.white.opacity(0.06))
+
+                SettingsRow(icon: "character.bubble.fill", title: "Default Lyrics Mode", subtitle: "Automatic romanization or translation overlay") {
+                    AppSegmentedPicker(
+                        options: LyricsDisplayMode.allCases.map { ($0.rawValue, $0.rawValue) },
+                        selection: $lyricsDisplayMode
+                    )
+                }
+
+                Divider().background(Color.white.opacity(0.06))
+
+                SettingsRow(icon: "globe", title: "Translation Language", subtitle: "Target language when Translate or Both is active") {
+                    AppMenuPicker(
+                        options: LyricsLanguageOption.all.map { ("\($0.name) (\($0.shortBadge))", $0.code) },
+                        selection: $lyricsTargetLanguage
+                    )
+                }
+
+                Divider().background(Color.white.opacity(0.06))
+
+                let selectedProvider = LyricsTranslationProvider(rawValue: lyricsTranslationProvider) ?? .google
+                SettingsRow(icon: "sparkles", title: "Translation Engine", subtitle: selectedProvider == .google ? "Free web translator — no API key needed" : "OpenAI-compatible engine stored locally") {
+                    AppMenuPicker(
+                        options: LyricsTranslationProvider.allCases.map { ($0.rawValue, $0.rawValue) },
+                        selection: $lyricsTranslationProvider
+                    )
+                }
+
+                if selectedProvider != .google {
+                    if selectedProvider.needsKey {
+                        Divider().background(Color.white.opacity(0.06))
+
+                        SettingsRow(icon: "key.fill", title: "Provider API Key", subtitle: "Saved in macOS Keychain only (never synced to iCloud)") {
+                            SecureField("sk-…", text: $lyricsApiKeyInput)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 190)
+                                .onChange(of: lyricsApiKeyInput) { _, newValue in
+                                    LyricsKeychainStore.saveAPIKey(newValue)
+                                }
+                        }
+                    }
+
+                    if selectedProvider == .ollama || selectedProvider == .custom {
+                        Divider().background(Color.white.opacity(0.06))
+
+                        SettingsRow(icon: "link", title: "Endpoint URL", subtitle: selectedProvider == .ollama ? "Optional override (defaults to localhost:11434)" : "HTTPS or local network OpenAI chat completions URL") {
+                            TextField(selectedProvider.chatURLString.isEmpty ? "https://…" : selectedProvider.chatURLString, text: $lyricsTranslationCustomUrl)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 210)
+                        }
+                    }
+
+                    Divider().background(Color.white.opacity(0.06))
+
+                    SettingsRow(icon: "cpu", title: "Model Name", subtitle: "Leave blank for \(selectedProvider.defaultModel)") {
+                        TextField(selectedProvider.defaultModel, text: $lyricsTranslationCustomModel)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 190)
+                    }
+                }
             }
         }
     }
@@ -276,6 +343,13 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
                         set: { _ in player.toggleAutoplay() }
                     ))
                     .toggleStyle(.switch)
+                }
+
+                Divider().background(Color.white.opacity(0.06))
+
+                SettingsRow(icon: "shuffle", title: "Dynamic Up Next Radio", subtitle: "Suggest a fresh next song every time you play a song") {
+                    Toggle("", isOn: $player.dynamicUpNextEnabled)
+                        .toggleStyle(.switch)
                 }
 
                 Divider().background(Color.white.opacity(0.06))
@@ -302,6 +376,39 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
                             set: { player.setSleepTimer($0) }
                         )
                     )
+                }
+            }
+
+            hiddenItemsCard
+        }
+    }
+
+    private var hiddenItemsCard: some View {
+        SettingsGroupCard {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Hidden Artists & Songs")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.white)
+                if library.blockedArtists.isEmpty && library.blockedSongIds.isEmpty {
+                    Text("Right-click any song or artist and choose \"Do not suggest\" to hide it here.")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.5))
+                }
+                ForEach(library.blockedArtists.sorted(), id: \.self) { artist in
+                    HStack {
+                        Image(systemName: "person.fill.xmark").foregroundColor(.white.opacity(0.5))
+                        Text(artist.capitalized).foregroundColor(.white).font(.system(size: 12))
+                        Spacer()
+                        Button("Unblock") { library.unblockArtist(artist) }.buttonStyle(.bordered)
+                    }
+                }
+                ForEach(library.blockedSongIds.sorted(), id: \.self) { id in
+                    HStack {
+                        Image(systemName: "music.note").foregroundColor(.white.opacity(0.5))
+                        Text(library.blockedSongMeta[id] ?? id).foregroundColor(.white).font(.system(size: 12)).lineLimit(1)
+                        Spacer()
+                        Button("Unblock") { library.unblockSong(id: id) }.buttonStyle(.bordered)
+                    }
                 }
             }
         }
@@ -410,11 +517,25 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
             sectionHeader(title: "Storage & iCloud", subtitle: "Cloud synchronization and local database")
 
             SettingsGroupCard {
-                SettingsRow(icon: "icloud.fill", title: "iCloud Sync", subtitle: library.isSyncEnabled ? "Syncing liked songs, history, and profile via iCloud Drive" : "Sync disabled (using local storage only)") {
+                SettingsRow(icon: "icloud.fill", title: "iCloud Sync", subtitle: library.isSyncEnabled ? "Syncing profile, favorites, play stats, hidden list and settings via iCloud Drive" : "Sync disabled (using local storage only)") {
                     Toggle("", isOn: $library.isSyncEnabled)
                         .toggleStyle(.switch)
                 }
+
+                Divider().background(Color.white.opacity(0.06))
+
+                SettingsRow(
+                    icon: "arrow.triangle.2.circlepath",
+                    title: library.iCloudStatusText,
+                    subtitle: library.lastSyncDate.map { "Last synced \($0.formatted(.relative(presentation: .named)))" } ?? "Not synced yet"
+                ) {
+                    Button("Sync Now") { library.syncNow() }
+                        .buttonStyle(.bordered)
+                        .disabled(!library.isSyncEnabled)
+                }
             }
+
+            YouTubeAccountCard()
 
             SettingsGroupCard {
                 SettingsRow(icon: "music.note.list", title: "Favorites Cached", subtitle: "\(library.likedSongs.count) songs saved") {
