@@ -29,7 +29,8 @@ fi
 echo "==> Building native macOS binary (${CONFIG})..."
 swift build $CONFIG_ARG
 
-BIN="$DIR/.build/out/Products/${CONFIG_DIR}/anotherMusic"
+# Swift Package Manager puts binary in .build/{release,debug}/
+BIN="$DIR/.build/${CONFIG_DIR,,}/anotherMusic"
 APP="$DIR/build/anotherMusic.app"
 
 echo "==> Creating macOS application bundle: $APP"
@@ -42,9 +43,9 @@ cp Resources/*.png "$APP/Contents/Resources/" 2>/dev/null || true
 cp "$BIN" "$APP/Contents/MacOS/anotherMusic"
 chmod +x "$APP/Contents/MacOS/anotherMusic"
 
-# Embed Sparkle.framework
+# Embed Sparkle.framework (from SPM artifacts)
 mkdir -p "$APP/Contents/Frameworks"
-SPARKLE_FW="$DIR/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+SPARKLE_FW=$(find "$DIR/.build" -name "Sparkle.framework" -path "*/artifacts/*" | head -n 1)
 if [ ! -d "$SPARKLE_FW" ]; then
     SPARKLE_FW=$(find "$DIR/.build" -name "Sparkle.framework" | head -n 1)
 fi
