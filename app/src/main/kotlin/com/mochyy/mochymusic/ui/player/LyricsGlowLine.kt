@@ -6,7 +6,6 @@ import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -43,6 +42,8 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -71,38 +72,18 @@ import com.mochyy.mochymusic.ui.component.setAgslUniform
 
 enum class LyricsLineState { ACTIVE, UPCOMING, PAST, DEFAULT }
 
-/**
- * Which side of the screen a line sits on.
- *
- * Word-synced providers mark duet and call-and-response lines with `{agent:v1}` / `{agent:v2}`,
- * which LyricsUtils has always parsed into [com.mochyy.mochymusic.lyrics.LyricsEntry.agent]. Until
- * now only the three unused renderers (MetroLyrics, MochyLyrics, LyricsV2) did anything with it,
- * so in the live player every voice rendered flush left and duets were impossible to follow.
- */
+// wich side of the screen a line sits on, duet lines from word synced providers use it so voices don't all sit flush left
 enum class LyricsAlignment { START, CENTER, END }
 
-/**
- * Side room for a lyric line.
- *
- * Sized for the *zoomed* line, not the resting one: the active line scales to 1.06 in a
- * graphicsLayer, which happens after layout, so a line that already fills the width grows past
- * the screen edges. Long wrapped lines - CJK especially - hit this on every active line.
- */
+// side room for a lyric line, sized for the zoomed line so a full width line doesn't grow past the scren edges
 private val LyricsLineHorizontalPadding = 44.dp
 
-/**
- * Inset of the tap highlight around the text. The line's outer padding gives this back, so the
- * text itself still starts exactly at [LyricsHeaderArtX] - level with the artwork's left edge.
- */
+// inset of the tap highlight around the text, the line's padding gives it back so text still lines up with the artwork
 private val LyricsTapPadH = 8.dp
 private val LyricsTapPadV = 4.dp
 private val LyricsTapShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
 
-/**
- * How far a line-synced (no word timing) line sits below its place while it waits; it rises into
- * place as it becomes the active line. Word-synced lines do the same letter by letter, see
- * [rememberWordMotionModifier].
- */
+// how far a line synced line sits below its place whlie waiting, it rises into place as it becomes active
 private val LyricsWaitingDrop = 3.dp
 
 private val LyricsFontSize = 32.sp
@@ -121,10 +102,7 @@ internal fun blurEffectForRadius(radius: Float): androidx.compose.ui.graphics.Re
     val step = (radius / BlurQuantStepPx).roundToInt().coerceIn(1, BlurEffectCache.lastIndex)
     BlurEffectCache[step]?.let { return it }
     val quantised = step * BlurQuantStepPx
-    // DECAL, not CLAMP: CLAMP repeats the layer's edge pixels outward, and wherever a glyph sat
-    // on the edge (the bar of a "T") that drew a hard streak off the side of the line. DECAL fades
-    // to clear past the edge instead. Same API level as the blur itself, so this stays inside the
-    // version check above.
+    // decal not clamp, clamp repeated the edge pixels and drew a hard streak off the side of the line
     return android.graphics.RenderEffect
         .createBlurEffect(quantised, quantised, android.graphics.Shader.TileMode.DECAL)
         .asComposeRenderEffect()
@@ -156,13 +134,10 @@ internal fun restingLineStyle(base: androidx.compose.ui.text.TextStyle, active: 
     base.copy(
         fontSize = LyricsFontSize,
         lineHeight = LyricsLineHeight,
-        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+        fontWeight = if (active) LyricsSungWeight else LyricsRestingWeight,
     ).withLetterMotionFeatures(letterMotion)
 
-/**
- * Where a line's words sit in its row: the room on each side of the tap highlight, and the
- * highlight's own padding round the text.
- */
+// where a line's words sit in its row, the room beside the tap highlight and the highlight's own padding
 internal class LyricsLineInsets(
     val start: androidx.compose.ui.unit.Dp,
     val end: androidx.compose.ui.unit.Dp,
@@ -171,11 +146,7 @@ internal class LyricsLineInsets(
     val padV: androidx.compose.ui.unit.Dp,
 )
 
-/**
- * The anchored side lines up with the artwork; the far side keeps room for the 1.06 zoom (padding
- * is applied before the scale, so a line that fills the width would otherwise grow past the edge).
- * Both give back the tap highlight's own inset.
- */
+// the anchored side lines up with the artwork and the far side keeps room for the 1.06 zoom, both give back the tap highlight inset
 internal fun lyricsLineInsets(alignment: LyricsAlignment): LyricsLineInsets {
     val anchored = LyricsHeaderArtX - LyricsTapPadH
     val zoom = LyricsLineHorizontalPadding - LyricsTapPadH
@@ -188,6 +159,19 @@ internal fun lyricsLineInsets(alignment: LyricsAlignment): LyricsLineInsets {
 }
 
 private const val ActiveUnsungAlpha = 0.58f
+
+// with tinted lyrics the words still to come are only a faint white in the plain copy; the soft-lit copy under them gives them the background's colour
+private const val TintedUnsungAlpha = 0.22f
+
+// how far the soft copy lifts those faint words, back up to solid white
+private const val SweepSoftBoost = 1f / TintedUnsungAlpha
+
+// how strongly the sung line's words still to come are soft-lit, brighter than the lines waiting below it
+private const val ActiveSoftFill = 1f
+
+// resting lines are set bold and the sung one extra bold, heavy like apple music's lyrics
+internal val LyricsRestingWeight = FontWeight.Bold
+internal val LyricsSungWeight = FontWeight.ExtraBold
 
 @Composable
 fun LyricsGlowLine(
@@ -212,20 +196,13 @@ fun LyricsGlowLine(
     /** Per-word readings drawn against the line, furigana style. */
     ruby: List<com.mochyy.mochymusic.lyrics.RubyToken>? = null,
 
-    /**
-     * Which side the readings sit on. Below by default; the caller moves them above when a
-     * translation is showing, so the reading and the translation don't stack under the line and
-     * push it out of the way.
-     */
+    // which side the readings sit on, below by default and above when a translation shows so they don't stack under the line
     rubyPlacement: RubyPlacement = RubyPlacement.BELOW,
 
     /** Translated text, shown under the line when the translate toggle is on. */
     translation: String? = null,
 
-    /**
-     * A translation has been asked for but hasn't arrived. Shows three pulsing dots in the slot the
-     * translation will occupy, so the wait is visible instead of the screen simply not changing.
-     */
+    // a translation was asked for but hasn't arrived, so three pulsing dots show wher it will go
     translationLoading: Boolean = false,
 
     // the translation goes over the line instead of under it, with the readings left below (the full video mode)
@@ -240,41 +217,52 @@ fun LyricsGlowLine(
 
     /** told where the words start across the row (px from its left edge), for the line the card grows into */
     onTextStart: ((Float) -> Unit)? = null,
+
+    // set when the page sits right on a cover background: the resting look is white soft-lit onto it
+    blend: LyricsBackdropBlend? = null,
+    // read inside graphicsLayer/draw so scroll start/stop suppresses blur and wave without recomposing every row
+    suppressEffectsProvider: () -> Boolean = { suppressEffects },
+    // only the blur steps aside, for as long as someone is reading around the page
+    holdSharpProvider: () -> Boolean = { false },
 ) {
     val wordMotion = motionStyle.risesWords
     val targetAlpha = restingAlphaOf(state)
     val targetScale = restingScaleOf(state)
 
+    // each ease starts only when its target changes and stays a state float so draw can follow without recomposing the whole row
     val animSpec = tween<Float>(durationMillis = 600)
-    val alpha by animateFloatAsState(targetAlpha, animSpec, label = "lyricsLineAlpha")
-    val scale by animateFloatAsState(targetScale, animSpec, label = "lyricsLineScale")
+    val alphaState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetAlpha, animSpec)
+    val scaleState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(targetScale, animSpec)
+    // how sung the line is: the wave's strength, and the plain copy's share while it soft-lights
+    val waveAmplitudeState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(
+        target = if (state == LyricsLineState.ACTIVE) 1f else 0f,
+        spec = animSpec,
+    )
 
     // Only lines without word timing move as a whole; word-synced ones rise word by word.
     val wholeLineRise = wordMotion && entry.words.isNullOrEmpty()
-    val drop by animateFloatAsState(
-        targetValue = if (state == LyricsLineState.ACTIVE || !wholeLineRise) 0f else 1f,
-        animationSpec = androidx.compose.animation.core.spring(
+    val dropState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(
+        target = if (state == LyricsLineState.ACTIVE || !wholeLineRise) 0f else 1f,
+        spec = androidx.compose.animation.core.spring(
             dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
             stiffness = androidx.compose.animation.core.Spring.StiffnessVeryLow,
         ),
-        label = "lyricsLineDrop",
     )
 
-    val blurRadius by animateFloatAsState(
-        targetValue = BlurStageRadii[blurStage.coerceIn(0, BlurStageRadii.lastIndex)],
-        animationSpec = tween(durationMillis = 350),
-        label = "lyricsLineBlur",
+    val blurRadiusState = com.mochyy.mochymusic.ui.utils.animateFloatOnChange(
+        target = BlurStageRadii[blurStage.coerceIn(0, BlurStageRadii.lastIndex)],
+        spec = tween(durationMillis = 350),
     )
 
     val baseColor = LocalContentColor.current
     // eased with the alpha and scale, and read only while drawing so the fade doesn't recompose the line every frame
-    val lineColor = androidx.compose.animation.animateColorAsState(
-        targetValue = if (state == LyricsLineState.ACTIVE) Color.White else baseColor,
-        animationSpec = tween(durationMillis = 600),
-        label = "lyricsLineColor",
+    val lineColor = com.mochyy.mochymusic.ui.utils.animateColorOnChange(
+        target = if (state == LyricsLineState.ACTIVE) Color.White else baseColor,
+        spec = tween(durationMillis = 600),
     )
     val textColor = remember(lineColor) { ColorProducer { lineColor.value } }
-    val unsungColor = remember(lineColor) { ColorProducer { lineColor.value.copy(alpha = ActiveUnsungAlpha) } }
+    val unsungAlpha = if (blend != null) TintedUnsungAlpha else ActiveUnsungAlpha
+    val unsungColor = remember(lineColor, unsungAlpha) { ColorProducer { lineColor.value.copy(alpha = unsungAlpha) } }
     val readingColor = remember(lineColor) { ColorProducer { lineColor.value.copy(alpha = 0.4f) } }
     val subLineColor = remember(lineColor) { ColorProducer { lineColor.value.copy(alpha = 0.6f) } }
     val translationColor = remember(lineColor) { ColorProducer { lineColor.value.copy(alpha = 0.5f) } }
@@ -294,13 +282,14 @@ fun LyricsGlowLine(
 
     val insets = lyricsLineInsets(alignment)
 
-    // the pieces as the source timed them: this style sweeps along the line's own text,
-    // syllable by syllable, so it never shows the gaps other styles put between them
+    // the pieces as the source timed them, so this style sweeps syllable by syllable without the gaps other styles add
     val parts = remember(entry.text, entry.words, entry.syllables) {
         splitBackingVocal(entry.text, entry.syllables ?: entry.words)
     }
     val leadText = parts.lead
     val words = parts.leadWords
+    // a word-timed line sweeps while it's sung, the only kind whose words still to come stay dim
+    val sweepsWords = !words.isNullOrEmpty() && leadText.isNotEmpty()
     val hasRuby = !ruby.isNullOrEmpty()
     val leadStyle = MaterialTheme.typography.headlineSmall.copy(
         fontSize = LyricsFontSize,
@@ -309,20 +298,22 @@ fun LyricsGlowLine(
         textAlign = textAlign,
     ).withLetterMotionFeatures(wordMotion)
     // kept above the sweep/plain switch, so the line already has its bold breaks the moment it goes plain again
-    val steadyWrap = rememberSteadyWrap(leadText, leadStyle.copy(fontWeight = FontWeight.Bold))
+    val steadyWrap = rememberSteadyWrap(leadText, leadStyle.copy(fontWeight = LyricsSungWeight))
 
     // the row's own frame, so a centred or right-aligned line can say where its words start inside it
     val rowCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     val tapPadPx = with(androidx.compose.ui.platform.LocalDensity.current) { LyricsTapPadH.toPx() }
 
+    // a derived flag reading waveAmplitudeState.value, so the fade doesn't recompose the line on every frame
+    val waveLingers by remember(waveAmplitudeState) { derivedStateOf { waveAmplitudeState.value > 0.01f } }
+    val sweepActive = !words.isNullOrEmpty() && (state == LyricsLineState.ACTIVE || waveLingers)
+    val karaokeActive = sweepActive && leadText.isNotEmpty()
+    val litOrLingering = state == LyricsLineState.ACTIVE || waveLingers
+
     Column(
         horizontalAlignment = columnAlign,
         modifier = modifier
             .then(if (onTextStart != null) Modifier.onPlaced { rowCoords[0] = it } else Modifier)
-            // a row repaints alone, so one moving line doesn't redraw every other row of the list
-            .layerBleed(DamageBleed)
-            .damageBoundary()
-            .padding(DamageBleed)
             .fillMaxWidth()
             .padding(
                 start = insets.start,
@@ -331,13 +322,12 @@ fun LyricsGlowLine(
                 bottom = insets.top,
             )
             .graphicsLayer {
-                this.alpha = alpha
-                scaleX = scale
-                scaleY = scale
-                translationY = drop * LyricsWaitingDrop.toPx()
-                // The active line grows from its own anchored edge. Pinning a right-aligned line
-                // to origin 0 would make it swing left as it scaled up, away from the side it is
-                // aligned to.
+                if (blend == null) this.alpha = alphaState.value
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+                translationY = dropState.value * LyricsWaitingDrop.toPx()
+                // the active line grows from its own anchored edge, pinning a right aligned line to origin 0 made it swing left as it scaled
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
                     pivotFractionX = when {
                         alignment == LyricsAlignment.CENTER -> 0.5f
@@ -347,14 +337,39 @@ fun LyricsGlowLine(
                     pivotFractionY = 0.5f,
                 )
 
-                renderEffect = if (suppressEffects) null else blurEffectForRadius(blurRadius)
+                if (blend == null) renderEffect = if (suppressEffectsProvider() || holdSharpProvider()) null else blurEffectForRadius(blurRadiusState.value)
             }
+            .then(
+                if (blend != null) {
+                    Modifier.softLightLine(
+                        blend = blend,
+                        // upcoming lines get the full fill, past and far ones keep their dimmer share of it; a sweeping line keeps its own soft copy under the plain one
+                        softAlpha = {
+                            val amp = waveAmplitudeState.value
+                            val resting = SoftLightFill * alphaState.value / UpcomingAlpha * (1f - amp)
+                            val sung = if (sweepsWords) ActiveSoftFill * amp else 0f
+                            (resting + sung).coerceIn(0f, 1f)
+                        },
+                        litAlpha = { waveAmplitudeState.value },
+                        // while the sweep is up its unsung words are faint, so the soft copy draws them back up to solid white; it eases off as the line lets go, or its translation snapped dim when the sweep ended
+                        softBoost = {
+                            when {
+                                !sweepsWords -> 1f
+                                state == LyricsLineState.ACTIVE -> SweepSoftBoost
+                                else -> 1f + (SweepSoftBoost - 1f) * waveAmplitudeState.value
+                            }
+                        },
+                        blur = { if (suppressEffectsProvider() || holdSharpProvider()) null else blurEffectForRadius(blurRadiusState.value) },
+                        moving = { scaleState.value; dropState.value },
+                        needsLitLayer = litOrLingering,
+                        needsBoostLayer = sweepsWords && litOrLingering,
+                    )
+                } else {
+                    Modifier
+                }
+            )
     ) {
-    // The tap target and its highlight hug the text (rounded, as wide as the words) instead of
-    // flashing a full-width bar from screen edge to screen edge.
-    //
-    // It sits BEHIND the text rather than around it. Clipping the line to the rounded highlight
-    // also clipped the words: a letter that rose or swelled into a corner was sliced off.
+    // the tap target hugs the text and sits behind it, clipping the line to the highlight sliced off letters that rose into a corner
     Box(
         modifier = if (onTextStart != null) {
             Modifier.onPlaced { box ->
@@ -379,36 +394,24 @@ fun LyricsGlowLine(
             .then(steadyWrap.modifier),
     ) {
 
-        val waveAmplitude by animateFloatAsState(
-            targetValue = if (state == LyricsLineState.ACTIVE) 1f else 0f,
-            animationSpec = animSpec,
-            label = "lyricsWaveAmplitude",
-        )
-
         if (translationAbove) {
             TranslationSubText(translation, translationLoading, translationColor, textAlign, above = true)
         }
 
-        // a derived flag, so the fade doesn't recompose the line on every frame
-        val waveLingers by remember { derivedStateOf { waveAmplitude > 0.01f } }
-        val sweepActive = !words.isNullOrEmpty() &&
-            (state == LyricsLineState.ACTIVE || waveLingers)
-        val karaokeActive = sweepActive && leadText.isNotEmpty()
         if (karaokeActive) {
             KaraokeSweepText(
                 text = leadText,
-                words = words,
+                words = words!!,
                 positionProvider = positionProvider,
-                waveAmplitudeProvider = { if (waveEnabled) waveAmplitude else 0f },
+                waveAmplitudeProvider = { if (waveEnabled && !suppressEffectsProvider()) waveAmplitudeState.value else 0f },
                 // The rise is drawn, not shaded, so it runs with the shader setting off too.
-                riseAmplitudeProvider = { waveAmplitude },
+                riseAmplitudeProvider = { waveAmplitudeState.value },
                 motionStyle = motionStyle,
+                fontWeight = LyricsSungWeight,
                 baseColor = unsungColor,
 
                 highlightColor = Color.White,
-                // The reading is drawn below, in one place for both paths. It used to move into
-                // the karaoke block when the line went active (above any backing vocal, and at a
-                // dimmer colour) and back out when it ended, so it jumped every line change.
+                // the reading is drawn below for both paths, moving it into the karaoke block made it jump on every line change
                 subLine = null,
                 highBloom = highBloom,
                 textAlign = textAlign,
@@ -417,24 +420,19 @@ fun LyricsGlowLine(
                 rubyColor = readingColor,
             )
         } else if (leadText.isNotEmpty()) {
-            // Inactive lines carry their readings too, so the ruby doesn't pop in and out as the
-            // active line moves. Needs its own layout capture — the karaoke path's holder only
-            // exists while the sweep is running.
+            // inactive lines carry their readings too so the ruby doesn't pop in and out, it needs its own layout capture
             val plainLayout = remember(leadText) { arrayOfNulls<TextLayoutResult>(1) }
             BasicText(
                 // same characters as the lead text, with a line break wherever the bold line wraps
                 text = steadyWrap.text,
                 style = leadStyle.copy(
-                    fontWeight = if (state == LyricsLineState.ACTIVE) FontWeight.Bold else FontWeight.SemiBold,
+                    fontWeight = if (state == LyricsLineState.ACTIVE) LyricsSungWeight else LyricsRestingWeight,
                 ),
                 color = textColor,
-                // No maxLines cap. A capped line ellipsised into "..." and simply lost the rest of
-                // the words — a long line is meant to wrap, not to be truncated, and there is
-                // nowhere else the reader can go to see what was cut.
+                // no maxlines cap, a capped line turned into dots and lost the rest of its words
                 overflow = TextOverflow.Clip,
                 onTextLayout = { plainLayout[0] = it },
-                // No karaoke head on an inactive line, so nothing is lit — the readings stay
-                // uniformly dim, matching the words above them.
+                // no karaoke head on an inactive line, so the readings stay as dim as the words above them
                 modifier = rememberRubyOverlay(
                     layoutHolder = plainLayout,
                     ruby = ruby,
@@ -461,20 +459,18 @@ fun LyricsGlowLine(
                 slide = leadText.isNotEmpty(),
                 words = parts.backingWords,
                 positionProvider = positionProvider,
-                waveAmplitudeProvider = { if (waveEnabled) waveAmplitude else 0f },
+                waveAmplitudeProvider = { if (waveEnabled && !suppressEffectsProvider()) waveAmplitudeState.value else 0f },
                 sweep = sweepActive,
 
-                expandProvider = { waveAmplitude },
+                expandProvider = { waveAmplitudeState.value },
                 highBloom = highBloom,
                 textAlign = textAlign,
                 motionStyle = motionStyle,
-                riseAmplitudeProvider = { waveAmplitude },
+                riseAmplitudeProvider = { waveAmplitudeState.value },
             )
         }
 
-        // The translation sits below both the line and its romanisation. It is written by
-        // LyricsTranslationHelper, which until now had no reader in the live player at all — the
-        // menu toggle wrote into flows nothing was collecting.
+        // the translation sits below the line and its romanisation, the menu toggle used to write into flows nothing collected
         if (!translationAbove) {
             TranslationSubText(translation, translationLoading, translationColor, textAlign, above = false)
         }
@@ -513,8 +509,12 @@ private fun FadingSubText(text: String?, color: ColorProducer, textAlign: TextAl
     // Keep the last text while folding away, or the exit would animate an empty line.
     val shown = remember { arrayOfNulls<String>(1) }
     if (!text.isNullOrBlank()) shown[0] = text
+    // starts where it is, like the visible flag did; a line with no text and nothing fading builds no transition, most lines on most songs
+    val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(!text.isNullOrBlank()) }
+    visibleState.targetState = !text.isNullOrBlank()
+    if (!visibleState.targetState && !visibleState.currentState && visibleState.isIdle) return
     androidx.compose.animation.AnimatedVisibility(
-        visible = !text.isNullOrBlank(),
+        visibleState = visibleState,
         enter = androidx.compose.animation.fadeIn(tween(SubTextFadeMs)) +
             androidx.compose.animation.expandVertically(tween(SubTextFadeMs)),
         exit = androidx.compose.animation.fadeOut(tween(SubTextFadeMs)) +
@@ -565,21 +565,13 @@ private fun TranslationLoadingDots(color: ColorProducer, modifier: Modifier = Mo
 private val RubyFontSize = 11.sp
 private val RubyLineHeight = 13.sp
 
-/**
- * Extra height added to every text line to make room for the reading.
- *
- * Applied through lineHeight rather than container padding so the space lands against EVERY visual
- * line, including ones created by wrapping — padding would only feed the first.
- */
+// extra height for every text line to fit the reading, set through line height so wrapped lines get it too
 private const val RubyHeadroomSp = 14f
 
 /** Gap between the lyric's baseline and its reading. Small on purpose — they read as one unit. */
 private const val RubyBaselineGapPx = 2f
 
-/**
- * Line-height style that opens the gap on the correct side: pinning glyphs to the bottom of their
- * line box leaves the slack above them, and vice versa.
- */
+// line height style that opens the gap on the correct side of the glyphs
 private fun rubyLineHeightStyle(placement: RubyPlacement) =
     androidx.compose.ui.text.style.LineHeightStyle(
         alignment = when (placement) {
@@ -592,15 +584,7 @@ private fun rubyLineHeightStyle(placement: RubyPlacement) =
 /** Which side of the lyric its reading sits on. */
 enum class RubyPlacement { ABOVE, BELOW }
 
-/**
- * Draws [ruby] readings against the characters they belong to, using the layout the text already
- * produced. Nothing here changes the text's own layout, so the karaoke mask — which is built from
- * the same [layoutHolder] — stays exactly in step.
- *
- * @param headProvider character offset of the karaoke head, read every frame. Readings light up as
- *   the head passes them so the pronunciation flows with the line instead of sitting there static
- *   while the words underneath it sweep.
- */
+// draws readings against the characters they belong to using the layout the text already made, so the karaoke mask stays in step
 @Composable
 private fun rememberRubyOverlay(
     layoutHolder: Array<TextLayoutResult?>,
@@ -613,9 +597,7 @@ private fun rememberRubyOverlay(
 ): Modifier {
     if (ruby.isNullOrEmpty()) return Modifier
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-    // Colour is deliberately NOT part of this style: baking the per-frame colour into the measure
-    // call would miss the TextMeasurer cache on every frame and re-lay-out every reading. The
-    // colour is applied at draw time instead, where it is free.
+    // colour is left out of this style on purpose, baking it in missed the measure cache every frame, so it's applied at draw time
     val style = MaterialTheme.typography.bodySmall.copy(
         fontSize = RubyFontSize,
         lineHeight = RubyLineHeight,
@@ -637,9 +619,8 @@ private fun rememberRubyOverlay(
 
             val line = layout.getLineForOffset(start)
             val left = layout.getHorizontalPosition(start, true)
-            // A token can straddle a wrap. Clamp it to the line its first character is on rather
-            // than measuring to a coordinate that belongs to the line below.
-            val right = if (layout.getLineForOffset(end - 1) != line) {
+            // a word that reaches the wrap ends at its line's edge, since the offset after it already sits at the start of the next line and the reading got skipped
+            val right = if (end >= layout.getLineEnd(line)) {
                 layout.getLineRight(line)
             } else {
                 layout.getHorizontalPosition(end, true)
@@ -653,20 +634,13 @@ private fun rememberRubyOverlay(
                 overflow = TextOverflow.Clip,
             ).also { measuredTokens[tokenIndex] = it }
 
-            // Centre the reading on its word, then keep it inside the line box so a long reading
-            // over a short word doesn't run off the edge.
+            // centre the reading on its word and keep it inside the line box so a long reading doesn't run off the edge
             val centred = (left + right) / 2f - measured.size.width / 2f
             val x = centred.coerceIn(
                 0f,
                 (size.width - measured.size.width).coerceAtLeast(0f),
             )
-            // Hang the reading off the BASELINE, not off the line box.
-            //
-            // The line box is deliberately taller than the text — that is where the headroom comes
-            // from — so pinning to its bottom edge parked the reading at the far end of that empty
-            // space, visibly detached from the word it belongs to. Sitting it just under the
-            // baseline keeps it attached, and the clamp stops a tall glyph pushing it into the
-            // next line.
+            // hang the reading off the baseline, pinning to the line box bottom left it far from its word in the empty headroom
             val y = when (placement) {
                 RubyPlacement.ABOVE ->
                     layout.getLineTop(line).coerceAtMost(
@@ -677,8 +651,7 @@ private fun rememberRubyOverlay(
                         .coerceAtMost(layout.getLineBottom(line) - measured.size.height)
             }
 
-            // Same fill the sweep uses, one word at a time: fully lit once the head is past the
-            // token, partially lit while inside it.
+            // same fill the sweep uses, one word at a time, fully lit once the head is past and partly lit inside it
             val lit = when {
                 head <= start -> 0f
                 head >= end -> 1f
@@ -726,44 +699,26 @@ private const val WaveCharsAhead = 3f
 private const val LegacyWaveLiftPx = 4.5f
 private const val LegacyWaveZoom = 0.09f
 
-// Style 1 motion. The line is drawn a letter at a time, each letter clipped to its own slot and
-// then moved - so a letter can rise without dragging a sliver of the line above or below with it
-// (which the old pixel-shifting shader did: the faint line under a rising word).
+// style 1 motion draws a letter at a time, each clipped to its own slot, so a rising letter doesn't drag a sliver of the line next to it
 
 /** How far an unsung letter waits below its place. It rises into place as it's sung. */
-private val WordWaitDrop = 3.dp
+internal val WordWaitDrop = 3.dp
 
-/**
- * A held word (a long note) lifts this much more and swells by [HeldZoom], in step with its glow.
- * It swells letter by letter as the sweep reaches each one, and the word spreads to make room.
- */
+// a held word lifts more and swells letter by letter as the sweep reaches each one, and the word spreads to make room
 private val HeldLift = 2.5.dp
 private const val HeldZoom = 0.075f
 
-/**
- * Critically damped follow times. A letter's rise tracks the sweep but never snaps (a one-letter
- * word would otherwise jump up in a frame); the swell breathes in and out slower.
- */
+// follow times so a letter's rise tracks the sweep without snapping, and the swell breathes slower
 private const val RiseFollowSec = 0.08f
 private const val SwellFollowSec = 0.2f
 
 /** A word is fully risen by this fraction of the way through it, so it's up before it's over. */
 private const val RiseCompleteAt = 0.85f
 
-/**
- * How much of a letter's rise is its own rather than its word's.
- *
- * Words alone hopped up as blocks - a long word was all the way up while the sweep had only just
- * entered it, and a short one popped. Letters alone stepped up like a staircase. Mixed, the word
- * starts lifting as a whole the moment it's sung and the letters the sweep has reached lift ahead
- * of it, so the line rises as one wave running through each word.
- */
+// how much of a letter's rise is its own, words alone hopped as blocks and letters alone stepped, mixed they rise as one wave
 private const val LetterRiseShare = 0.55f
 
-/**
- * A letter starts rising this many characters before the sweep reaches it, and is fully up once
- * the sweep is [LetterRiseSpanChars] further on. A wider span is a softer slope between letters.
- */
+// a letter starts rising this many characters before the sweep reaches it, a wider span is a softer slope
 private const val LetterRiseLeadChars = 0.5f
 private const val LetterRiseSpanChars = 2.5f
 
@@ -775,16 +730,8 @@ private const val LetterSwellSpanChars = 1.4f
 private const val SwellAttackFraction = 0.2f
 private const val SwellReleaseFraction = 0.12f
 
-/**
- * Room around the moving text, on every side, inside the layers that draw it.
- *
- * A RenderEffect (the bloom) and an offscreen layer (the sweep's highlight copy) only keep what
- * lies inside their own bounds, and those bounds were exactly the text's box. A letter that rose,
- * dropped or swelled past that box - the first word of a line growing left, descenders on the last
- * line dropping - was sliced off at the edge, and only while the bloom was on, so the cut flickered
- * in and out with held notes.
- */
-private val MotionBleed = 10.dp
+// room around the moving text on every side, an effect layer only keeps what's inside its bounds so risen letters were sliced off
+internal val MotionBleed = 10.dp
 
 /** Room around a row for its zoom, lift and glow, so the row's damage boundary never cuts them. */
 private val DamageBleed = 24.dp
@@ -792,21 +739,13 @@ private val DamageBleed = 24.dp
 /** Transforms closer than this (px) are drawn as one piece. */
 private const val MergeEpsilonPx = 0.1f
 
-/**
- * Ligatures off for Style 1. A ligature is one glyph covering two letters, so moving those letters
- * separately would tear it in half. Both karaoke copies and the resting line use the same setting,
- * so the line keeps its width when it becomes active.
- */
+// ligatures off for style 1, moving the letters of one glyph separately would tear it in half
 private const val NoLigatures = "liga 0, clig 0"
 
-private fun androidx.compose.ui.text.TextStyle.withLetterMotionFeatures(letterMotion: Boolean) =
+internal fun androidx.compose.ui.text.TextStyle.withLetterMotionFeatures(letterMotion: Boolean) =
     if (letterMotion) copy(fontFeatureSettings = NoLigatures) else this
 
-/**
- * Lays out exactly like the content, but gives the layer that follows [bleed] of extra room on
- * every side. Use as `layerBleed(b).graphicsLayer { ... }.padding(b)`: the layer grows, the content
- * inside it lands where it would have been anyway, and nothing around it moves.
- */
+// lays out like the content but gives the layer after it extra room on every side, nothing around it moves
 internal fun Modifier.layerBleed(bleed: androidx.compose.ui.unit.Dp): Modifier =
     layout { measurable, constraints ->
         val px = bleed.roundToPx()
@@ -819,11 +758,7 @@ internal fun Modifier.layerBleed(bleed: androidx.compose.ui.unit.Dp): Modifier =
         }
     }
 
-/**
- * Time weight of one space, relative to one letter, when a word runs straight into the next with
- * no gap. The sweep then crosses the space at the tail of the word instead of jumping it - the
- * jump was the abrupt cut at every word boundary.
- */
+// time weight of a space between words that run together, so the sweep glides across it instead of jumping
 private const val SpaceTimeWeight = 0.4f
 
 /** Below this the bloom is invisible, so the shader is skipped entirely (no offscreen pass). */
@@ -839,11 +774,7 @@ private const val BloomStrength = 1.6f
 private const val BloomLagChars = 1.6f
 private const val BloomSpanChars = 3.5f
 
-/**
- * Style 1 shader: bloom only. Words are moved by drawing (see [rememberWordMotionModifier]), so
- * nothing here displaces pixels - it reads each pixel where it is and adds a soft glow trailing the
- * head, strongest on a held word. Runs only while there's glow to show.
- */
+// style 1 shader is bloom only, it adds a soft glow trailing the head, strongest on a held word, and runs only while there's glow to show
 private const val BloomAgsl = """
 uniform shader content;
 uniform float2 layerSize;
@@ -862,8 +793,7 @@ uniform float bloomLag;
 uniform float bloomSpan;
 uniform float highQuality;
 
-// Outside the content, eval() returns its edge pixels stretched out - the hard line that ran off
-// the side of the active lyric. Samples outside are transparent instead.
+// outside the content eval returns stretched edge pixels, so samples out there are transparent insted
 half4 sampleIn(float2 p) {
     if (p.x < 0.0 || p.y < 0.0 || p.x > layerSize.x || p.y > layerSize.y) return half4(0.0);
     return content.eval(p);
@@ -877,8 +807,7 @@ half4 main(float2 coord) {
     float onLine = max(onCur, onPrev);
     if (onLine <= 0.0) return c;
 
-    // Distance from the head along the reading flow, wrapping onto the previous visual line.
-    // flowDir is -1 on a right-to-left line, where the flow runs the other way across the screen.
+    // distance from the head along the reading flow, wrapping onto the previous line and flipped on right to left lines
     float dxCur  = (coord.x - headX) * flowDir;
     float dxPrev = -((prevEnd - coord.x) + (headX - lineStart)) * flowDir;
     float dx = onPrev > 0.5 ? dxPrev : dxCur;
@@ -921,10 +850,7 @@ uniform float bloomLag;
 uniform float bloomSpan;
 uniform float highQuality;
 
-// The visual line the sweep just left, and where it ended. Without these the effect was clamped
-// to the head's own line, so the moment a long lyric wrapped, the trailing part of the glow -- the
-// few characters behind the head that should still be lit on the line above -- was cut off
-// mid-stride instead of easing out. See flowDx below.
+// the line the sweep just left and where it ended, without these the glow was cut off the moment a long lyric wrapped
 uniform float prevTop;
 uniform float prevBottom;
 uniform float prevEnd;
@@ -934,8 +860,7 @@ uniform float lineStart;
 // -1 on a right-to-left line: the flow runs leftward, lines start at the right and end at the left
 uniform float flowDir;
 
-// Bounds-safe sampling (the only change from the original): outside the content, eval() returned
-// the edge pixels stretched out, which drew a hard line off the side of the active lyric.
+// bounds safe sampling, outside the content eval returned stretched edge pixels and drew a hard line off the lyric
 uniform float2 layerSize;
 
 half4 sampleIn(float2 p) {
@@ -948,11 +873,7 @@ half4 main(float2 coord) {
     float onPrev = (hasPrev < 0.5 || coord.y < prevTop || coord.y > prevBottom) ? 0.0 : 1.0;
     float onLine = max(onCur, onPrev);
 
-    // Distance from the head measured along the READING FLOW, not along screen x. On the head's
-    // own line that is just the horizontal gap. On the previous line it continues around the
-    // wrap: how far the pixel sits from where that line ends, plus how far the head has already
-    // travelled from where this line starts. That makes the glow spill across the line break the
-    // way it would if the text were one continuous strip.
+    // distance from the head along the reading flow, so the glow spills across the line break like one continuous strip
     float dxCur  = (coord.x - headX) * flowDir;
     float dxPrev = -((prevEnd - coord.x) + (headX - lineStart)) * flowDir;
     float dx = onPrev > 0.5 ? dxPrev : dxCur;
@@ -973,18 +894,13 @@ half4 main(float2 coord) {
     half4 c = sampleIn(p);
 
     if (bloom > 0.0 && onLine > 0.0) {
-        // the bloom gets its own bell wider than the lift s and centred behind the
-        // than on it sharing the lift s bell put the glow exactly where the sweep s
-        // boundary is the one place the lit copy is half transparent and the dim
-        // dim so it landed on the faintest pixels on screen and was invisible
-        // Expressed as a lag from the head in flow space so it wraps with everything else.
+        // the bloom gets its own bell wider than the lift and centred behind it, sharing the lift bell put the glow on the faintest pixels where it was invisible
         float bdx = dx + bloomLag;
         float ba = min(1.0, abs(bdx) / max(bloomSpan, 1.0));
         float bw = 1.0 - ba;
         float bbell = bw * bw * (3.0 - 2.0 * bw) * onLine;
 
-        // four diagonal taps always the axis aligned four only on the high setting
-        // alone still read as a halo they just make it very slightly less round
+        // four diagonal taps always and the axis aligned four only on high, the diagonal ones alone still read as a halo
         half4 b = sampleIn(p + float2(bloomR, bloomR))
                 + sampleIn(p + float2(bloomR, -bloomR))
                 + sampleIn(p + float2(-bloomR, bloomR))
@@ -1004,10 +920,7 @@ half4 main(float2 coord) {
 """
 
 
-/**
- * Where the sweep is, for a caller that has to follow it - the bottom card slides a long line
- * sideways to keep the sung part in view. Written from draw, so reading it costs nothing.
- */
+// where the sweep is for a caller that has to follow it, written from draw so reading it costs nothing
 internal class SweepProbe {
     /** The sweep's x in the text's own coordinates, 0 before it starts. */
     var headX = 0f
@@ -1033,17 +946,15 @@ internal fun KaraokeSweepText(
     rubyColor: ColorProducer = DefaultRubyColor,
     motionStyle: com.mochyy.mochymusic.constants.LyricsMotionStyle =
         com.mochyy.mochymusic.constants.LyricsMotionStyle.MOTION,
-    /**
-     * Style 1 word rise, 0..1 with the line becoming active. Separate from [waveAmplitudeProvider]
-     * on purpose: that one is zero when the lyrics shader is switched off, and the rise is drawn
-     * without the shader, so it keeps working.
-     */
+    // style 1 word rise from 0 to 1, kept apart from the wave amplitude because that is zero with the shader off and the rise doesn't need it
     riseAmplitudeProvider: () -> Float = waveAmplitudeProvider,
     /** One line that never wraps: the bottom card scrolls it sideways instead. */
     singleLine: Boolean = false,
     /** Letter rise and swell distances, relative to the full-size line. */
     motionScale: Float = 1f,
     probe: SweepProbe? = null,
+    // both copies share it, or the lit words wouldn't sit over the dim ones; the bottom card keeps bold to match its plain line
+    fontWeight: FontWeight = FontWeight.Bold,
 ) {
     val wordMotion = motionStyle.risesWords
     val head = rememberKaraokeHead(text, words, positionProvider, wordMotion)
@@ -1058,14 +969,14 @@ internal fun KaraokeSweepText(
     val layoutHolder = remember(text) { arrayOfNulls<TextLayoutResult>(1) }
 
     val sung = remember(text) { Path() }
+    // the sweep moves before composition each frame, so the lit copy joins on the very frame it starts; lines still to come skip its layout and layer, which made the lyrics page stall as it opened
+    val reached by remember(head) { derivedStateOf { head.offset.floatValue > 0f } }
 
     val effect: Modifier
     val motion: Modifier
     if (wordMotion) {
         effect = rememberBloomModifier(layoutHolder, head, text.length, waveAmplitudeProvider, highBloom)
-        // Letters move by drawing, inside the bloom layer so the glow sees them where they are.
-        // Without AGSL there's no bloom pass, so a soft light behind a held word stands in for it
-        // (only while the lyrics shader setting is on - off means no glow at all).
+        // letters move by drawing inside the bloom layer, without agsl a soft light behind a held word stands in when the lyrics shader is on
         val fakeGlow = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         motion = rememberWordMotionModifier(
             layoutHolder = layoutHolder,
@@ -1078,8 +989,7 @@ internal fun KaraokeSweepText(
         effect = rememberLegacyWaveModifier(layoutHolder, head, text.length, waveAmplitudeProvider, highBloom)
         motion = Modifier
     }
-    // Applied outside the wave shader so the readings stay still while the sung word lifts — a
-    // reading that rides the wave with its word reads as jitter at this size.
+    // applied outside the wave shader so the readings stay still while the sung word lifts
     val rubyOverlay = rememberRubyOverlay(
         layoutHolder = layoutHolder,
         ruby = ruby,
@@ -1091,9 +1001,7 @@ internal fun KaraokeSweepText(
     )
 
     Column(modifier = rubyOverlay) {
-        // The effect layer is [MotionBleed] bigger than the text on every side (see there), so a
-        // letter that moves past the text's box is still inside the layer. The letters are drawn
-        // after the padding, in the text's own coordinates.
+        // the effect layer is bigger than the text on every side so a moving letter stays inside it, letters draw after the padding
         Box(
             modifier = Modifier
                 .layerBleed(MotionBleed)
@@ -1102,13 +1010,10 @@ internal fun KaraokeSweepText(
                 .then(motion)
         ) {
 
-            // Both copies must lay out identically or the sweep mask, which is built from the
-            // first copy's TextLayoutResult and clipped over the second, lands in the wrong place.
-            // That includes the line cap: capping at 3 lines also ellipsised long lines into
-            // "..." and dropped the rest of the words outright.
+            // both copies must lay out the same or the sweep mask lands in the wrong place, that includes the lien cap
             BasicText(
                 text = text,
-                style = style.copy(fontWeight = FontWeight.Bold, textAlign = textAlign),
+                style = style.copy(fontWeight = fontWeight, textAlign = textAlign),
                 color = baseColor,
                 overflow = TextOverflow.Clip,
                 softWrap = !singleLine,
@@ -1119,91 +1024,89 @@ internal fun KaraokeSweepText(
                 },
             )
 
-            Text(
-                text = text,
-                style = style,
-                color = highlightColor,
-                fontWeight = FontWeight.Bold,
-                textAlign = textAlign,
-                overflow = TextOverflow.Clip,
-                softWrap = !singleLine,
-                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                modifier = Modifier
-                    // Room around the text, as for the effect layer: an offscreen layer keeps only
-                    // what's inside it, and glyph ink that reaches past the line's ends (a "y"
-                    // tail, an "f" hook) was lit on the dim copy but cut on the lit one.
-                    .layerBleed(MotionBleed)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .padding(MotionBleed)
-                    .drawWithContent {
-                        val layout = layoutHolder[0] ?: return@drawWithContent
-                        val h = head.offset.floatValue
-                        if (h <= 0f) return@drawWithContent
-                        val len = text.length
-                        if (len == 0) return@drawWithContent
-                        val reach = MotionBleed.toPx()
-                        val lastLine = layout.lineCount - 1
-                        // The sung area reaches into the room around the text on the outside edges
-                        // only - between lines it stops exactly at the boundary, so it never lights
-                        // the top of the line below.
-                        fun topOf(line: Int) = layout.getLineTop(line) - if (line == 0) reach else 0f
-                        fun bottomOf(line: Int) =
-                            layout.getLineBottom(line) + if (line == lastLine) reach else 0f
+            if (reached) {
+                Text(
+                    text = text,
+                    style = style,
+                    color = highlightColor,
+                    fontWeight = fontWeight,
+                    textAlign = textAlign,
+                    overflow = TextOverflow.Clip,
+                    softWrap = !singleLine,
+                    maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                    modifier = Modifier
+                        // room around the text like the effect layer, glyph ink past the line ends was lit on the dim copy but cut on the lit one
+                        .layerBleed(MotionBleed)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .padding(MotionBleed)
+                        .drawWithContent {
+                            val layout = layoutHolder[0] ?: return@drawWithContent
+                            val h = head.offset.floatValue
+                            if (h <= 0f) return@drawWithContent
+                            val len = text.length
+                            if (len == 0) return@drawWithContent
+                            val reach = MotionBleed.toPx()
+                            val lastLine = layout.lineCount - 1
+                            // the sung area reaches into the spare room only on the outside edges, between lines it stops at the boundary
+                            fun topOf(line: Int) = layout.getLineTop(line) - if (line == 0) reach else 0f
+                            fun bottomOf(line: Int) =
+                                layout.getLineBottom(line) + if (line == lastLine) reach else 0f
 
-                        val headOffset = h.toInt().coerceIn(0, len)
-                        val headLine = layout.shownLineFor(headOffset.coerceAtMost(len - 1))
-                        val rtl = layout.isRtlLine(headLine)
-                        // the way the sweep travels on screen: right to left for arabic, hebrew...
-                        val flow = if (rtl) -1f else 1f
+                            val headOffset = h.toInt().coerceIn(0, len)
+                            val headLine = layout.shownLineFor(headOffset.coerceAtMost(len - 1))
+                            val rtl = layout.isRtlLine(headLine)
+                            // the way the sweep travels on screen: right to left for arabic, hebrew...
+                            val flow = if (rtl) -1f else 1f
 
-                        val headX = layout.sweepHeadX(h, headOffset, headLine, len, rtl)
-                        probe?.headX = headX
-                        val lineTop = topOf(headLine)
-                        val lineBottom = bottomOf(headLine)
+                            val headX = layout.sweepHeadX(h, headOffset, headLine, len, rtl)
+                            probe?.headX = headX
+                            val lineTop = topOf(headLine)
+                            val lineBottom = bottomOf(headLine)
 
-                        val softFrom = layout.getHorizontalPosition(
-                            (headOffset - EdgeSoftChars).coerceAtLeast(layout.getLineStart(headLine)),
-                            true,
-                        )
-                        // one character back, but no more than a latin letter: across a whole kanji the sung one and the one before it both sat half lit
-                        val softMax = fontPx(layout) * LatinLetterEm
-                        val fromX = if ((headX - softFrom) * flow > 0f) {
-                            headX - flow * minOf((headX - softFrom) * flow, softMax)
-                        } else {
-                            headX - EdgeSoftPx * flow
-                        }
-                        val toX = headX + EdgeLeadPx * flow
-
-                        sung.rewind()
-                        for (line in 0..headLine) {
-                            var left = layout.getLineLeft(line) - reach
-                            var right = layout.getLineRight(line) + reach
-                            // the head's own line is lit from where it starts up to the head
-                            if (line == headLine && headOffset < len) {
-                                if (rtl) left = maxOf(toX, left) else right = minOf(toX, right)
-                            }
-                            if (right > left) {
-                                sung.addRect(Rect(left, topOf(line), right, bottomOf(line)))
-                            }
-                        }
-
-                        clipPath(sung) { this@drawWithContent.drawContent() }
-
-                        if (headOffset < len) {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    0f to Color.Black,
-                                    1f to Color.Transparent,
-                                    startX = fromX,
-                                    endX = toX,
-                                ),
-                                topLeft = Offset(minOf(fromX, toX), lineTop),
-                                size = Size(kotlin.math.abs(toX - fromX), lineBottom - lineTop),
-                                blendMode = BlendMode.DstIn,
+                            val softFrom = layout.getHorizontalPosition(
+                                (headOffset - EdgeSoftChars).coerceAtLeast(layout.getLineStart(headLine)),
+                                true,
                             )
-                        }
-                    },
-            )
+                            // one character back, but no more than a latin letter: across a whole kanji the sung one and the one before it both sat half lit
+                            val softMax = fontPx(layout) * LatinLetterEm
+                            val fromX = if ((headX - softFrom) * flow > 0f) {
+                                headX - flow * minOf((headX - softFrom) * flow, softMax)
+                            } else {
+                                headX - EdgeSoftPx * flow
+                            }
+                            val toX = headX + EdgeLeadPx * flow
+
+                            sung.rewind()
+                            for (line in 0..headLine) {
+                                var left = layout.getLineLeft(line) - reach
+                                var right = layout.getLineRight(line) + reach
+                                // the head's own line is lit from where it starts up to the head
+                                if (line == headLine && headOffset < len) {
+                                    if (rtl) left = maxOf(toX, left) else right = minOf(toX, right)
+                                }
+                                if (right > left) {
+                                    sung.addRect(Rect(left, topOf(line), right, bottomOf(line)))
+                                }
+                            }
+
+                            clipPath(sung) { this@drawWithContent.drawContent() }
+
+                            if (headOffset < len) {
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        0f to Color.Black,
+                                        1f to Color.Transparent,
+                                        startX = fromX,
+                                        endX = toX,
+                                    ),
+                                    topLeft = Offset(minOf(fromX, toX), lineTop),
+                                    size = Size(kotlin.math.abs(toX - fromX), lineBottom - lineTop),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                        },
+                )
+            }
         }
 
         if (!subLine.isNullOrBlank()) {
@@ -1218,8 +1121,7 @@ internal fun KaraokeSweepText(
     }
 }
 
-// the line an offset is on, kept to the lines the layout shows: when text is too wide for a maxLines = 1
-// layout (the bottom card's) it still wraps onto a hidden line 1, and asking that line anything crashed
+// keep an offset to the lines the layout shows, a maxlines 1 layout still wraps onto a hidden line and asking it crashed
 internal fun TextLayoutResult.shownLineFor(offset: Int): Int = getLineForOffset(offset).coerceAtMost(lineCount - 1)
 
 internal fun TextLayoutResult.isRtlLine(line: Int): Boolean =
@@ -1314,13 +1216,7 @@ internal fun splitBackingVocal(
     )
 }
 
-/**
- * The timed words with their brackets removed, to match the split texts, which have none.
- *
- * Timed words keep the brackets of the original line ("(ooh", "yeah)"). The sweep finds each word
- * by searching the text it draws, and "(ooh" is not in "ooh yeah", so the first and last backing
- * words were never found: the sweep sat still until the middle word and stopped before the end.
- */
+// timed words with their brackets removed to match the split texts, or the first and last backing words were never found
 private fun List<com.mochyy.mochymusic.lyrics.WordTimestamp>.withoutBrackets() =
     mapNotNull { word ->
         val bare = word.text.filterNot { it == '(' || it == ')' || it == '[' || it == ']' }
@@ -1353,19 +1249,15 @@ private fun BackingVocalLine(
     val expand = rememberBackingExpand(words, positionProvider, expandProvider)
     val wordMotion = motionStyle.risesWords
 
-    // Keep the sweep for as long as the backing line is on screen. It used to drop back to the
-    // plain copy the moment the main line finished, while a backing vocal that trails the line
-    // was still being sung, so the sweep stopped halfway and the text flashed to full brightness.
-    val visible by remember(expand) { derivedStateOf { expand.floatValue > 0.01f } }
+    // keep the sweep as long as the backing line is on screen, dropping it early made the text flash to full brightness
+    val visible by remember(expand) { derivedStateOf { expand() > 0.01f } }
     val useSweep = !words.isNullOrEmpty() && (sweep || visible)
 
     Box(
         modifier = Modifier
-            // Clipped only while it opens, and only on the edge it opens from. A permanent clip to
-            // its bounds cut the backing words' descenders off as they dropped, and their tops as
-            // they swelled, with no room at all around the text.
+            // clipped only while it opens and only on its opening edge, a permanent clip cut off descenders and tops
             .drawWithContent {
-                val e = expand.floatValue
+                val e = expand()
                 if (e >= 1f) {
                     drawContent()
                 } else {
@@ -1378,18 +1270,17 @@ private fun BackingVocalLine(
                     ) { this@drawWithContent.drawContent() }
                 }
             }
-            // Hidden until it is sung and folded away after: it opens to its full height while
-            // its words are being sung and closes again once they are done.
+            // hidden untill it is sung and folded away after, it opens to full height while its words are sung
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
-                val e = expand.floatValue.coerceIn(0f, 1f)
+                val e = expand().coerceIn(0f, 1f)
                 val height = (placeable.height * e).roundToInt()
                 layout(placeable.width, height) {
 
                     placeable.place(0, if (slide) height - placeable.height else 0)
                 }
             }
-            .graphicsLayer { alpha = expand.floatValue.coerceIn(0f, 1f) },
+            .graphicsLayer { alpha = expand().coerceIn(0f, 1f) },
     ) {
 
         if (useSweep) {
@@ -1410,8 +1301,7 @@ private fun BackingVocalLine(
         } else {
             BasicText(
                 text = text,
-                // Same font features as the karaoke copy, so the line keeps its width (and its
-                // wrapping) when it switches between the two.
+                // same font features as the karaoke copy so the line keeps its width and wrapping when it switches
                 style = MaterialTheme.typography.headlineSmall.copy(
                     fontSize = BackingVocalFontSize,
                     lineHeight = BackingVocalLineHeight,
@@ -1433,39 +1323,51 @@ private fun rememberBackingExpand(
     words: List<com.mochyy.mochymusic.lyrics.WordTimestamp>?,
     positionProvider: () -> Long,
     lineAmplitudeProvider: () -> Float,
-): androidx.compose.runtime.MutableFloatState {
-    val state = remember(words) { mutableFloatStateOf(0f) }
+): () -> Float {
     val firstStart = remember(words) { words?.firstOrNull()?.startTime }
     val lastEnd = remember(words) { words?.lastOrNull()?.endTime }
+    // untimed backing vocals simply follow the parent line amplitude without running a 120 hz frame loop
+    if (firstStart == null || lastEnd == null) {
+        val currentAmplitude = androidx.compose.runtime.rememberUpdatedState(lineAmplitudeProvider)
+        return remember { { currentAmplitude.value().coerceIn(0f, 1f) } }
+    }
+
+    val state = remember(words) { mutableFloatStateOf(0f) }
 
     LaunchedEffect(words, positionProvider) {
+        var lastSec = Double.NaN
         while (true) {
+            var sec = 0.0
+            var changed = false
             withFrameMillis {
-                val sec = positionProvider() / 1000.0
-                val own = if (firstStart == null || lastEnd == null) {
-                    0f
-                } else {
-                    when {
-                        sec >= firstStart && sec <= lastEnd -> 1f
-                        sec < firstStart -> smoothstep(
-                            ((sec - (firstStart - BackingLeadInSec)) / BackingLeadInSec).toFloat()
-                        )
-                        else -> 1f - smoothstep(((sec - lastEnd) / BackingTailSec).toFloat())
-                    }
+                sec = positionProvider() / 1000.0
+                val next = when {
+                    sec >= firstStart && sec <= lastEnd -> 1f
+                    sec < firstStart -> smoothstep(
+                        ((sec - (firstStart - BackingLeadInSec)) / BackingLeadInSec).toFloat()
+                    )
+                    else -> 1f - smoothstep(((sec - lastEnd) / BackingTailSec).toFloat())
                 }
-                // Timed backing vocals follow their own words: they open just before they are sung
-                // and fold away once done. Taking the larger of this and the main line's state kept
-                // them open for the whole line and they never hid. Untimed ones still follow the line.
-                val next = if (firstStart == null || lastEnd == null) {
-                    lineAmplitudeProvider().coerceIn(0f, 1f)
-                } else {
-                    own
+                if (next != state.floatValue) {
+                    state.floatValue = next
+                    changed = true
                 }
-                if (next != state.floatValue) state.floatValue = next
+            }
+            val paused = sec == lastSec
+            lastSec = sec
+            val offWindow = sec < firstStart - BackingLeadInSec - 0.25 || sec > lastEnd + BackingTailSec + 0.25
+            // rest backing lines that are closed and out of range or paused instead of waking at 120 hz
+            if (!changed && (offWindow || (paused && state.floatValue <= 0f))) {
+                val waitMs = if (!paused && sec < firstStart - BackingLeadInSec - 0.25) {
+                    ((firstStart - BackingLeadInSec - 0.2 - sec) * 1000.0).toLong().coerceIn(32L, 180L)
+                } else {
+                    180L
+                }
+                kotlinx.coroutines.delay(waitMs)
             }
         }
     }
-    return state
+    return remember(state) { { state.floatValue } }
 }
 
 private val BackingVocalFontSize = 21.sp
@@ -1483,12 +1385,14 @@ private var sharedLegacyShader: Any? = null
 /** Style 1: the bloom pass. Skipped (no render effect at all) whenever nothing is glowing. */
 @Suppress("NewApi")
 @Composable
-private fun rememberBloomModifier(
+internal fun rememberBloomModifier(
     layoutHolder: Array<TextLayoutResult?>,
     head: KaraokeHead,
     textLength: Int,
     amplitudeProvider: () -> Float,
     highBloom: Boolean,
+    bleed: androidx.compose.ui.unit.Dp = MotionBleed,
+    pixelScale: Float = 1f,
 ): Modifier {
     val shader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1499,7 +1403,7 @@ private fun rememberBloomModifier(
     }
     if (shader == null) return Modifier
 
-    val cache = remember { WaveEffectCache() }
+    val cache = remember(highBloom, pixelScale) { WaveEffectCache() }
 
     return Modifier.graphicsLayer {
         val layout = layoutHolder[0]
@@ -1526,8 +1430,8 @@ private fun rememberBloomModifier(
             LyricsFontSize.toPx() * 0.5f
         }
 
-        // The layer is [MotionBleed] bigger than the text on every side; the text starts at o.
-        val o = MotionBleed.roundToPx().toFloat()
+        // The layer is [bleed] bigger than the text on every side; the text starts at o.
+        val o = bleed.roundToPx().toFloat()
         shader.setAgslUniform("layerSize", size.width, size.height)
         shader.setAgslUniform("headX", headX + o)
         shader.setAgslUniform("lineTop", layout.getLineTop(headLine) + o)
@@ -1535,7 +1439,7 @@ private fun rememberBloomModifier(
         shader.setAgslUniform("lineStart", layout.lineStartX(headLine, rtl) + o)
         shader.setAgslUniform("flowDir", if (rtl) -1f else 1f)
         shader.setAgslUniform("bloom", bloom)
-        shader.setAgslUniform("bloomR", BloomRadiusPx)
+        shader.setAgslUniform("bloomR", BloomRadiusPx * pixelScale)
         shader.setAgslUniform("bloomLag", charWidth * BloomLagChars)
         shader.setAgslUniform("bloomSpan", charWidth * BloomSpanChars)
         shader.setAgslUniform("highQuality", if (highBloom) 1f else 0f)
@@ -1555,10 +1459,68 @@ private fun rememberBloomModifier(
     }
 }
 
+// where a sweep's head is, in the layer's own pixels, for the bloom around it; glow is how strongly it shines, 0 to 1
+internal class SweepHeadGeometry(
+    val headX: Float,
+    val lineTop: Float,
+    val lineBottom: Float,
+    val lineStart: Float,
+    val charWidth: Float,
+    val glow: Float,
+)
+
+// the same bloom centred on a point instead of trailing a head, fading out spanPx either side, for things that aren't letters like the gap dots
+internal fun glowAround(centreX: Float, spanPx: Float, top: Float, bottom: Float, glow: Float) = SweepHeadGeometry(
+    headX = centreX + spanPx * BloomLagChars / BloomSpanChars,
+    lineTop = top,
+    lineBottom = bottom,
+    lineStart = 0f,
+    charWidth = spanPx / BloomSpanChars,
+    glow = glow,
+)
+
+// the page's bloom around a sweep head on any text that can say where its head is (the share's cinematic words); android 13+, nothing at all before that
+@Suppress("NewApi")
+@Composable
+internal fun Modifier.sweepBloom(highBloom: Boolean, head: androidx.compose.ui.unit.Density.() -> SweepHeadGeometry?): Modifier {
+    val shader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            sharedBloomShader ?: createAgslShader(BloomAgsl).also { sharedBloomShader = it }
+        } else {
+            null
+        }
+    } ?: return this
+    val cache = remember { WaveEffectCache() }
+    return graphicsLayer {
+        val at = head()
+        val bloom = if (at == null) 0f else BloomStrength * at.glow.coerceIn(0f, 1f)
+        if (at == null || bloom <= BloomCutoff) {
+            renderEffect = null
+            return@graphicsLayer
+        }
+        shader.setAgslUniform("layerSize", size.width, size.height)
+        shader.setAgslUniform("headX", at.headX)
+        shader.setAgslUniform("lineTop", at.lineTop)
+        shader.setAgslUniform("lineBottom", at.lineBottom)
+        shader.setAgslUniform("lineStart", at.lineStart)
+        shader.setAgslUniform("flowDir", 1f)
+        shader.setAgslUniform("bloom", bloom)
+        shader.setAgslUniform("bloomR", BloomRadiusPx)
+        shader.setAgslUniform("bloomLag", at.charWidth * BloomLagChars)
+        shader.setAgslUniform("bloomSpan", at.charWidth * BloomSpanChars)
+        shader.setAgslUniform("highQuality", if (highBloom) 1f else 0f)
+        shader.setAgslUniform("hasPrev", 0f)
+        shader.setAgslUniform("prevTop", 0f)
+        shader.setAgslUniform("prevBottom", 0f)
+        shader.setAgslUniform("prevEnd", 0f)
+        renderEffect = cache.effectFor(shader, at.headX, 1f, at.glow, 0, size.width, size.height)
+    }
+}
+
 /** Style 2: the original wave - a lift-and-zoom bell that follows the head across the letters. */
 @Suppress("NewApi")
 @Composable
-private fun rememberLegacyWaveModifier(
+internal fun rememberLegacyWaveModifier(
     layoutHolder: Array<TextLayoutResult?>,
     head: KaraokeHead,
     textLength: Int,
@@ -1566,6 +1528,8 @@ private fun rememberLegacyWaveModifier(
     amplitudeProvider: () -> Float,
 
     highBloom: Boolean,
+    bleed: androidx.compose.ui.unit.Dp = MotionBleed,
+    pixelScale: Float = 1f,
 ): Modifier {
 
     val shader = remember {
@@ -1577,7 +1541,7 @@ private fun rememberLegacyWaveModifier(
     }
     if (shader == null) return Modifier
 
-    val cache = remember { WaveEffectCache() }
+    val cache = remember(highBloom, pixelScale) { WaveEffectCache() }
 
     return Modifier.graphicsLayer {
         val layout = layoutHolder[0]
@@ -1605,28 +1569,26 @@ private fun rememberLegacyWaveModifier(
             LyricsFontSize.toPx() * 0.5f
         }
 
-        // The layer is [MotionBleed] bigger than the text on every side; the text starts at o.
-        // Only the coordinates move - the shader and its look are untouched.
-        val o = MotionBleed.roundToPx().toFloat()
+        // the layer is bigger than the text on every side so the text starts at the offset, only coordinates move
+        val o = bleed.roundToPx().toFloat()
         shader.setAgslUniform("layerSize", size.width, size.height)
         shader.setAgslUniform("headX", headX + o)
         shader.setAgslUniform("spanBehind", charWidth * WaveCharsBehind)
         shader.setAgslUniform("spanAhead", charWidth * WaveCharsAhead)
-        shader.setAgslUniform("liftPx", LegacyWaveLiftPx * amp)
+        shader.setAgslUniform("liftPx", LegacyWaveLiftPx * amp * pixelScale)
         shader.setAgslUniform("zoomAmt", LegacyWaveZoom * amp)
         shader.setAgslUniform("baseY", layout.getLineBaseline(headLine) + o)
         shader.setAgslUniform("lineTop", layout.getLineTop(headLine) + o)
         shader.setAgslUniform("lineBottom", layout.getLineBottom(headLine) + o)
         shader.setAgslUniform("bloom", BloomStrength * head.glow.floatValue * amp)
-        shader.setAgslUniform("bloomR", BloomRadiusPx)
+        shader.setAgslUniform("bloomR", BloomRadiusPx * pixelScale)
         shader.setAgslUniform("bloomLag", charWidth * BloomLagChars)
         shader.setAgslUniform("bloomSpan", charWidth * BloomSpanChars)
         shader.setAgslUniform("highQuality", if (highBloom) 1f else 0f)
         shader.setAgslUniform("lineStart", layout.lineStartX(headLine, rtl) + o)
         shader.setAgslUniform("flowDir", if (rtl) -1f else 1f)
 
-        // Let the trailing glow continue onto the line the sweep just wrapped off, instead of
-        // being clipped at the line break.
+        // let the trailing glow continue onto the line the sweep just wrapped off instead of being clipped at the break
         if (headLine > 0) {
             shader.setAgslUniform("hasPrev", 1f)
             shader.setAgslUniform("prevTop", layout.getLineTop(headLine - 1) + o)
@@ -1665,9 +1627,7 @@ private class WaveEffectCache {
         headX: Float,
         amplitude: Float,
         glow: Float,
-        // RenderEffects are immutable snapshots of the uniforms, so the line index has to be part
-        // of the key: on a wrap headX can land on the same quantised bucket it held on the line
-        // above, and the stale effect would keep painting the old line's band.
+        // render effects are snapshots so the line index is part of the key, or a stale effect kept painting the old line's band
         headLine: Int,
         width: Float,
         height: Float,
@@ -1722,14 +1682,7 @@ internal class KaraokeHead(
     val motionTick = androidx.compose.runtime.mutableIntStateOf(0)
 }
 
-/**
- * The pieces a line is moved in: letters (grapheme clusters, so an accented letter or an emoji stays
- * whole), or whole words where letters can't be pulled apart cleanly.
- *
- * @property word the visual word each cell belongs to.
- * @property tiled the cells can tile each line edge to edge - plain left-to-right text. Right-to-left
- *   text keeps the old per-word glyph boxes instead.
- */
+// the pieces a line moves in, letters or whoel words where letters can't be pulled apart, right to left text keeps per word boxes
 internal class MotionCells(
     val starts: IntArray,
     val ends: IntArray,
@@ -1777,10 +1730,7 @@ internal fun motionCells(text: String, wordStarts: IntArray, wordEnds: IntArray)
     return MotionCells(starts.toIntArray(), ends.toIntArray(), owner.toIntArray(), tiled = ltr)
 }
 
-/**
- * Scripts whose letters are separate shapes. Joined and shaped scripts (Arabic, Devanagari, Thai...)
- * would be torn apart mid-stroke by moving their letters separately, so their words move whole.
- */
+// scripts whose letters are separate shapes, joined scripts like arabic would tear mid stroke so their words move whole
 internal fun splitsIntoLetters(text: String, start: Int, end: Int): Boolean {
     var i = start
     while (i < end) {
@@ -1801,11 +1751,7 @@ internal fun splitsIntoLetters(text: String, start: Int, end: Int): Boolean {
     return true
 }
 
-/**
- * The words a line is drawn as, for per-word motion: runs of non-space characters, except that
- * Chinese and Japanese characters each count as their own word (there are no spaces to split on,
- * and they are sung one at a time).
- */
+// the words a line is drawn as for per word motion, each chinese or japanese character counts as its own word
 internal fun visualWords(text: String): Pair<IntArray, IntArray> {
     val starts = ArrayList<Int>()
     val ends = ArrayList<Int>()
@@ -1879,7 +1825,7 @@ private const val SyllableGlyphWeight = 3
 private const val GlowAttackFraction = 0.35f
 private const val GlowReleaseFraction = 0.3f
 
-private class TimedRange(
+internal class TimedRange(
     val start: Int,
     val end: Int,
     val startTime: Double,
@@ -1960,144 +1906,35 @@ private fun rememberKaraokeHead(
     /** Style 1: sweep through spaces smoothly and drive the per-word rise/swell springs. */
     wordMotion: Boolean = false,
 ): KaraokeHead {
-
-    val timed = remember(text, words) {
-        var searchFrom = 0
-        words.mapNotNull { word ->
-            val trimmed = word.text.trim()
-            val start = if (trimmed.isEmpty()) -1 else text.indexOf(trimmed, searchFrom)
-            if (start < 0) return@mapNotNull null
-            searchFrom = start + trimmed.length
-            TimedRange(start, searchFrom, word.startTime, word.endTime, sungLength(text, start, searchFrom))
-        }
-    }
-
-    val head = remember(text, words) {
-        val (starts, ends) = visualWords(text)
-        KaraokeHead(starts, ends, motionCells(text, starts, ends))
-    }
+    val timed = remember(text, words) { karaokeTimedRanges(text, words) }
+    val head = remember(text, words) { karaokeHeadFor(text) }
 
     LaunchedEffect(text, timed, positionProvider, wordMotion) {
-
+        val firstStart = timed.firstOrNull()?.startTime
+        val lastEnd = timed.lastOrNull()?.endTime
         var lastFrameNanos = -1L
+        var lastPosSec = Double.NaN
         while (true) {
+            var moved = false
+            var posSec = 0.0
             withFrameNanos { frameNanos ->
+                val dt = if (lastFrameNanos < 0L) 0.016f else ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.064f)
                 // the provider is a playback clock that already moves on the frame's own time, so no guessing between polls
-                val positionSec = positionProvider() / 1000.0
-
-                var next = 0f
-                var nextGlow = 0f
-                var nextSwell = 0f
-                for (index in timed.indices) {
-                    val word = timed[index]
-                    if (positionSec < word.startTime) break
-
-                    if (positionSec >= word.endTime) {
-                        next = word.end.toFloat()
-
-                        val following = timed.getOrNull(index + 1) ?: continue
-                        val gap = following.startTime - word.endTime
-                        if (gap > 0.0 && positionSec < following.startTime) {
-                            val through = ((positionSec - word.endTime) / gap).coerceIn(0.0, 1.0)
-                            next = word.end +
-                                (following.start - word.end) * smoothstep(through.toFloat())
-                        }
-                        continue
-                    }
-
-                    val span = word.endTime - word.startTime
-                    if (span <= 0.0) break
-                    val within = ((positionSec - word.startTime) / span).coerceIn(0.0, 1.0)
-                    val length = (word.end - word.start).coerceAtLeast(1)
-
-                    // When the next word starts the instant this one ends, the space between them
-                    // has no time of its own, and the head used to jump it in one frame - the
-                    // abrupt cut at every word boundary. Style 1 gives the space a small share of
-                    // this word's time instead, so the sweep glides across it.
-                    val following = timed.getOrNull(index + 1)
-                    val tail = if (
-                        wordMotion && following != null &&
-                        following.startTime - word.endTime <= NoGapSec &&
-                        following.start > word.end
-                    ) {
-                        following.start - word.end
-                    } else {
-                        0
-                    }
-                    next = if (tail > 0) {
-                        val letters = length.toFloat()
-                        val letterShare = letters / (letters + tail * SpaceTimeWeight)
-                        val w = within.toFloat()
-                        if (w <= letterShare) {
-                            word.start + letters * (w / letterShare)
-                        } else {
-                            word.end + tail * ((w - letterShare) / (1f - letterShare))
-                        }
-                    } else {
-                        word.start + (length * within).toFloat()
-                    }
-
-                    val secPerChar = (span / word.sungLength).toFloat()
-                    val hold = smoothstep(
-                        (secPerChar - FastSecPerChar) / (SlowSecPerChar - FastSecPerChar)
-                    )
-                    val w = within.toFloat()
-                    nextGlow = hold *
-                        smoothstep(w / GlowAttackFraction) *
-                        smoothstep((1f - w) / GlowReleaseFraction)
-                    // The swell has its own, squarer envelope: it fills the letters one by one as
-                    // they're sung, so it has to still be there when the sweep reaches the last
-                    // letter. The glow's longer release had it gone by then.
-                    nextSwell = hold *
-                        smoothstep(w / SwellAttackFraction) *
-                        smoothstep((1f - w) / SwellReleaseFraction)
-                    break
-                }
-
-                if (next != head.offset.floatValue) head.offset.floatValue = next
-
-                val glowNow = head.glow.floatValue
-                val glowNext =
-                    if (nextGlow >= glowNow) nextGlow else glowNow + (nextGlow - glowNow) * 0.12f
-                if (glowNext != glowNow) head.glow.floatValue = glowNext
-
-                if (wordMotion && head.cellCount > 0) {
-                    val dt = if (lastFrameNanos < 0L) 0.016f else ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.064f)
-                    val cells = head.cells
-                    var changed = false
-                    for (c in 0 until head.cellCount) {
-                        val w = cells.word[c]
-                        val wordStart = head.wordStarts[w]
-                        val wordEnd = head.wordEnds[w]
-                        val letterStart = cells.starts[c]
-
-                        // The word lifts as a whole as the sweep goes through it...
-                        val through = (next - wordStart) / (wordEnd - wordStart).coerceAtLeast(1)
-                        val wordRise = smoothstep(through / RiseCompleteAt)
-                        // ...and each letter lifts further as the sweep reaches it. Once the word
-                        // is over every letter is up, so the last word of a line (where the sweep
-                        // stops) doesn't leave its final letters hanging part-way.
-                        val letterRise = if (next >= wordEnd) {
-                            1f
-                        } else {
-                            smoothstep((next - letterStart + LetterRiseLeadChars) / LetterRiseSpanChars)
-                        }
-                        val riseTarget = wordRise + (letterRise - wordRise) * LetterRiseShare
-
-                        // A held note swells the word the sweep is in, letter by letter as each
-                        // is reached, then the whole word settles together once the sweep leaves.
-                        val swellTarget = if (next >= wordStart && next <= wordEnd) {
-                            nextSwell *
-                                smoothstep((next - letterStart + LetterSwellLeadChars) / LetterSwellSpanChars)
-                        } else {
-                            0f
-                        }
-                        changed = dampedStep(head.rise, head.riseVelocity, c, riseTarget, RiseFollowSec, dt) or changed
-                        changed = dampedStep(head.swell, head.swellVelocity, c, swellTarget, SwellFollowSec, dt) or changed
-                    }
-                    if (changed) head.motionTick.intValue++
-                }
+                posSec = positionProvider() / 1000.0
+                moved = head.advance(timed, posSec, dt, wordMotion)
                 lastFrameNanos = frameNanos
+            }
+            val paused = posSec == lastPosSec
+            lastPosSec = posSec
+            // rest inactive lines off-window or while paused instead of waking ten 120 hz loops on screen at once
+            if (!moved && (firstStart == null || lastEnd == null || paused || posSec < firstStart - 0.35 || posSec > lastEnd + 1.5)) {
+                val waitMs = if (!paused && firstStart != null && posSec < firstStart - 0.35) {
+                    ((firstStart - 0.3 - posSec) * 1000.0).toLong().coerceIn(32L, 180L)
+                } else {
+                    180L
+                }
+                lastFrameNanos = -1L
+                kotlinx.coroutines.delay(waitMs)
             }
         }
     }
@@ -2105,13 +1942,147 @@ private fun rememberKaraokeHead(
     return head
 }
 
-/**
- * Where each letter cell sits in one text layout, plus per-frame scratch space for its transform.
- * Rebuilt only when the layout object changes. Parallel arrays, one entry per (cell, line) piece -
- * a cell only has more than one piece when it's a whole word that wraps.
- *
- * Pieces are in reading order, so the pieces of one word on one line are consecutive.
- */
+// each timed word found in the line's own text, so the sweep knows which letters it covers
+internal fun karaokeTimedRanges(
+    text: String,
+    words: List<com.mochyy.mochymusic.lyrics.WordTimestamp>,
+): List<TimedRange> {
+    var searchFrom = 0
+    return words.mapNotNull { word ->
+        val trimmed = word.text.trim()
+        val start = if (trimmed.isEmpty()) -1 else text.indexOf(trimmed, searchFrom)
+        if (start < 0) return@mapNotNull null
+        searchFrom = start + trimmed.length
+        TimedRange(start, searchFrom, word.startTime, word.endTime, sungLength(text, start, searchFrom))
+    }
+}
+
+// a fresh sweep for one line, with the words and letters it moves as
+internal fun karaokeHeadFor(text: String): KaraokeHead {
+    val (starts, ends) = visualWords(text)
+    return KaraokeHead(starts, ends, motionCells(text, starts, ends))
+}
+
+// moves the sweep and every letter's rise and swell on to positionSec, true while the sweep or a letter still moved
+internal fun KaraokeHead.advance(
+    timed: List<TimedRange>,
+    positionSec: Double,
+    dt: Float,
+    wordMotion: Boolean,
+): Boolean {
+    var next = 0f
+    var nextGlow = 0f
+    var nextSwell = 0f
+    for (index in timed.indices) {
+        val word = timed[index]
+        if (positionSec < word.startTime) break
+
+        if (positionSec >= word.endTime) {
+            next = word.end.toFloat()
+
+            val following = timed.getOrNull(index + 1) ?: continue
+            val gap = following.startTime - word.endTime
+            if (gap > 0.0 && positionSec < following.startTime) {
+                val through = ((positionSec - word.endTime) / gap).coerceIn(0.0, 1.0)
+                next = word.end +
+                    (following.start - word.end) * smoothstep(through.toFloat())
+            }
+            continue
+        }
+
+        val span = word.endTime - word.startTime
+        if (span <= 0.0) break
+        val within = ((positionSec - word.startTime) / span).coerceIn(0.0, 1.0)
+        val length = (word.end - word.start).coerceAtLeast(1)
+
+        // when the next word starts the instant this one ends, the space gets a small share of this word's time so the sweep glides across
+        val following = timed.getOrNull(index + 1)
+        val tail = if (
+            wordMotion && following != null &&
+            following.startTime - word.endTime <= NoGapSec &&
+            following.start > word.end
+        ) {
+            following.start - word.end
+        } else {
+            0
+        }
+        next = if (tail > 0) {
+            val letters = length.toFloat()
+            val letterShare = letters / (letters + tail * SpaceTimeWeight)
+            val w = within.toFloat()
+            if (w <= letterShare) {
+                word.start + letters * (w / letterShare)
+            } else {
+                word.end + tail * ((w - letterShare) / (1f - letterShare))
+            }
+        } else {
+            word.start + (length * within).toFloat()
+        }
+
+        val secPerChar = (span / word.sungLength).toFloat()
+        val hold = smoothstep(
+            (secPerChar - FastSecPerChar) / (SlowSecPerChar - FastSecPerChar)
+        )
+        val w = within.toFloat()
+        nextGlow = hold *
+            smoothstep(w / GlowAttackFraction) *
+            smoothstep((1f - w) / GlowReleaseFraction)
+        // the swell has its own squarer envelope so it's still there when the sweep reaches the last letter
+        nextSwell = hold *
+            smoothstep(w / SwellAttackFraction) *
+            smoothstep((1f - w) / SwellReleaseFraction)
+        break
+    }
+
+    var moved = false
+    if (next != offset.floatValue) {
+        offset.floatValue = next
+        moved = true
+    }
+
+    val glowNow = glow.floatValue
+    val glowNext =
+        if (nextGlow >= glowNow) nextGlow else glowNow + (nextGlow - glowNow) * 0.12f
+    if (glowNext != glowNow) glow.floatValue = glowNext
+
+    if (wordMotion && cellCount > 0) {
+        var changed = false
+        for (c in 0 until cellCount) {
+            val w = cells.word[c]
+            val wordStart = wordStarts[w]
+            val wordEnd = wordEnds[w]
+            val letterStart = cells.starts[c]
+
+            // The word lifts as a whole as the sweep goes through it...
+            val through = (next - wordStart) / (wordEnd - wordStart).coerceAtLeast(1)
+            val wordRise = smoothstep(through / RiseCompleteAt)
+            // each letter lifts further as the sweep reaches it, and once the word is over every letter is up so the line's last word isn't left half risen
+            val letterRise = if (next >= wordEnd) {
+                1f
+            } else {
+                smoothstep((next - letterStart + LetterRiseLeadChars) / LetterRiseSpanChars)
+            }
+            val riseTarget = wordRise + (letterRise - wordRise) * LetterRiseShare
+
+            // a held note swells the word the sweep is in letter by letter, then the whole word settles together
+            val swellTarget = if (next >= wordStart && next <= wordEnd) {
+                nextSwell *
+                    smoothstep((next - letterStart + LetterSwellLeadChars) / LetterSwellSpanChars)
+            } else {
+                0f
+            }
+            changed = dampedStep(rise, riseVelocity, c, riseTarget, RiseFollowSec, dt) or changed
+            changed = dampedStep(swell, swellVelocity, c, swellTarget, SwellFollowSec, dt) or changed
+        }
+        if (changed) {
+            motionTick.intValue++
+            moved = true
+        }
+    }
+    return moved
+}
+
+// where each letter cell sits in one text layout plus per frame scratch space, rebuilt only when the layout changes
 private class MotionLayout(
     val count: Int,
     val tiled: Boolean,
@@ -2202,18 +2173,14 @@ private fun buildMotionLayout(
     val baseline = FloatArray(n)
     for (k in 0 until n) {
         val line = lines[k]
-        // Exact line boundaries between lines, so a moving letter never carries a sliver of the
-        // line above or below it. The outside edges reach into the layer's spare room.
+        // exact line boundaries between lines so a moving letter never carries a sliver of the line next to it
         clipTop[k] = layout.getLineTop(line) - if (line == 0) edgePadPx else 0f
         clipBottom[k] = layout.getLineBottom(line) + if (line == lastLine) edgePadPx else 0f
         baseline[k] = layout.getLineBaseline(line)
     }
 
     if (tiled) {
-        // The slots cover each line edge to edge with no gaps: a boundary between two letters is
-        // where they meet, a boundary across a space is the middle of the space, and the ends of
-        // the line reach into the spare room. Whatever ink a glyph has - an overhang, a tail, a
-        // mark - it lands in exactly one slot.
+        // slots cover each line edge to edge with no gaps, so whatever ink a glyph has lands in exactly one slot
         var a = 0
         while (a < n) {
             var b = a
@@ -2258,28 +2225,18 @@ private fun buildMotionLayout(
 /** A swell this small is drawn as none, so a settled word goes back to a single plain draw. */
 private fun settledSwell(swell: Float): Float = if (swell < 0.002f) 0f else swell
 
-/**
- * Style 1: draws the line one letter at a time, each clipped to its own slot and then moved.
- *
- * Unsung letters sit [WordWaitDrop] low and rise as they're sung - partly with their word, partly on
- * their own (see [LetterRiseShare]), so the rise runs through each word as a wave. On a held note
- * the letters swell and lift one by one as the sweep reaches them; the word spreads about its
- * centre by its average swell to make room, so neighbours don't crowd each other or drift sideways.
- *
- * Clip first, then move: the clip is in the letter's own (unmoved) space, so only that letter's
- * pixels ever travel. Letters with the same transform are drawn together - the risen part of a
- * line and the waiting part are one draw each - and when nothing is displaced it's a single plain
- * draw, so the cost is a handful of draws around the sweep, not one per letter.
- */
+// style 1 draws the line a letter at a time, each clipped to its own slot then moved, with same transform letters batched into one draw
 @Composable
-private fun rememberWordMotionModifier(
+internal fun rememberWordMotionModifier(
     layoutHolder: Array<TextLayoutResult?>,
     head: KaraokeHead,
     riseAmplitudeProvider: () -> Float,
     fakeGlowProvider: () -> Float,
     motionScale: Float = 1f,
+    bleed: androidx.compose.ui.unit.Dp = MotionBleed,
 ): Modifier {
     val cache = remember(head) { MotionLayoutCache() }
+    val textLayer = rememberGraphicsLayer()
     return Modifier.drawWithContent {
         // Subscribes this draw to the per-letter springs.
         @Suppress("UNUSED_VARIABLE") val tick = head.motionTick.intValue
@@ -2288,7 +2245,7 @@ private fun rememberWordMotionModifier(
             drawContent()
             return@drawWithContent
         }
-        val m = cache.layoutFor(layout, head, MotionBleed.toPx())
+        val m = cache.layoutFor(layout, head, bleed.toPx())
         val n = m.count
         if (n == 0) {
             drawContent()
@@ -2350,6 +2307,11 @@ private fun rememberWordMotionModifier(
             return@drawWithContent
         }
 
+        // record the line's dim and lit text once, then draw slices of that layer for each moving letter
+        textLayer.record {
+            this@drawWithContent.drawContent()
+        }
+
         var k = 0
         while (k < n) {
             // Neighbouring slots that move together are one slot (tiled slots meet edge to edge).
@@ -2360,7 +2322,7 @@ private fun rememberWordMotionModifier(
                 ) e++
                 withTransform({ translate(0f, m.dy[k]) }) {
                     clipRect(m.clipLeft[k], m.clipTop[k], m.clipRight[e], m.clipBottom[k]) {
-                        this@drawWithContent.drawContent()
+                        drawLayer(textLayer)
                     }
                 }
                 k = e + 1
@@ -2375,7 +2337,7 @@ private fun rememberWordMotionModifier(
                 }
             }) {
                 clipRect(m.clipLeft[k], m.clipTop[k], m.clipRight[k], m.clipBottom[k]) {
-                    this@drawWithContent.drawContent()
+                    drawLayer(textLayer)
                 }
             }
             k++

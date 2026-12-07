@@ -4,7 +4,16 @@ package com.mochyy.mochymusic.ui.player.customize
 
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import com.mochyy.mochymusic.ui.utils.stableStatusBars
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +36,16 @@ import com.mochyy.mochymusic.utils.rememberPreference
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 
+// on a tablet or an open foldable the turntable gets a narrower stage, so the record stays centred and clear of the status bar
+internal fun turntableStageWidth(maxWidth: Float, maxHeight: Float, isWide: Boolean): Float =
+    if (isWide) minOf(maxWidth * 0.58f, maxHeight * 0.70f) else minOf(maxWidth, maxHeight * 0.75f)
+
+internal fun turntableLeftOffset(maxWidth: Float, stageWidth: Float, isWide: Boolean): Float =
+    if (isWide) (maxWidth / 2f) - (0.162f * stageWidth) else (maxWidth - stageWidth) / 2f
+
+internal fun turntableTopPadding(statusBarTop: Float, isWide: Boolean): Float =
+    if (isWide) maxOf(statusBarTop + 16f, 36f) else maxOf(statusBarTop, 16f)
+
 private const val SpinDegreesPerSecond = 26f
 
 @Composable
@@ -38,10 +57,7 @@ fun DiscCoverStack(
     spinActive: Boolean,
     editMode: Boolean,
     modifier: Modifier = Modifier,
-    /**
-     * the player's row of songs the swipe and skips run along (see SongCarousel). Without one -
-     * the editor, the previews - there's just the playing song's record, still.
-     */
+    // the player's row of songs the swipe and skips run along, without one in the editor and previews there's just the playing song's record still
     carousel: com.mochyy.mochymusic.ui.player.SongCarousel? = null,
     /** how much colour the records' pictures keep: greyer while paused */
     saturationProvider: () -> Float = { 1f },
@@ -66,9 +82,7 @@ fun DiscCoverStack(
         DiscLabelContent.NONE -> ""
     }
 
-    // The row: the songs either side of the playing one, from the player's queue. One source for
-    // the records, the cover, the title and the background, so the record coming in is exactly the
-    // one that then plays.
+    // the row, the sogns either side of the playing one from the player's queue, one source for the records, cover, title and background so the record coming in is exactly the one that then plays
     val row = carousel?.takeIf { !editMode }?.slots.orEmpty()
     val candidates = row.ifEmpty {
         listOf(
@@ -85,16 +99,11 @@ fun DiscCoverStack(
     }
     fun isCurrent(slot: CarouselSong) = carousel == null || slot.step == carousel.step
 
-    // A record new to the row (the next one along, after a skip) joins it once the row has come to
-    // rest, not while it slides: building it and drawing its surface into its layer is real work,
-    // and done at rest - off screen - nothing on screen waits for it.
+    // a record new to the row joins it once the row has come to rest and not while it slides, building it and drawing its surface into its layer is real work and done at rest off screen nothing waits for it
     val resting by remember(carousel) {
         derivedStateOf { carousel == null || carousel.position == carousel.step.toFloat() }
     }
     val shownBefore = remember { HashSet<Int>() }
-    val slots = candidates.filter { isCurrent(it) || it.uid in shownBefore || resting }
-    shownBefore.clear()
-    slots.forEach { shownBefore += it.uid }
 
     val angle = remember { mutableFloatStateOf(0f) }
     val lastFrameNanos = remember { mutableLongStateOf(0L) }
@@ -118,59 +127,79 @@ fun DiscCoverStack(
 
     val measurer = rememberTextMeasurer(cacheSize = 96)
 
-    Box(modifier = modifier) {
-        // the Turntable's arm stands on a slab the record sits over
-        if (style == PlayerCoverStyle.TURNTABLE) TurntableBase(Modifier.fillMaxSize())
+    BoxWithConstraints(modifier = modifier) {
+        val wideTurntable = style == PlayerCoverStyle.TURNTABLE && maxWidth >= 500.dp
+        // the wide stage only has room for the playing record, phones keep the row sliding in either side
+        val slots = if (wideTurntable) {
+            candidates.filter { isCurrent(it) }
+        } else {
+            candidates.filter { isCurrent(it) || it.uid in shownBefore || resting }
+        }
+        shownBefore.clear()
+        slots.forEach { shownBefore += it.uid }
 
-        for (slot in slots) {
-            key(slot.uid) {
-                // a record keeps the picture it came in with, so it never reloads as it takes the middle
-                val art = remember { arrayOfNulls<String>(1) }
-                if (art[0] == null) art[0] = slot.artworkUrl
-                val shownArt = art[0] ?: slot.artworkUrl
-                // the album card wants the album's cover, which isn't always the song's own picture
-                val albumArtwork = if (style.hasAlbumCard) rememberAlbumArtwork(slot.mediaId, shownArt) else shownArt
-                DiscCover(
-                    style = style,
-                    artworkUrl = shownArt,
-                    discName = nameFor(slot),
-                    albumArtworkUrl = albumArtwork,
-                    realistic = realistic,
-                    editMode = editMode && isCurrent(slot),
-                    rotationProvider = { angle.floatValue },
-                    textMeasurer = measurer,
-                    saturationProvider = saturationProvider,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(
-                            if (carousel == null) Modifier else Modifier.graphicsLayer {
-                                translationX = carousel.offsetOf(slot) * discSpacingPx(style, size)
-                            }
-                        ),
+        val stageModifier = if (wideTurntable) {
+            val statusBarTop = WindowInsets.stableStatusBars.asPaddingValues().calculateTopPadding()
+            val stageWidth = turntableStageWidth(maxWidth.value, maxHeight.value, isWide = true).dp
+            Modifier
+                .offset(x = turntableLeftOffset(maxWidth.value, stageWidth.value, isWide = true).dp)
+                .padding(top = turntableTopPadding(statusBarTop.value, isWide = true).dp)
+                .width(stageWidth)
+                .fillMaxHeight()
+        } else {
+            Modifier.fillMaxSize()
+        }
+        Box(modifier = stageModifier) {
+            // the Turntable's arm stands on a slab the record sits over
+            if (style == PlayerCoverStyle.TURNTABLE) TurntableBase(Modifier.fillMaxSize())
+
+            for (slot in slots) {
+                key(slot.uid) {
+                    // a record keeps the picture it came in with, so it never reloads as it takes the middle
+                    val art = remember { arrayOfNulls<String>(1) }
+                    if (art[0] == null) art[0] = slot.artworkUrl
+                    val shownArt = art[0] ?: slot.artworkUrl
+                    // the album card wants the album's cover, which isn't always the song's own picture
+                    val albumArtwork = if (style.hasAlbumCard) rememberAlbumArtwork(slot.mediaId, shownArt) else shownArt
+                    DiscCover(
+                        style = style,
+                        artworkUrl = shownArt,
+                        discName = nameFor(slot),
+                        albumArtworkUrl = albumArtwork,
+                        realistic = realistic,
+                        editMode = editMode && isCurrent(slot),
+                        rotationProvider = { angle.floatValue },
+                        textMeasurer = measurer,
+                        saturationProvider = saturationProvider,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(
+                                if (carousel == null || wideTurntable) Modifier else Modifier.graphicsLayer {
+                                    translationX = carousel.offsetOf(slot) * discSpacingPx(style, size)
+                                }
+                            ),
+                    )
+                }
+            }
+
+            if (style == PlayerCoverStyle.TURNTABLE) {
+                TurntableArm(
+                    active = spinActive,
+                    interactive = !editMode,
+                    awayProvider = { carousel?.away ?: 0f },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (style.hasTonearm) {
+                DiscTonearm(
+                    liftProvider = { ((carousel?.away ?: 0f) * 3f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
-        }
-
-        if (style == PlayerCoverStyle.TURNTABLE) {
-            TurntableArm(
-                active = spinActive,
-                interactive = !editMode,
-                awayProvider = { carousel?.away ?: 0f },
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else if (style.hasTonearm) {
-            DiscTonearm(
-                liftProvider = { ((carousel?.away ?: 0f) * 3f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxSize(),
-            )
         }
     }
 }
 
-/**
- * How far apart the records in [style]'s row sit, for a box [size]: enough that, at rest, the ones
- * either side are just past the screen's edges (the box can be inset from them a little).
- */
+// how far apart the records in the row sit for a box, enough that at rest the ones either side are just past the screen's edges
 internal fun discSpacingPx(style: PlayerCoverStyle, size: androidx.compose.ui.geometry.Size): Float {
     val (center, radius) = discCircleIn(style, size)
     val margin = size.width * 0.08f
@@ -182,10 +211,7 @@ private val PlayerCoverStyle.hasAlbumCard: Boolean get() = discGeometryFor(this)
 /** album covers already looked up, by song */
 private val albumArtworkCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-/**
- * The cover of the album [mediaId] is on: from the library first (the song's album, then the album
- * itself), then YouTube's album page. Falls back to [fallback], the song's own artwork.
- */
+// the cover of the album the song is on, from the library first then youtube's album page, falling back to the song's own artwork
 @Composable
 internal fun rememberAlbumArtwork(mediaId: String, fallback: String?): String? {
     val database = com.mochyy.mochymusic.LocalDatabase.current
@@ -200,7 +226,7 @@ internal fun rememberAlbumArtwork(mediaId: String, fallback: String?): String? {
                 song?.album?.thumbnailUrl
                     ?: song?.song?.albumId?.let { albumId ->
                         database.album(albumId).first()?.album?.thumbnailUrl
-                            ?: com.music.innertube.YouTube.album(albumId, withSongs = false).getOrNull()?.album?.thumbnail
+                            ?: com.mochyy.mochymusic.backend.CatalogBackend.album(albumId, withSongs = false).getOrNull()?.album?.thumbnail
                     }
             }.getOrNull()
         }

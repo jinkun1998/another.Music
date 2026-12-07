@@ -56,8 +56,8 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.navigation.NavController
-import com.music.innertube.YouTube
-import com.music.innertube.models.AlbumItem
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.module.catalog.AlbumItem
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.LocalDownloadUtil
 import com.mochyy.mochymusic.LocalPlayerConnection
@@ -93,14 +93,14 @@ fun YouTubeAlbumMenu(
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val album by database.albumWithSongs(albumItem.id).collectAsState(initial = null)
-    val isPinned by database.speedDialDao.isPinned(albumItem.id).collectAsState(initial = false)
+    val album by remember(database, albumItem.id) { database.albumWithSongs(albumItem.id) }.collectAsState(initial = null)
+    val isPinned by remember(database, albumItem.id) { database.speedDialDao.isPinned(albumItem.id) }.collectAsState(initial = false)
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         database.album(albumItem.id).collect { album ->
             if (album == null) {
-                YouTube
+                CatalogBackend
                     .album(albumItem.id)
                     .onSuccess { albumPage ->
                         database.transaction {
@@ -154,7 +154,7 @@ fun YouTubeAlbumMenu(
             coroutineScope.launch(Dispatchers.IO) {
                 playlist.playlist.browseId?.let { playlistId ->
                     album?.album?.playlistId?.let { addPlaylistId ->
-                        YouTube.addPlaylistToPlaylist(playlistId, addPlaylistId)
+                        CatalogBackend.addPlaylistToPlaylist(playlistId, addPlaylistId)
                     }
                 }
             }
@@ -428,7 +428,7 @@ fun YouTubeAlbumMenu(
                     Material3MenuItemData(
                         title = {
                             Text(
-                                text = if (isPinned) "Unpin from library" else "Pin to library"
+                                text = stringResource(if (isPinned) R.string.unpin_from_speed_dial else R.string.pin_to_speed_dial)
                             )
                         },
                         icon = {

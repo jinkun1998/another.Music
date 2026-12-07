@@ -30,8 +30,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,9 +57,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.ui.component.pressBounce
+import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import kotlin.math.roundToInt
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 
 internal val StorageCard = Color(0xFF1C1C1E)
 internal val StorageTrack = Color(0xFF3A3A3C)
@@ -72,6 +72,7 @@ internal val MochyGreen = Color(0xFF86EF7F)
 internal val OthersGrey = Color(0xFF6E6E73)
 internal val CacheOrange = Color(0xFFF5B26B)
 internal val DatabaseRed = Color(0xFFEE6E5E)
+internal val CoversYellow = Color(0xFFE9D86A)
 internal val AppDataBlue = Color(0xFF6878F0)
 
 private val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)

@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +39,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -55,6 +54,8 @@ import com.mochyy.mochymusic.ui.component.ProgressiveGlassBackground
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.utils.stableStatusBarsPadding
 
 private val DetailCollapseEasing = androidx.compose.animation.core.CubicBezierEasing(0.59f, 0.53f, 0f, 1f)
@@ -174,7 +175,7 @@ fun DetailCollapsingTopBar(
             ) {
                 Icon(
                     painter = painterResource(R.drawable.arrow_back_ios),
-                    contentDescription = "Back",
+                    contentDescription = stringResource(R.string.back_button_desc),
                     tint = Color.White,
                     modifier = Modifier.size(20.dp)
                 )
@@ -254,8 +255,7 @@ fun DetailCollapsingTopBar(
                         )
                         .graphicsLayer {
                             compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
-                            // DECAL is API 31: read only behind the check, or Android 11 and
-                            // older throw NoSuchFieldError here (no blur below 31 either way)
+                            // decal is api 31 so read it only behind the check or android 11 and older throw nosuchfielderror here, and there's no blur below 31 either way
                             renderEffect = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                                 com.mochyy.mochymusic.ui.component.BlurEffectCache.element(
                                     motionBlurRadius,

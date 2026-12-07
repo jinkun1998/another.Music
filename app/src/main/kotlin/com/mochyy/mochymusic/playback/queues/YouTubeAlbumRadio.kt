@@ -3,8 +3,8 @@
 package com.mochyy.mochymusic.playback.queues
 
 import androidx.media3.common.MediaItem
-import com.music.innertube.YouTube
-import com.music.innertube.models.WatchEndpoint
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.module.catalog.WatchEndpoint
 import com.mochyy.mochymusic.extensions.toMediaItem
 import com.mochyy.mochymusic.models.MediaMetadata
 import kotlinx.coroutines.Dispatchers.IO
@@ -14,6 +14,7 @@ class YouTubeAlbumRadio(
     private var playlistId: String,
 ) : Queue {
     override val preloadItem: MediaMetadata? = null
+    override val continuesAsRadio = true
 
     private val endpoint: WatchEndpoint
         get() = WatchEndpoint(
@@ -25,7 +26,7 @@ class YouTubeAlbumRadio(
     private var firstTimeLoaded: Boolean = false
 
     override suspend fun getInitialStatus(): Queue.Status = withContext(IO) {
-        val albumSongs = YouTube.albumSongs(playlistId).getOrThrow()
+        val albumSongs = CatalogBackend.albumSongs(playlistId).getOrThrow()
         albumSongCount = albumSongs.size
         Queue.Status(
             title = albumSongs.first().album?.name.orEmpty(),
@@ -37,7 +38,7 @@ class YouTubeAlbumRadio(
     override fun hasNextPage(): Boolean = !firstTimeLoaded || continuation != null
 
     override suspend fun nextPage(): List<MediaItem> = withContext(IO) {
-        val nextResult = YouTube.next(endpoint, continuation).getOrThrow()
+        val nextResult = CatalogBackend.next(endpoint, continuation).getOrThrow()
         continuation = nextResult.continuation
         if (!firstTimeLoaded) {
             firstTimeLoaded = true

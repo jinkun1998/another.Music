@@ -29,8 +29,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,8 +60,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.ui.component.pressBounce
+import com.mochyy.mochymusic.ui.component.rememberResourcePainter
 import com.mochyy.mochymusic.ui.player.findActivity
 import com.mochyy.mochymusic.ui.screens.audiolab.LabColors
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.ui.theme.squarable
 import com.mochyy.mochymusic.utils.AppIcon
 import com.mochyy.mochymusic.utils.AppIconColor
 import com.mochyy.mochymusic.utils.AppIconFamily
@@ -74,7 +76,7 @@ import com.mochyy.mochymusic.ui.component.RemoteFocus
 
 private val TileSize = 66.dp
 // close to a launcher's squircle, so the tile reads as the icon it will be
-private val TileShape = RoundedCornerShape(TileSize * 0.27f)
+private val TileShape by squarable { RoundedCornerShape(TileSize * 0.27f) }
 private val TileRing = Color.White.copy(alpha = 0.12f)
 private val TileRingPicked = Color.White.copy(alpha = 0.9f)
 
@@ -142,11 +144,11 @@ internal fun IconsSection() {
     }
 }
 
-// each piece of art loaded once and shared by every tile; anime mochy is a bitmap, and every tile used to decode its own
+// each piece of art loaded once and shared by every tile, through coil so the anime bitmap decodes off the main thread (it cost 20 ms on the page's first frame)
 @Composable
 private fun rememberIconArt(): Map<Int, Painter> {
     val ids = remember { AppIcon.entries.map { it.foreground }.distinct() }
-    return ids.associateWith { painterResource(it) }
+    return ids.associateWith { rememberResourcePainter(it) }
 }
 
 // the icon in use with its name and family, and the chevron that opens every other choice

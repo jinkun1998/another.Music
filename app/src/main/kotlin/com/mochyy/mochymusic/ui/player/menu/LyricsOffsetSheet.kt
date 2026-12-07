@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -41,6 +40,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -48,12 +48,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.LocalPlayerConnection
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.db.entities.LyricsEntity
 import com.mochyy.mochymusic.lyrics.LyricsAutoSync
 import com.mochyy.mochymusic.lyrics.LyricsUtils
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import com.mochyy.mochymusic.ui.component.sheetHandleRoom
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 
 /** The slider and the typed value both stop here: 10 seconds either way, shown in ms. */
 private const val MaxOffsetMs = 10_000
@@ -64,11 +67,7 @@ private const val SliderStepMs = 10
 /** What the - and + labels above the slider move the offset by. */
 private const val NudgeMs = 50
 
-/**
- * Shifts the current song's lyrics earlier (+) or later (-), in ms. Every change is saved to the
- * song right away, so the lyrics move while the sheet is still open and you can judge it by ear.
- * Auto offset works the number out by listening to the song (see LyricsAutoSync).
- */
+// shifts the current song's lyrics earlier or later in ms, every change is saved to the song right away so the lyrics move while the sheet is open and you can judge by ear, and auto offset works the number out by listening to the song
 @Composable
 fun LyricsOffsetSheet(onDismiss: () -> Unit) {
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -113,12 +112,13 @@ fun LyricsOffsetSheet(onDismiss: () -> Unit) {
                 .weight(1f, fill = false)
                 // the full video mode's card is only as tall as the phone is wide, so this scrolls there
                 .verticalScroll(rememberScrollState())
+                .padding(top = sheetHandleRoom())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 16.dp, bottom = 24.dp)
         ) {
             Text(
-                text = "Lyrics offset",
+                text = stringResource(R.string.ps_offset_title),
                 color = Color.White,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
@@ -166,9 +166,9 @@ fun LyricsOffsetSheet(onDismiss: () -> Unit) {
 
             PillButton(
                 label = when (autoHere) {
-                    is LyricsAutoSync.State.Listening -> "listening… ${(autoHere.progress * 100).roundToInt()}%"
-                    is LyricsAutoSync.State.Matching -> "matching…"
-                    else -> "auto offset"
+                    is LyricsAutoSync.State.Listening -> stringResource(R.string.ps_offset_listening, (autoHere.progress * 100).roundToInt())
+                    is LyricsAutoSync.State.Matching -> stringResource(R.string.ps_offset_matching)
+                    else -> stringResource(R.string.ps_offset_auto)
                 },
                 enabled = timedLines != null && !autoRunning,
                 onClick = {
@@ -178,24 +178,21 @@ fun LyricsOffsetSheet(onDismiss: () -> Unit) {
                 },
             )
             Spacer(modifier = Modifier.height(8.dp))
-            PillButton(label = "done", onClick = closeSheet)
+            PillButton(label = stringResource(R.string.ps_offset_done), onClick = closeSheet)
         }
     }
 }
 
-/**
- * One or two lines over the auto offset button: what it can do here, what it's doing, or what it
- * found. A finished sync offers Undo, back to the offset from before it.
- */
+// one or two lines over the auto offset button saying what it can do here, what it's doing or what it found, and a finished sync offers undo back to the offset from before it
 @Composable
 private fun AutoSyncStatus(state: LyricsAutoSync.State?, timed: Boolean, onUndo: (Int) -> Unit) {
     val text = when {
-        !timed -> "Auto offset needs lyrics timed by line or by word. Plain lyrics have no timing to move."
-        state is LyricsAutoSync.State.Listening -> "Listening for where the singing starts and stops…"
-        state is LyricsAutoSync.State.Matching -> "Lining each line up with its singing…"
+        !timed -> stringResource(R.string.ps_offset_needs_timed)
+        state is LyricsAutoSync.State.Listening -> stringResource(R.string.ps_offset_status_listening)
+        state is LyricsAutoSync.State.Matching -> stringResource(R.string.ps_offset_status_matching)
         state is LyricsAutoSync.State.Synced -> syncedText(state)
         state is LyricsAutoSync.State.Failed -> state.message
-        else -> "Listens to the song and lines the lyrics up with the singing."
+        else -> stringResource(R.string.ps_offset_status_idle)
     }
     Text(
         text = text,
@@ -205,7 +202,7 @@ private fun AutoSyncStatus(state: LyricsAutoSync.State?, timed: Boolean, onUndo:
     )
     if (state is LyricsAutoSync.State.Synced && state.previousOffsetMs != state.offsetMs) {
         Text(
-            text = "Undo",
+            text = stringResource(R.string.undo),
             color = Color.White,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
@@ -220,16 +217,17 @@ private fun AutoSyncStatus(state: LyricsAutoSync.State?, timed: Boolean, onUndo:
     }
 }
 
+@Composable
 private fun syncedText(state: LyricsAutoSync.State.Synced): String {
     val moved = state.offsetMs - state.previousOffsetMs
     val change = when {
-        abs(moved) < 20 -> "The lyrics were already in time with the singing."
-        moved > 0 -> "Lyrics moved ${moved} ms earlier to meet the singing."
-        else -> "Lyrics moved ${-moved} ms later to meet the singing."
+        abs(moved) < 20 -> stringResource(R.string.ps_offset_already_in_time)
+        moved > 0 -> stringResource(R.string.ps_offset_moved_earlier, moved)
+        else -> stringResource(R.string.ps_offset_moved_later, -moved)
     }
-    val guess = if (state.sure) "" else " It's a best guess, so check it by ear."
+    val guess = if (state.sure) "" else " " + stringResource(R.string.ps_offset_best_guess)
     val drift = state.driftMs?.let {
-        " The timing also drifts by ${"%.1f".format(abs(it) / 1_000f)} s over the song, so it's set to fit the middle best."
+        " " + stringResource(R.string.ps_offset_drift, "%.1f".format(abs(it) / 1_000f))
     }.orEmpty()
     return change + guess + drift
 }
@@ -292,14 +290,12 @@ private fun NudgeLabel(symbol: String, onClick: () -> Unit) {
     )
 }
 
-/**
- * The thin bar from the mock: white up to the current value, and the middle of the bar is 0. A
- * Material slider can't be this flat and always draws a handle, so this one is drawn by hand.
- */
+// the thin bar from the mock, white up to the current value with the middle of the bar as 0, a material slider can't be this flat and always draws a handle so this one is drawn by hand
 @Composable
 private fun OffsetTrack(offset: Int, onOffsetChange: (Int) -> Unit) {
     var widthPx by remember { mutableIntStateOf(0) }
-    val fraction = (offset + MaxOffsetMs) / (2f * MaxOffsetMs)
+    // the edit sheet allows minutes either way, past this bar's ten seconds, so it stops at the ends
+    val fraction = ((offset + MaxOffsetMs) / (2f * MaxOffsetMs)).coerceIn(0f, 1f)
 
     fun valueAt(x: Float): Int {
         if (widthPx <= 0) return offset

@@ -41,6 +41,23 @@ internal data class WebModuleManifest(
     val pages: JsonElement? = null,
     val actions: JsonElement? = null,
     val glass: JsonElement? = null,
+    // more players than the one, each with sub-styles of its own, and a nav bar of the look's own
+    val players: JsonElement? = null,
+    val bar: JsonElement? = null,
+    // the look's own mini player
+    val mini: JsonElement? = null,
+    // floating lyrics bubble skin, app-wide background, sheet surface style, and default chevron/bubble menu style
+    val floating: JsonElement? = null,
+    val background: JsonElement? = null,
+    val appBackground: JsonElement? = null,
+    val sheet: JsonElement? = null,
+    val menu: JsonElement? = null,
+    // the module's own sheets, by id, each a layout of player blocks
+    val sheets: JsonElement? = null,
+    // how the rest of the app looks while it's on: corners, colours, taps, motion, covers, the whole screen and the startup
+    val theme: JsonElement? = null,
+    // effects for the mixer: liveprog scripts in the zip, and for a module with its own code a native library (ModuleAudio.kt)
+    val audio: JsonElement? = null,
 ) {
     @Serializable
     data class Setting(
@@ -57,16 +74,30 @@ internal data class WebModuleManifest(
         val look: Map<String, JsonPrimitive> = emptyMap(),
         // a toggle's change to the module's glass while it's on
         val glass: JsonElement? = null,
+        // a slider's ends and how far one notch moves it
+        val min: Float? = null,
+        val max: Float? = null,
+        val step: Float? = null,
     ) {
         val defaultValue: String? get() = default.queryValue()
 
         val values: List<String> get() = options.mapNotNull { optionValue(it) }
+
+        /** a slider's range, null for every other kind; its value is kept as text like a text field's */
+        val range: FieldRange?
+            get() {
+                if (type?.trim()?.lowercase() !in SliderNames) return null
+                val low = (min ?: 0f).takeIf { it.isFinite() } ?: 0f
+                val high = (max ?: 1f).takeIf { it.isFinite() && it > low } ?: (low + 1f)
+                return FieldRange(low, high, step?.takeIf { it.isFinite() && it > 0f && it < high - low })
+            }
 
         val kind: FieldKind
             get() = when (type?.trim()?.lowercase()) {
                 "select", "list", "choice" -> FieldKind.Select
                 "toggle", "switch", "bool", "boolean" -> FieldKind.Toggle
                 "text", "string", "input" -> FieldKind.Text
+                in SliderNames -> FieldKind.Text
                 else -> when {
                     options.isNotEmpty() -> FieldKind.Select
                     defaultValue?.lowercase() in setOf("true", "false") -> FieldKind.Toggle
@@ -84,7 +115,7 @@ internal data class WebModuleManifest(
                 val o = option as? JsonObject
                 StreamOption(value, o?.text("label") ?: value, o?.text("description").orEmpty())
             },
-            default = defaultValue ?: when (kind) {
+            default = defaultValue ?: range?.start?.toString() ?: when (kind) {
                 FieldKind.Select -> values.firstOrNull().orEmpty()
                 FieldKind.Toggle -> "false"
                 FieldKind.Text -> ""
@@ -124,12 +155,17 @@ internal data class WebModuleManifest(
             ((element as? JsonPrimitive) ?: ((element as? JsonObject)?.get("name") as? JsonPrimitive))?.contentOrNull?.lowercase()
         }.toSet()
 
-    // anything that changes how mochy looks or what it shows: settings, a player, a font, pages, menu rows
+    // anything that changes how mochy looks or what it shows: settings, players, a font, a glass, a nav bar, a mini player, floating lyrics, app background, sheet/menu style, pages, menu rows
     val changesLook: Boolean
-        get() = look.isNotEmpty() || player != null || font != null || pages != null || actions != null || glass != null || settings.any { it.changesLook }
+        get() = look.isNotEmpty() || player != null || players != null || bar != null || mini != null || font != null || pages != null || actions != null || glass != null ||
+            floating != null || background != null || appBackground != null || sheet != null || menu != null || theme != null ||
+            settings.any { it.changesLook }
+
+    /** brings effects for the mixer */
+    val bringsAudio: Boolean get() = audio != null
 
     // a manifest that lists nothing is an audio source, that's what most services of this kind are
-    val playsSongs: Boolean get() = (resourceNames.isEmpty() && !changesLook) || "search" in resourceNames
+    val playsSongs: Boolean get() = (resourceNames.isEmpty() && !changesLook && !bringsAudio) || "search" in resourceNames
 
     val hasLyrics: Boolean get() = "lyrics" in resourceNames
 
@@ -151,17 +187,28 @@ internal data class WebModuleManifest(
         }
 
         private val SiteKeys = listOf("start_url", "display", "short_name", "icons")
-        private val ModuleKeys = listOf("resources", "look", "player", "font", "pages", "actions", "glass")
+        private val ModuleKeys = listOf("resources", "look", "player", "players", "bar", "mini", "font", "pages", "actions", "glass", "floating", "background", "appBackground", "sheet", "menu", "theme", "audio")
 
         // people paste the manifest's own link as often as the service's, both end up as the service's base
         fun baseOf(link: String): String? {
             var text = link.trim()
             if (text.isEmpty()) return null
-            if (!text.contains("://")) text = "https://$text"
+            // a server on this phone (termux) or at a home network address almost never has https, so a bare one means plain http
+            if (!text.contains("://")) text = if (looksLocal(text)) "http://$text" else "https://$text"
             val uri = runCatching { URI(text) }.getOrNull() ?: return null
             if (uri.scheme !in setOf("https", "http") || uri.host.isNullOrBlank()) return null
             val path = uri.path.orEmpty().replace(Regex("/[^/]*\\.json$"), "").trimEnd('/')
             return URI(uri.scheme, uri.userInfo, uri.host, uri.port, path, uri.query, null).toString().trimEnd('/')
+        }
+
+        // localhost, 127.0.0.1 or a private ipv4 address (10.x, 172.16-31.x, 192.168.x, tailscale's 100.64-127.x) at the start of a bare link
+        private fun looksLocal(bare: String): Boolean {
+            val host = bare.substringBefore('/').substringBefore(':').lowercase()
+            if (host == "localhost" || host == "127.0.0.1") return true
+            val parts = host.split('.').map { it.toIntOrNull() ?: return false }
+            if (parts.size != 4 || parts.any { it !in 0..255 }) return false
+            val (a, b) = parts
+            return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 100 && b in 64..127)
         }
 
         // the service's own id under a web prefix, so it can never take the place of a built-in module
@@ -171,6 +218,9 @@ internal data class WebModuleManifest(
         }
     }
 }
+
+// the type names a slider setting goes by
+private val SliderNames = setOf("slider", "range", "number")
 
 // a json value as it goes in a query string: 320 stays 320, never 320.0; null and objects have no such form
 private fun JsonElement?.queryValue(): String? =

@@ -4,8 +4,6 @@ package com.mochyy.mochymusic.ui.screens
 
 import android.app.Activity
 import android.content.Intent
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.mochyy.mochymusic.db.entities.FormatEntity
@@ -41,8 +39,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
@@ -74,6 +70,8 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.composable as navigationComposable
 import androidx.navigation.compose.dialog
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.utils.motionEnter
 import com.mochyy.mochymusic.ui.utils.motionExit
 import androidx.navigation.navArgument
@@ -118,12 +116,11 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.util.UUID
 
-private val CoverRoutes = listOf("album/", "local_playlist/", "online_playlist/", "auto_playlist/")
+private val CoverRoutes = listOf("album/", "local_playlist/", "online_playlist/", "auto_playlist/", "module_store/")
 
 private fun String?.opensFromCover(): Boolean = this != null && CoverRoutes.any { startsWith(it) }
 
-// Home moves on the card's clocks: the open spring going out, the close ease coming back. the
-// tiny threshold keeps the spring from snapping the last 1% of the scale at the end.
+// home moves on the card's clocks, the open spring going out and the close ease coming back, the tiny threshold keeps the spring from snapping the last 1% of the scale at the end
 private val HomeRecedeSpring = spring(
     dampingRatio = ContainerOpenDamping,
     stiffness = ContainerOpenStiffness,
@@ -147,11 +144,7 @@ private fun coverReturnFrom(route: String?): androidx.compose.animation.EnterTra
         null
     }
 
-/**
- * a screen an album or playlist can be opened from (the Library's pages, Search, an artist,
- * Home's section pages): it hands its transition scope to its covers, so the page grows out of
- * the one tapped, and it sinks back while the page is open, exactly as Home does
- */
+// a screen an album or playlist can be opened from, like the library's pages, search, an artist or home's section pages, it hands its transition scope to its covers so the page grows out of the tapped one and sinks back while the page is open like home does
 private fun NavGraphBuilder.coverSourceComposable(
     route: String,
     arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
@@ -179,12 +172,7 @@ private typealias NavEnter =
 private typealias NavExit =
     androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation.NavBackStackEntry>.() -> androidx.compose.animation.ExitTransition?
 
-/**
- * Every page of this graph goes through here rather than straight to navigation's composable(), so
- * its own transitions answer Settings > Appearance > Animation (#10): off, the page swaps in place.
- * Same parameters and defaults as navigation's (a pop transition falls back to the push one, and a
- * transition that isn't given, or gives null, falls back to the NavHost's).
- */
+// every page of this graph goes through here instead of straight to the composable so its own transitions answer settings appearance animation, off means the page swaps in place, with the same defaults as navigation's
 private fun NavGraphBuilder.composable(
     route: String,
     arguments: List<androidx.navigation.NamedNavArgument> = emptyList(),
@@ -200,7 +188,11 @@ private fun NavGraphBuilder.composable(
     exitTransition = { motionExit { exitTransition?.invoke(this) } },
     popEnterTransition = { motionEnter { popEnterTransition?.invoke(this) } },
     popExitTransition = { motionExit { popExitTransition?.invoke(this) } },
-    content = content,
+    // a module's page can stand in for any page here, every route at once (ModuleTakeover)
+    content = { entry ->
+        val scope = this
+        com.mochyy.mochymusic.ui.screens.settings.modules.ModuleTakeover(route, entry) { scope.content(entry) }
+    },
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -212,8 +204,7 @@ fun NavGraphBuilder.navigationBuilder(
 ) {
     composable(
         route = Screens.Home.route,
-        // opening a cover: Home sinks back and dims while the card grows toward you, then comes
-        // forward again on the way back, in step with the card so a back swipe scrubs both
+        // opening a cover, home sinks back and dims while the card grows toward you then comes forward again on the way back in step with the card so a back swipe scrubs both
         exitTransition = {
             if (targetState.destination.route.opensFromCover()) {
                 scaleOut(HomeRecedeSpring, targetScale = 0.92f) + fadeOut(HomeRecedeSpring, targetAlpha = 0.45f)
@@ -316,8 +307,15 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.library.LibraryRecentlyAddedScreen(navController = navController)
     }
 
-    // The Library's Local and Cached tabs open these: the same pages again, counting only that
-    // tab's songs. "library/local/albums", "library/cached/albums" and so on.
+    // one genre from the Library's Genres tab: the songs on the phone tagged with it
+    coverSourceComposable(
+        route = "local_genre/{name}",
+        arguments = listOf(navArgument("name") { type = NavType.StringType }),
+    ) {
+        com.mochyy.mochymusic.ui.screens.library.LibraryGenreScreen(navController = navController)
+    }
+
+    // the library's local and cached tabs open these, the same pages again counting only that tab's songs
     com.mochyy.mochymusic.viewmodels.LibraryShelfKind.entries.forEach { shelf ->
         coverSourceComposable("library/${shelf.key}/added") {
             com.mochyy.mochymusic.ui.screens.library.LibraryRecentlyAddedScreen(navController = navController, shelf = shelf)
@@ -406,12 +404,47 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.settings.AppBehaviourSettingsScreen(navController = navController)
     }
 
+    composable(com.mochyy.mochymusic.ui.screens.settings.SecuritySettingsRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.SecuritySettingsScreen(navController = navController)
+    }
+
+    composable(com.mochyy.mochymusic.ui.screens.settings.PlaybackSettingsRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.PlaybackSettingsScreen(navController = navController)
+    }
+
+    composable(com.mochyy.mochymusic.ui.screens.settings.NowPlayingSettingsRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.NowPlayingSettingsScreen(navController = navController)
+    }
+
+    composable(
+        route = com.mochyy.mochymusic.ui.screens.devices.SteeredSettingsRoute,
+        arguments = listOf(navArgument("section") { type = NavType.StringType }),
+    ) { entry ->
+        val section = entry.arguments?.getString("section").orEmpty()
+        com.mochyy.mochymusic.ui.screens.devices.SteeredSettingsCategoryScreen(
+            navController = navController,
+            sectionId = section,
+        )
+    }
+
     composable(com.mochyy.mochymusic.ui.screens.settings.integrations.IntegrationsRoute) {
         com.mochyy.mochymusic.ui.screens.settings.integrations.IntegrationsScreen(navController = navController)
     }
 
+    composable(com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.integrations.spotify.SpotifyScreen(navController = navController)
+    }
+
+    composable(com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.integrations.apple.AppleMusicIntegrationScreen(navController = navController)
+    }
+
     composable(com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordRoute) {
         com.mochyy.mochymusic.ui.screens.settings.integrations.discord.DiscordScreen(navController = navController)
+    }
+
+    composable(com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.integrations.backup.BackupScreen(navController = navController)
     }
 
     composable(
@@ -459,10 +492,6 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.settings.importsync.ImportSyncScreen(navController = navController)
     }
 
-    composable(com.mochyy.mochymusic.ui.screens.settings.tvlink.TvLinkRoute) {
-        com.mochyy.mochymusic.ui.screens.settings.tvlink.TvLinkScreen(navController = navController)
-    }
-
     composable(com.mochyy.mochymusic.ui.screens.settings.importsync.ImportProvidersRoute) {
         com.mochyy.mochymusic.ui.screens.settings.importsync.ImportProvidersScreen(navController = navController)
     }
@@ -499,9 +528,6 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.settings.importsync.AccountImportScreen(navController = navController)
     }
 
-    composable(com.mochyy.mochymusic.ui.screens.settings.importsync.YouTubeLoginRoute) {
-        com.mochyy.mochymusic.ui.screens.settings.importsync.YouTubeLoginScreen(navController = navController)
-    }
 
     composable("equalizer") {
         com.mochyy.mochymusic.ui.screens.equalizer.EqualizerScreen(navController = navController)
@@ -523,6 +549,22 @@ fun NavGraphBuilder.navigationBuilder(
         com.mochyy.mochymusic.ui.screens.audiolab.AudioFxScreen(navController = navController)
     }
 
+    composable("audio_stage") {
+        com.mochyy.mochymusic.ui.screens.audiolab.stage.StageScreen(navController = navController)
+    }
+
+    composable("audio_mixer") {
+        com.mochyy.mochymusic.ui.screens.audiolab.mixer.MixerScreen(navController = navController)
+    }
+
+    composable("audio_mixer_bus/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
+        com.mochyy.mochymusic.ui.screens.audiolab.mixer.BusScreen(navController = navController, busId = entry.arguments?.getInt("id") ?: 0)
+    }
+
+    composable("audio_liveprog/{uid}", arguments = listOf(navArgument("uid") { type = NavType.LongType })) { entry ->
+        com.mochyy.mochymusic.ui.screens.audiolab.mixer.LiveprogEditorScreen(navController = navController, uid = entry.arguments?.getLong("uid") ?: 0L)
+    }
+
     composable("audio_quality") {
         com.mochyy.mochymusic.ui.screens.audiolab.AudioQualityScreen(navController = navController)
     }
@@ -533,6 +575,28 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable(com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute) {
         com.mochyy.mochymusic.ui.screens.settings.modules.ModulesScreen(navController = navController)
+    }
+    // a module's card grows into its store page like a playlist's cover, and the store recedes behind it
+    coverSourceComposable(com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute) {
+        com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserScreen(navController = navController)
+    }
+    composable(
+        route = com.mochyy.mochymusic.ui.screens.settings.modules.ModuleStoreRoutePattern,
+        arguments = listOf(navArgument("post") { type = NavType.StringType }),
+        enterTransition = { fadeIn(tween(300)) },
+        popExitTransition = {
+            scaleOut(animationSpec = tween(260), targetScale = 0.82f, transformOrigin = TransformOrigin(0.5f, 0.22f)) + fadeOut(tween(180))
+        },
+    ) { entry ->
+        // the store page borrows the browser's list, so opening a module never waits on the feed again
+        val browser = remember(entry) { navController.getBackStackEntry(com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute) }
+        CompositionLocalProvider(LocalNavAnimatedContentScope provides this) {
+            com.mochyy.mochymusic.ui.screens.settings.modules.ModuleStoreScreen(
+                navController = navController,
+                post = entry.arguments?.getString("post").orEmpty(),
+                viewModel = hiltViewModel(browser),
+            )
+        }
     }
 
     composable(
@@ -718,10 +782,14 @@ fun NavGraphBuilder.navigationBuilder(
     }
 
     composable(
-        route = "local_playlist/{playlistId}",
+        route = "local_playlist/{playlistId}?mixIt={mixIt}",
         arguments = listOf(
             navArgument("playlistId") {
                 type = NavType.StringType
+            },
+            navArgument("mixIt") {
+                type = NavType.BoolType
+                defaultValue = false
             },
         ),
         enterTransition = { fadeIn(tween(300)) },
@@ -831,79 +899,5 @@ fun NavGraphBuilder.navigationBuilder(
 
     coverSourceComposable("library/artists") {
         com.mochyy.mochymusic.ui.screens.library.LibraryArtistsScreen(navController = navController)
-    }
-}
-
-internal data class LocalAudioMetadata(
-    val title: String,
-    val artist: String,
-    val album: String?,
-    val durationSeconds: Int,
-    val mimeType: String?,
-    val bitrate: Int?,
-    val sampleRate: Int?,
-    val embeddedArtwork: ByteArray?,
-    val albumArtist: String? = null,
-    val trackNumber: Int? = null,
-    val discNumber: Int? = null,
-    val year: Int? = null,
-)
-
-internal fun extractAudioMetadata(
-    context: android.content.Context,
-    uri: Uri,
-): LocalAudioMetadata {
-    val retriever = MediaMetadataRetriever()
-    return try {
-        retriever.setDataSource(context, uri)
-        val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-            ?: uri.lastPathSegment?.substringBeforeLast('.') ?: "Unknown"
-        val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-            ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-            ?: "Unknown Artist"
-        val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-        val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-            ?.toLongOrNull() ?: 0L
-        val mimeType = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
-            ?: context.contentResolver.getType(uri)
-        val bitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
-            ?.toIntOrNull()
-        val sampleRate = try {
-
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
-                retriever.extractMetadata(38)?.toIntOrNull()
-            } else null
-        } catch (_: Exception) { null }
-        val embeddedArtwork = try { retriever.embeddedPicture } catch (_: Exception) { null }
-        // track and disc tags often read "3/12", the part before the slash is the number
-        fun number(key: Int) = retriever.extractMetadata(key)?.substringBefore('/')?.trim()?.toIntOrNull()
-        LocalAudioMetadata(
-            title = title,
-            artist = artist,
-            album = album,
-            durationSeconds = (durationMs / 1000).toInt(),
-            mimeType = mimeType,
-            bitrate = bitrate,
-            sampleRate = sampleRate,
-            embeddedArtwork = embeddedArtwork,
-            albumArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
-            trackNumber = number(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER),
-            discNumber = number(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER),
-            year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.take(4)?.toIntOrNull(),
-        )
-    } catch (e: Exception) {
-
-        LocalAudioMetadata(
-            title = uri.lastPathSegment?.substringBeforeLast('.') ?: "Unknown",
-            artist = "Unknown Artist",
-            album = null,
-            durationSeconds = 0,
-            mimeType = context.contentResolver.getType(uri),
-            bitrate = null,
-            sampleRate = null,
-            embeddedArtwork = null,
-        )
-    } finally {
-        retriever.release()
     }
 }

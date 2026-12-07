@@ -53,9 +53,7 @@ import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 
-// The Turntable frame's controls, at its sizes: four pills stacked on the right (like, back,
-// play/pause, forward) above the title row - the chevron on the left, the title and its format
-// badge running the width under them.
+// the turntable frame's controls at its sizes, four pills stacked on the right for like, back, play or pause and forward abvoe the title row, with the chevron on the left and the title and its format badge running the width under them
 /** a pill's width, for a layout that leaves room for the stack */
 val TurntablePillWidth = 59.dp
 private val PillWidth = TurntablePillWidth
@@ -67,13 +65,17 @@ private val PillFill = Color.White.copy(alpha = 0.08f)
 /** between the stack and the title row, on top of the stack's own gap */
 private val TitleGap = 4.dp
 
+// upright tablets and open foldables put the pills beside the title, phones keep them above it
+internal fun isTurntableWideLayout(screenWidthDp: Int): Boolean = screenWidthDp >= 500
+
 @Composable
 fun TurntableControls(
-    isExpandMenuOpen: Boolean,
+    // read by the chevron alone, so opening its menu doesn't recompose the controls
+    isExpandMenuOpen: () -> Boolean,
     onToggleExpandMenu: () -> Unit,
     modifier: Modifier = Modifier,
-    /** hides the chevron while the lyrics page's own (the same control, moved) is up */
-    hideChevron: Boolean = false,
+    // hides the chevron while the lyrics page's own (the same control, moved) is up; read while drawing
+    hideChevron: () -> Boolean = { false },
     onTitlePositioned: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onChevronPositioned: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     likeBurst: LikeBurstState? = null,
@@ -84,49 +86,75 @@ fun TurntableControls(
     val connection = LocalPlayerConnection.current ?: return
     val track by connection.uiState.trackInfo.collectAsState()
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(PillGap),
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = SideMargin, end = SideMargin),
-    ) {
-        TurntablePills(likeBurst = likeBurst, modifier = Modifier.align(Alignment.End))
-        Spacer(Modifier.height(TitleGap))
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isWide = isTurntableWideLayout(configuration.screenWidthDp)
+
+    val chevron = @Composable {
+        ChevronButton(
+            open = isExpandMenuOpen,
+            hidden = hideChevron,
+            onClick = onToggleExpandMenu,
+            modifier = Modifier.onGloballyPositioned { onChevronPositioned(it.boundsInRoot()) },
+        )
+    }
+    val title = @Composable { weightModifier: Modifier ->
+        TitleBlock(
+            title = track.title,
+            artist = track.artist,
+            mediaId = track.mediaId,
+            modifier = weightModifier
+                .onGloballyPositioned { onTitlePositioned(it.boundsInRoot()) }
+                .then(
+                    if (onSongInfoClick != null) Modifier.clickable(
+                        interactionSource = null,
+                        indication = RemoteFocus,
+                        onClick = onSongInfoClick,
+                    ) else Modifier
+                ),
+            onBadgeClick = onStreamInfoClick,
+        )
+    }
+
+    if (isWide) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(start = SideMargin, end = SideMargin),
         ) {
-            ChevronButton(
-                open = isExpandMenuOpen,
-                hidden = hideChevron,
-                onClick = onToggleExpandMenu,
-                modifier = Modifier.onGloballyPositioned { onChevronPositioned(it.boundsInRoot()) },
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                chevron()
+                Spacer(Modifier.width(14.dp))
+                title(Modifier.weight(1f))
+            }
             Spacer(Modifier.width(14.dp))
-            TitleBlock(
-                title = track.title,
-                artist = track.artist,
-                mediaId = track.mediaId,
-                modifier = Modifier
-                    .weight(1f)
-                    .onGloballyPositioned { onTitlePositioned(it.boundsInRoot()) }
-                    .then(
-                        if (onSongInfoClick != null) Modifier.clickable(
-                            interactionSource = null,
-                            indication = RemoteFocus,
-                            onClick = onSongInfoClick,
-                        ) else Modifier
-                    ),
-                onBadgeClick = onStreamInfoClick,
-            )
+            TurntablePills(likeBurst = likeBurst)
+        }
+    } else {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(PillGap),
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(start = SideMargin, end = SideMargin),
+        ) {
+            TurntablePills(likeBurst = likeBurst, modifier = Modifier.align(Alignment.End))
+            Spacer(Modifier.height(TitleGap))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                chevron()
+                Spacer(Modifier.width(14.dp))
+                title(Modifier.weight(1f))
+            }
         }
     }
 }
 
-/**
- * The Turntable's stack of pills, top to bottom: like, back, play/pause, forward. Holding back or
- * forward plays slower or faster while held. The Poster wears the same stack.
- */
+// the turntable's stack of pills from top to bottom, like, back, play or pause and forward, holding back or forward plays slower or faster while held, and the poster wears the same stack
 @Composable
 fun TurntablePills(modifier: Modifier = Modifier, likeBurst: LikeBurstState? = null, horizontal: Boolean = false) {
     val connection = LocalPlayerConnection.current ?: return
@@ -240,14 +268,13 @@ private fun PressScaleIcon(icon: Int, tint: Color, onClick: () -> Unit, modifier
 }
 
 @Composable
-private fun ChevronButton(open: Boolean, hidden: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val rotation by animateFloatAsState(if (open) 180f else 0f, spring(dampingRatio = 0.55f, stiffness = 380f), label = "ttChevron")
+private fun ChevronButton(open: () -> Boolean, hidden: () -> Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val isOpen = open()
+    val rotation by animateFloatAsState(if (isOpen) 180f else 0f, spring(dampingRatio = 0.55f, stiffness = 380f), label = "ttChevron")
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.86f else 1f, spring(dampingRatio = 0.54f, stiffness = 720f), label = "ttChevronPress")
-    // Tapped on a box that holds still, the press shrinking only what's drawn: with the click on
-    // the shrinking layer, a tap near the edge was dropped on screens that report a resting
-    // finger's tremble as moves (see PressScaleActionButton).
+    // tapped on a box that holds still with the press shrinking only what's drawn, with the click on the shrinking layer a tap near the edge was dropped on screens that report a resting finger's tremble as moves
     Box(
         modifier = modifier
             .size(ChevronSize)
@@ -259,7 +286,7 @@ private fun ChevronButton(open: Boolean, hidden: Boolean, onClick: () -> Unit, m
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = scale; scaleY = scale
-                    alpha = if (open || hidden) 0f else 1f
+                    alpha = if (isOpen || hidden()) 0f else 1f
                 }
                 .clip(CircleShape)
                 .background(PillFill),

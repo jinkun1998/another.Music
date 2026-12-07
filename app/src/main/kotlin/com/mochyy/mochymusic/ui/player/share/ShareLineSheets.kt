@@ -1,8 +1,4 @@
-// ShareLineSheets.kt
-//
-// The first step of a lyrics share: picking the lines. The one you held is already picked, and
-// flies in from the lyrics. Select hands over to the song share, which picks the style next. The
-// pieces every share sheet uses live in ShareKit.kt.
+// the first step of a lyrics share, picking the lines, the one you held is already picked and flies in from the lyrics, select hands over to the song share which picks the style next, and the pieces every share sheet uses live in the share kit
 
 package com.mochyy.mochymusic.ui.player.share
 
@@ -56,10 +52,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.ui.component.PopupSheetHandle
 import com.mochyy.mochymusic.ui.component.PopupSheetState
 import com.mochyy.mochymusic.ui.component.SheetPillButton
@@ -75,15 +74,14 @@ import com.mochyy.mochymusic.ui.component.RemoteFocus
 /** When a tap picks or drops several rows, each one waits this long per row from where the tap started. */
 private const val SweepStepMs = 28L
 
-// ---------------------------------------------------------------------------------------------
-// Step 1: lines
+// step 1, lines
 
 internal fun PopupSheetState.showLinePicker(session: LyricsShareSession): PopupSheetHandle {
     val popup = this
     return showWithHandle(
         buttonBar = {
             SheetPillButton(
-                text = "Select",
+                text = stringResource(R.string.ps_share_select),
                 enabled = session.lineCount > 0,
                 onClick = { session.onLinesPicked(popup) },
             )
@@ -97,7 +95,7 @@ internal fun PopupSheetState.showLinePicker(session: LyricsShareSession): PopupS
 private fun LinePickerContent(session: LyricsShareSession) {
     LaunchedEffect(Unit) { session.choreography.playForward() }
     Column(Modifier.fillMaxWidth().fillMaxHeight()) {
-        ShareTitle("Share")
+        ShareTitle(stringResource(R.string.share))
         PickedSummary(session)
         LazyColumn(
             state = session.choreography.listState,
@@ -142,10 +140,10 @@ private fun PickedSummary(session: LyricsShareSession) {
                     label = "pickedCount",
                 ) { count ->
                     Text(
-                        when (count) {
-                            0 -> "Pick some lines"
-                            1 -> "1 line selected"
-                            else -> "$count lines selected"
+                        if (count == 0) {
+                            stringResource(R.string.ps_share_pick_lines)
+                        } else {
+                            pluralStringResource(R.plurals.ps_share_lines_selected, count, count)
                         },
                         fontFamily = InterFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -168,21 +166,19 @@ private fun PickedSummary(session: LyricsShareSession) {
     }
 }
 
+@Composable
 private fun limitText(session: LyricsShareSession): String {
     val words = session.wordCount
     val card = ShareStyle.Card.maxWords
     return when {
-        words == 0 -> "Tap the lines you want to share"
-        session.atLimit -> "$words words · that's as much as fits"
-        words <= card -> "$words of $card words · fits every style"
-        else -> "$words of $ShareWordLimit words · Cinematic only"
+        words == 0 -> stringResource(R.string.ps_share_tap_lines)
+        session.atLimit -> stringResource(R.string.ps_share_words_max, words)
+        words <= card -> stringResource(R.string.ps_share_words_fit_all, words, card)
+        else -> stringResource(R.string.ps_share_words_cinematic, words, ShareWordLimit)
     }
 }
 
-/**
- * Two tracks, sized by how many words each holds: the card's part fills with the cover's colours,
- * the part only Cinematic holds fills outlined, the same way the rows past a card's limit look.
- */
+// two tracks sized by how many words each holds, the card's part fills with the cover's colours and the part only cinematic holds fills outlined, the same way the rows past a card's limit look
 @Composable
 private fun WordMeter(session: LyricsShareSession) {
     val words by animateFloatAsState(session.wordCount.toFloat(), spring(dampingRatio = 0.8f, stiffness = 300f), label = "shareWords")
@@ -221,11 +217,7 @@ private fun WordMeter(session: LyricsShareSession) {
     )
 }
 
-/**
- * One lyric line. Picking it fills it with the cover's colours; past a card's limit it's only
- * outlined; a line that can't fit at all is greyed out and shakes when tapped. When one tap picks
- * or drops several lines, they change one after another from where the tap started.
- */
+// one lyric line, picking it fills it with the cover's colours, past a card's limit it's only outlined, a line that can't fit at all is greyed out and shakes when tapped, and when one tap picks or drops several lines they change one after another from where the tap started
 @Composable
 private fun LineRow(session: LyricsShareSession, index: Int, text: String, modifier: Modifier = Modifier) {
     val haptic = LocalHapticFeedback.current

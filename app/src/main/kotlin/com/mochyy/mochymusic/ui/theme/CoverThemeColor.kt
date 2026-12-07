@@ -21,11 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * a screen's theme colour taken from its cover: the colour most of the cover's *bottom* is made of,
- * pushed dark. sampling the bottom (not the whole image) is what lets the cover fade into the
- * background without a visible seam.
- */
+// a screen's theme colour taken from its cover, the colour most of the cover's bottom is made of pushed dark, sampling the bottom and not the whole image is what lets the cover fade into the background without a visible seam
 object CoverThemeColor {
     private val cache = LruCache<String, Int>(96)
 
@@ -39,6 +35,7 @@ object CoverThemeColor {
                     .data(url)
                     .size(112, 112)
                     .allowHardware(false)
+                    .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
                     .build()
                 val bitmap = context.imageLoader.execute(request).image?.toBitmap() ?: return@withContext null
                 val argb = withContext(Dispatchers.Default) {
@@ -73,6 +70,7 @@ object CoverThemeColor {
 /** null until the cover has been sampled (instantly, if it was seen before) */
 @Composable
 fun rememberCoverThemeColor(url: String?): State<Color?> {
+    if (LookTheme.noCoverTint) return remember { mutableStateOf(null) }
     val context = LocalContext.current
     val state = remember(url) { mutableStateOf(CoverThemeColor.cached(url)) }
     LaunchedEffect(url) {

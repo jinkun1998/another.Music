@@ -1,10 +1,4 @@
-// LyricsToolSheets.kt
-// The three lyrics tools reachable from the player menu when it is opened on the lyrics page:
-// an editor, a provider picker, and translation settings.
-//
-// These live behind `fromLyrics` in PlayerActionMenu rather than being always-on player actions,
-// because every one of them acts on lyrics that are on screen. "Refetch lyrics" from a player with
-// no lyrics view open is an action whose entire result is invisible.
+// the lyrics tools reachable from the player menu on the lyrics page, an editor, a provider picker and translation settings, kept behind the lyrics page since each acts on lyrics that are on screen
 
 package com.mochyy.mochymusic.ui.player.menu
 
@@ -28,8 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -47,7 +39,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,30 +62,21 @@ import com.mochyy.mochymusic.lyrics.LyricsUtils
 import com.mochyy.mochymusic.lyrics.YouTubeCaptionTranslation
 import com.mochyy.mochymusic.ui.component.AppSwitch
 import com.mochyy.mochymusic.ui.component.SheetIcon
+import com.mochyy.mochymusic.ui.component.TopToaster
+import com.mochyy.mochymusic.ui.menu.songedit.LyricsFileBox
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 
-// ---------------------------------------------------------------------------------------------
-// Editor
-// ---------------------------------------------------------------------------------------------
+// editor
 
-/**
- * Line-by-line lyrics editor.
- *
- * Timestamps are shown in plain `m:ss` rather than the raw `[00:12.34]` tag they are stored as —
- * the bracketed form is a serialisation detail, and reading a screen of them to find the line you
- * want to fix is needlessly hard. The original millisecond value is kept alongside so saving
- * round-trips exactly; only the text is editable.
- *
- * Saving writes plain per-line LRC. Any word-level timings the provider supplied are dropped,
- * because there is no way to re-derive them from edited text — the edited song keeps line-level
- * sync and loses the karaoke sweep. That is a real trade and the reason the editor stores under
- * its own provider name, so a later refetch can replace it wholesale.
- */
+// line by line lyrics editor with plain minute and second stamps, only the text is editable, and saving writes plain per line lrc so word timings are dropped and a later refetch can replace it
 @Composable
 fun LyricsEditorSheet(onDismiss: () -> Unit) {
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -120,7 +106,7 @@ fun LyricsEditorSheet(onDismiss: () -> Unit) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Edit lyrics",
+                    text = stringResource(R.string.ps_lyrics_edit_title),
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -128,7 +114,7 @@ fun LyricsEditorSheet(onDismiss: () -> Unit) {
                 )
                 if (parsed.isNotEmpty()) {
                     Text(
-                        text = "Save",
+                        text = stringResource(R.string.save),
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
@@ -154,7 +140,7 @@ fun LyricsEditorSheet(onDismiss: () -> Unit) {
 
             if (parsed.isEmpty()) {
                 Text(
-                    text = "No lyrics to edit for this song.",
+                    text = stringResource(R.string.ps_lyrics_nothing_to_edit),
                     color = Color(0xFF9A9A9A),
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 24.dp),
@@ -222,19 +208,9 @@ internal fun buildLrc(times: List<Long>, texts: List<String>): String = buildStr
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Provider picker
-// ---------------------------------------------------------------------------------------------
+// provider picker
 
-/**
- * Picks which source this song's lyrics come from.
- *
- * Every source is asked as soon as the sheet opens, and each row says what it found: checking,
- * word / line synced, plain, not found, or switched off. Tapping a source that has lyrics applies
- * the copy already fetched, so the switch is instant. This used to move the tapped source to the
- * front of the global order and search again, but provider order only breaks ties in the grading,
- * so the same result usually came straight back and the pick appeared to do nothing.
- */
+// picks which source this song's lyrics come from, every source is asked as soon as the sheet opens and tapping one with lyrics applies the copy already fetched, since moving it up the order and searching again often brought the same result back
 @Composable
 fun LyricsProviderSheet(onDismiss: () -> Unit) {
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -263,41 +239,52 @@ fun LyricsProviderSheet(onDismiss: () -> Unit) {
         )
     }
     val active = lyricsEntity?.provider
+    val addedText = stringResource(R.string.lyrics_file_added)
 
     MenuSheetSurface(onDismiss = onDismiss, wrapHeight = true) { _ ->
         val closeSheet = LocalMenuSheetClose.current
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
+                .padding(top = sheetHandleRoom())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 16.dp, bottom = 24.dp)
         ) {
             Text(
-                text = "Lyrics Provider",
+                text = stringResource(R.string.ps_lyrics_provider_title),
                 color = Color.White,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.height(14.dp))
 
-            // A left-aligned list, not centred pills. These are named options being chosen from,
-            // so they read down a common left edge like every other menu in the app; centred pills
-            // made a list of eight providers into eight floating buttons with no scan line.
+            // your own file sits above every source and, like tapping one, takes over straight away
+            LyricsFileBox(
+                picked = null,
+                onPicked = { file ->
+                    mediaMetadata?.let { viewModel.saveLyrics(it.id, file.text) }
+                    TopToaster.show(text = addedText, iconRes = R.drawable.lyrics)
+                    closeSheet()
+                },
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // a left aligned list not centred pills, named options read down a common left edge like every other menu and centred pills made eight floating buttons
             names.forEach { name ->
                 val state = sources[name]
                 val available = state as? LyricsMenuViewModel.SourceState.Available
                 val isActive = name == active
                 val status = when {
-                    isActive -> "In use"
+                    isActive -> stringResource(R.string.ps_lyrics_in_use)
                     available != null -> when (available.candidate.sync) {
-                        LyricsUtils.SyncKind.WORD -> "Word synced"
-                        LyricsUtils.SyncKind.LINE -> "Line synced"
-                        else -> "Plain"
-                    } + if (available.candidate.hasDuet) " · duet" else ""
-                    state == LyricsMenuViewModel.SourceState.Unavailable -> "Not found"
-                    state == LyricsMenuViewModel.SourceState.Off -> "Off"
-                    else -> "Checking…"
+                        LyricsUtils.SyncKind.WORD -> stringResource(R.string.ps_lyrics_word_synced)
+                        LyricsUtils.SyncKind.LINE -> stringResource(R.string.ps_lyrics_line_synced)
+                        else -> stringResource(R.string.ps_lyrics_plain)
+                    } + if (available.candidate.hasDuet) " · " + stringResource(R.string.ps_lyrics_duet) else ""
+                    state == LyricsMenuViewModel.SourceState.Unavailable -> stringResource(R.string.ps_lyrics_not_found)
+                    state == LyricsMenuViewModel.SourceState.Off -> stringResource(R.string.ps_lyrics_off)
+                    else -> stringResource(R.string.ps_lyrics_checking)
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -354,56 +341,140 @@ fun LyricsProviderSheet(onDismiss: () -> Unit) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Translation settings
-// ---------------------------------------------------------------------------------------------
+// translation settings
 
-/**
- * Every language Google Translate accepts.
- *
- * Kept as a full list rather than a handful of popular picks: which language someone wants their
- * lyrics in is not something a shortlist can guess, and a missing language is a dead end with no
- * workaround. Presented in its own overlay because a list this long cannot sit inline.
- */
-private val TranslationTargets = listOf(
-    "af" to "Afrikaans", "sq" to "Albanian", "am" to "Amharic", "ar" to "Arabic",
-    "hy" to "Armenian", "az" to "Azerbaijani", "eu" to "Basque", "be" to "Belarusian",
-    "bn" to "Bengali", "bs" to "Bosnian", "bg" to "Bulgarian", "ca" to "Catalan",
-    "ceb" to "Cebuano", "ny" to "Chichewa", "zh-CN" to "Chinese (Simplified)",
-    "zh-TW" to "Chinese (Traditional)", "co" to "Corsican", "hr" to "Croatian",
-    "cs" to "Czech", "da" to "Danish", "nl" to "Dutch", "en" to "English",
-    "eo" to "Esperanto", "et" to "Estonian", "tl" to "Filipino", "fi" to "Finnish",
-    "fr" to "French", "fy" to "Frisian", "gl" to "Galician", "ka" to "Georgian",
-    "de" to "German", "el" to "Greek", "gu" to "Gujarati", "ht" to "Haitian Creole",
-    "ha" to "Hausa", "haw" to "Hawaiian", "iw" to "Hebrew", "hi" to "Hindi",
-    "hmn" to "Hmong", "hu" to "Hungarian", "is" to "Icelandic", "ig" to "Igbo",
-    "id" to "Indonesian", "ga" to "Irish", "it" to "Italian", "ja" to "Japanese",
-    "jw" to "Javanese", "kn" to "Kannada", "kk" to "Kazakh", "km" to "Khmer",
-    "ko" to "Korean", "ku" to "Kurdish", "ky" to "Kyrgyz", "lo" to "Lao",
-    "la" to "Latin", "lv" to "Latvian", "lt" to "Lithuanian", "lb" to "Luxembourgish",
-    "mk" to "Macedonian", "mg" to "Malagasy", "ms" to "Malay", "ml" to "Malayalam",
-    "mt" to "Maltese", "mi" to "Maori", "mr" to "Marathi", "mn" to "Mongolian",
-    "my" to "Myanmar", "ne" to "Nepali", "no" to "Norwegian", "ps" to "Pashto",
-    "fa" to "Persian", "pl" to "Polish", "pt" to "Portuguese", "pa" to "Punjabi",
-    "ro" to "Romanian", "ru" to "Russian", "sm" to "Samoan", "gd" to "Scots Gaelic",
-    "sr" to "Serbian", "st" to "Sesotho", "sn" to "Shona", "sd" to "Sindhi",
-    "si" to "Sinhala", "sk" to "Slovak", "sl" to "Slovenian", "so" to "Somali",
-    "es" to "Spanish", "su" to "Sundanese", "sw" to "Swahili", "sv" to "Swedish",
-    "tg" to "Tajik", "ta" to "Tamil", "te" to "Telugu", "th" to "Thai",
-    "tr" to "Turkish", "uk" to "Ukrainian", "ur" to "Urdu", "uz" to "Uzbek",
-    "vi" to "Vietnamese", "cy" to "Welsh", "xh" to "Xhosa", "yi" to "Yiddish",
-    "yo" to "Yoruba", "zu" to "Zulu",
+// every language google translate accepts, a full list because a shortlist can't guess what someone wants and a missing language is a dead end, shown in its own overlay since it's too long inline
+private val TranslationTargetIds = listOf(
+    "af" to R.string.ps_lang_af,
+    "sq" to R.string.ps_lang_sq,
+    "am" to R.string.ps_lang_am,
+    "ar" to R.string.ps_lang_ar,
+    "hy" to R.string.ps_lang_hy,
+    "az" to R.string.ps_lang_az,
+    "eu" to R.string.ps_lang_eu,
+    "be" to R.string.ps_lang_be,
+    "bn" to R.string.ps_lang_bn,
+    "bs" to R.string.ps_lang_bs,
+    "bg" to R.string.ps_lang_bg,
+    "ca" to R.string.ps_lang_ca,
+    "ceb" to R.string.ps_lang_ceb,
+    "ny" to R.string.ps_lang_ny,
+    "zh-CN" to R.string.ps_lang_zh_cn,
+    "zh-TW" to R.string.ps_lang_zh_tw,
+    "co" to R.string.ps_lang_co,
+    "hr" to R.string.ps_lang_hr,
+    "cs" to R.string.ps_lang_cs,
+    "da" to R.string.ps_lang_da,
+    "nl" to R.string.ps_lang_nl,
+    "en" to R.string.ps_lang_en,
+    "eo" to R.string.ps_lang_eo,
+    "et" to R.string.ps_lang_et,
+    "tl" to R.string.ps_lang_tl,
+    "fi" to R.string.ps_lang_fi,
+    "fr" to R.string.ps_lang_fr,
+    "fy" to R.string.ps_lang_fy,
+    "gl" to R.string.ps_lang_gl,
+    "ka" to R.string.ps_lang_ka,
+    "de" to R.string.ps_lang_de,
+    "el" to R.string.ps_lang_el,
+    "gu" to R.string.ps_lang_gu,
+    "ht" to R.string.ps_lang_ht,
+    "ha" to R.string.ps_lang_ha,
+    "haw" to R.string.ps_lang_haw,
+    "iw" to R.string.ps_lang_iw,
+    "hi" to R.string.ps_lang_hi,
+    "hmn" to R.string.ps_lang_hmn,
+    "hu" to R.string.ps_lang_hu,
+    "is" to R.string.ps_lang_is,
+    "ig" to R.string.ps_lang_ig,
+    "id" to R.string.ps_lang_id,
+    "ga" to R.string.ps_lang_ga,
+    "it" to R.string.ps_lang_it,
+    "ja" to R.string.ps_lang_ja,
+    "jw" to R.string.ps_lang_jw,
+    "kn" to R.string.ps_lang_kn,
+    "kk" to R.string.ps_lang_kk,
+    "km" to R.string.ps_lang_km,
+    "ko" to R.string.ps_lang_ko,
+    "ku" to R.string.ps_lang_ku,
+    "ky" to R.string.ps_lang_ky,
+    "lo" to R.string.ps_lang_lo,
+    "la" to R.string.ps_lang_la,
+    "lv" to R.string.ps_lang_lv,
+    "lt" to R.string.ps_lang_lt,
+    "lb" to R.string.ps_lang_lb,
+    "mk" to R.string.ps_lang_mk,
+    "mg" to R.string.ps_lang_mg,
+    "ms" to R.string.ps_lang_ms,
+    "ml" to R.string.ps_lang_ml,
+    "mt" to R.string.ps_lang_mt,
+    "mi" to R.string.ps_lang_mi,
+    "mr" to R.string.ps_lang_mr,
+    "mn" to R.string.ps_lang_mn,
+    "my" to R.string.ps_lang_my,
+    "ne" to R.string.ps_lang_ne,
+    "no" to R.string.ps_lang_no,
+    "ps" to R.string.ps_lang_ps,
+    "fa" to R.string.ps_lang_fa,
+    "pl" to R.string.ps_lang_pl,
+    "pt" to R.string.ps_lang_pt,
+    "pa" to R.string.ps_lang_pa,
+    "ro" to R.string.ps_lang_ro,
+    "ru" to R.string.ps_lang_ru,
+    "sm" to R.string.ps_lang_sm,
+    "gd" to R.string.ps_lang_gd,
+    "sr" to R.string.ps_lang_sr,
+    "st" to R.string.ps_lang_st,
+    "sn" to R.string.ps_lang_sn,
+    "sd" to R.string.ps_lang_sd,
+    "si" to R.string.ps_lang_si,
+    "sk" to R.string.ps_lang_sk,
+    "sl" to R.string.ps_lang_sl,
+    "so" to R.string.ps_lang_so,
+    "es" to R.string.ps_lang_es,
+    "su" to R.string.ps_lang_su,
+    "sw" to R.string.ps_lang_sw,
+    "sv" to R.string.ps_lang_sv,
+    "tg" to R.string.ps_lang_tg,
+    "ta" to R.string.ps_lang_ta,
+    "te" to R.string.ps_lang_te,
+    "th" to R.string.ps_lang_th,
+    "tr" to R.string.ps_lang_tr,
+    "uk" to R.string.ps_lang_uk,
+    "ur" to R.string.ps_lang_ur,
+    "uz" to R.string.ps_lang_uz,
+    "vi" to R.string.ps_lang_vi,
+    "cy" to R.string.ps_lang_cy,
+    "xh" to R.string.ps_lang_xh,
+    "yi" to R.string.ps_lang_yi,
+    "yo" to R.string.ps_lang_yo,
+    "zu" to R.string.ps_lang_zu,
 )
+
+/** Every language with its name in the app's language, A to Z for that language. */
+@Composable
+private fun rememberTranslationTargets(): List<Pair<String, String>> {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    return remember(configuration) {
+        val collator = java.text.Collator.getInstance(java.util.Locale.getDefault())
+        TranslationTargetIds
+            .map { (code, res) -> code to context.getString(res) }
+            .sortedWith { a, b -> collator.compare(a.second, b.second) }
+    }
+}
 
 @Composable
 fun LyricsTranslationSheet(onDismiss: () -> Unit) {
-    // Same default as the lyrics screen. The sheet used to default to "" while the screen
-    // defaulted to "en", so the two disagreed about what language was selected.
-    val (target, setTarget) = rememberPreference(TranslateLanguageKey, defaultValue = "en")
+    // same default as the lyrics screen, the sheet used to default to nothing while the screen used en so they disagreed
+    val (target, setTarget) = rememberPreference(TranslateLanguageKey, defaultValue = com.mochyy.mochymusic.constants.defaultTranslateLanguage())
     val (source, setSource) = rememberPreference(TranslateSourceLanguageKey, defaultValue = "auto")
     val (sessionWide, setSessionWide) = rememberPreference(TranslateLyricsKey, defaultValue = false)
+    val targets = rememberTranslationTargets()
     var picking by remember { mutableStateOf(false) }
     var pickingSource by remember { mutableStateOf(false) }
+    var pickingEngine by remember { mutableStateOf(false) }
+    val (engine, setEngine) = rememberPreference(com.mochyy.mochymusic.constants.AiProviderKey, defaultValue = "OpenRouter")
 
     val status by LyricsTranslationHelper.status.collectAsState()
     val translationOn by LyricsTranslationHelper.translationOn.collectAsState()
@@ -415,42 +486,41 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
+                .padding(top = sheetHandleRoom())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 16.dp, bottom = 24.dp)
         ) {
-            Text(text = "Lyrics translation", color = Color(0xFF9A9A9A), fontSize = 12.sp)
+            Text(text = stringResource(R.string.ps_lyrics_translation_title), color = Color(0xFF9A9A9A), fontSize = 12.sp)
             Text(
-                text = "Translate from",
+                text = stringResource(R.string.ps_lyrics_translate_from),
                 color = Color.White,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Detected by default. Detection guesses wrong on short or mixed-language lyrics, and
-            // then nothing could be done about it, so the source can be set by hand too.
+            // detected by default, detection guesses wrong on short or mixed language lyrics so the source can be set by hand too
             PillButton(
                 label = if (source.isBlank() || source == "auto") {
-                    "Detect automatically"
+                    stringResource(R.string.ps_lyrics_detect_auto)
                 } else {
-                    TranslationTargets.firstOrNull { it.first == source }?.second ?: source
+                    targets.firstOrNull { it.first == source }?.second ?: source
                 },
                 onClick = { pickingSource = true },
             )
 
             Spacer(modifier = Modifier.height(14.dp))
-            Text(text = "To", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(text = stringResource(R.string.ps_lyrics_to), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
             PillButton(
-                label = TranslationTargets.firstOrNull { it.first == target }?.second ?: "unselected",
+                label = targets.firstOrNull { it.first == target }?.second ?: stringResource(R.string.ps_lyrics_unselected),
                 onClick = { picking = true },
                 trailing = if (target in youtubeLanguages) ({ YouTubeTick() }) else null,
             )
             AnimatedVisibility(visible = youtubeLanguages.isNotEmpty(), enter = fadeIn() + expandVertically()) {
                 Text(
-                    text = "A green tick means the video has its own captions in that language, so they're used as " +
-                        "the translation. You can turn this off in Settings > General.",
+                    text = stringResource(R.string.ps_lyrics_green_tick_hint),
                     color = Color(0xFF9A9A9A),
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -459,7 +529,7 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-            Text(text = "And", color = Color(0xFF9A9A9A), fontSize = 12.sp)
+            Text(text = stringResource(R.string.ps_lyrics_and), color = Color(0xFF9A9A9A), fontSize = 12.sp)
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
@@ -473,7 +543,7 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                 SheetIcon(R.drawable.translate)
                 Spacer(modifier = Modifier.width(14.dp))
                 Text(
-                    text = "Translate this whole session",
+                    text = stringResource(R.string.ps_lyrics_translate_session),
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -482,11 +552,11 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                 AppSwitch(checked = sessionWide, onCheckedChange = setSessionWide)
             }
 
+            TranslationEngineSection(onPickEngine = { pickingEngine = true })
+
             Spacer(modifier = Modifier.height(18.dp))
 
-            // The action lives here rather than on the lyrics page: this is where the target
-            // language is chosen, so pressing "translate" is only meaningful once you have set it.
-            // Disabled until a target exists, since translating into nothing is not an action.
+            // the action lives here not on the lyrics page since this is where the target language is chosen, and it's disabled until a target exists
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -501,8 +571,7 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                         }
                     )
                     .clickable(
-                        // Still tappable while translating, so a slow or stuck translation can be
-                        // switched off instead of locking the button.
+                        // still tappable while translating so a slow or stuck translation can be switched off instead of locking the button
                         enabled = target.isNotBlank(),
                         interactionSource = remember { MutableInteractionSource() },
                         indication = RemoteFocus,
@@ -512,17 +581,16 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
                         } else {
                             LyricsTranslationHelper.triggerManualTranslation()
                         }
-                        // Close so the result is actually visible — the lyrics are behind this
-                        // sheet, and the loading dots appear on the lines themselves.
+                        // close so the result is visible, the lyrics are behind this sheet and the loading dots appear on the lines themselves
                         closeSheet()
                     }
             ) {
                 Text(
                     text = when {
-                        isTranslating -> "Translating… (tap to stop)"
-                        translationOn -> "Show original"
-                        target.isBlank() -> "Pick a language first"
-                        else -> "Translate!"
+                        isTranslating -> stringResource(R.string.ps_lyrics_translating_stop)
+                        translationOn -> stringResource(R.string.ps_lyrics_show_original)
+                        target.isBlank() -> stringResource(R.string.ps_lyrics_pick_language_first)
+                        else -> stringResource(R.string.ps_lyrics_translate_action)
                     },
                     color = Color.White.copy(alpha = if (target.isBlank() || isTranslating) 0.45f else 1f),
                     fontSize = 15.sp,
@@ -534,7 +602,7 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
             (status as? LyricsTranslationHelper.TranslationStatus.Error)?.let { error ->
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Couldn't translate: ${error.message}",
+                    text = stringResource(R.string.ps_lyrics_translate_failed, "${error.message}"),
                     color = Color(0xFFFF8A8A),
                     fontSize = 12.sp,
                 )
@@ -544,20 +612,28 @@ fun LyricsTranslationSheet(onDismiss: () -> Unit) {
 
     if (picking) {
         LanguagePickerSheet(
-            title = "Translate to",
+            title = stringResource(R.string.ps_lyrics_translate_to),
             selected = target,
             marked = youtubeLanguages,
-            // The picker closes itself (animated) after a pick; onDismiss then drops it. While a
-            // translation is showing, the lyrics screen re-translates into the new language.
+            // the picker closes itself after a pick and then ondismiss drops it, while a translation is showing the lyrics screen re-translates into the new language
             onPick = { setTarget(it) },
             onDismiss = { picking = false },
         )
     }
+    if (pickingEngine) {
+        LanguagePickerSheet(
+            title = stringResource(R.string.ps_translate_engine),
+            selected = com.mochyy.mochymusic.api.TranslationProviders.of(engine).id,
+            options = com.mochyy.mochymusic.api.TranslationProviders.all.map { it.id to engineLabel(it) },
+            onPick = { setEngine(it) },
+            onDismiss = { pickingEngine = false },
+        )
+    }
     if (pickingSource) {
         LanguagePickerSheet(
-            title = "Translate from",
+            title = stringResource(R.string.ps_lyrics_translate_from),
             selected = source.ifBlank { "auto" },
-            options = listOf("auto" to "Detect automatically") + TranslationTargets,
+            options = listOf("auto" to stringResource(R.string.ps_lyrics_detect_auto)) + targets,
             onPick = { setSource(it) },
             onDismiss = { pickingSource = false },
         )
@@ -583,7 +659,7 @@ private fun rememberYouTubeTranslationLanguages(): Set<String> {
             artist = metadata.artists.joinToString { it.name },
             isVideo = metadata.isVideoSong,
             lines = lines,
-            targets = TranslationTargets.map { it.first },
+            targets = TranslationTargetIds.map { it.first },
         )
     }
     return languages
@@ -601,7 +677,7 @@ private fun YouTubeTick() {
     ) {
         Icon(
             painter = painterResource(R.drawable.check),
-            contentDescription = "Captions on YouTube",
+            contentDescription = stringResource(R.string.ps_lyrics_captions_on_youtube),
             tint = Color.White,
             modifier = Modifier.size(18.dp),
         )
@@ -610,27 +686,24 @@ private fun YouTubeTick() {
 
 private val YouTubeTranslationGreen = Color(0xFF93F58A)
 
-/**
- * The full language list, in its own overlay on top of the translation sheet.
- *
- * Filterable, because a hundred-odd entries is more than anyone wants to scroll through to reach
- * "Vietnamese".
- */
+// the full language list in its own overlay on top of the translation sheet, filterable since a hundred odd entries is too many to scroll
 @Composable
 private fun LanguagePickerSheet(
     title: String,
     selected: String,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
-    options: List<Pair<String, String>> = TranslationTargets,
+    options: List<Pair<String, String>>? = null,
     marked: Set<String> = emptySet(),
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(query, options) {
+    val allTargets = rememberTranslationTargets()
+    val shown = options ?: allTargets
+    val filtered = remember(query, shown) {
         if (query.isBlank()) {
-            options
+            shown
         } else {
-            options.filter { it.second.contains(query, ignoreCase = true) }
+            shown.filter { it.second.contains(query, ignoreCase = true) }
         }
     }
 
@@ -660,7 +733,7 @@ private fun LanguagePickerSheet(
                     .padding(horizontal = 16.dp)
             ) {
                 if (query.isEmpty()) {
-                    Text(text = "Search language", color = Color(0xFF8A8A8A), fontSize = 13.sp)
+                    Text(text = stringResource(R.string.ps_lyrics_search_language), color = Color(0xFF8A8A8A), fontSize = 13.sp)
                 }
                 BasicTextField(
                     value = query,
@@ -747,5 +820,139 @@ internal fun PillButton(
         if (trailing != null) {
             Box(modifier = Modifier.align(Alignment.CenterEnd).padding(end = 9.dp)) { trailing() }
         }
+    }
+}
+
+@Composable
+private fun engineLabel(p: com.mochyy.mochymusic.api.TranslationProvider): String = when (p.id) {
+    "Google" -> stringResource(R.string.ps_translate_engine_google)
+    "Ollama" -> stringResource(R.string.ps_translate_engine_ollama)
+    "Custom" -> stringResource(R.string.ps_translate_engine_custom)
+    else -> p.label
+}
+
+// which service translates, its key, model and address, how it translates and the listener's own wishes; everything the AI path reads, so nothing is stuck on english or one provider
+@Composable
+private fun TranslationEngineSection(onPickEngine: () -> Unit) {
+    val (engineId) = rememberPreference(com.mochyy.mochymusic.constants.AiProviderKey, defaultValue = "OpenRouter")
+    val engine = com.mochyy.mochymusic.api.TranslationProviders.of(engineId)
+    val (aiKey, setAiKey) = rememberPreference(com.mochyy.mochymusic.constants.OpenRouterApiKey, defaultValue = "")
+    val (deeplKey, setDeeplKey) = rememberPreference(com.mochyy.mochymusic.constants.DeeplApiKey, defaultValue = "")
+    val (model, setModel) = rememberPreference(com.mochyy.mochymusic.constants.OpenRouterModelKey, defaultValue = "")
+    val (baseUrl, setBaseUrl) = rememberPreference(com.mochyy.mochymusic.constants.OpenRouterBaseUrlKey, defaultValue = "")
+    val (mode, setMode) = rememberPreference(com.mochyy.mochymusic.constants.TranslateModeKey, defaultValue = "line")
+    val (wishes, setWishes) = rememberPreference(com.mochyy.mochymusic.constants.TranslateInstructionsKey, defaultValue = "")
+
+    Spacer(modifier = Modifier.height(18.dp))
+    Text(text = stringResource(R.string.ps_translate_engine), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    Spacer(modifier = Modifier.height(8.dp))
+    PillButton(label = engineLabel(engine), onClick = onPickEngine)
+
+    val keyMissing = engine.needsKey && (if (engine.id == "DeepL") deeplKey else aiKey).isBlank()
+    if (engine.id == "Google" || keyMissing) {
+        SheetHint(stringResource(if (engine.id == "Google") R.string.ps_translate_engine_google_hint else R.string.ps_translate_key_missing_hint))
+    }
+
+    if (engine.needsKey) {
+        SheetField(
+            label = stringResource(R.string.ps_translate_api_key),
+            value = if (engine.id == "DeepL") deeplKey else aiKey,
+            onChange = { if (engine.id == "DeepL") setDeeplKey(it.trim()) else setAiKey(it.trim()) },
+            secret = true,
+        )
+        engine.keyPage?.let { SheetHint(stringResource(R.string.ps_translate_key_where, it)) }
+    }
+    if (engine.id == "Custom" || engine.id == "Ollama") {
+        SheetField(
+            label = stringResource(R.string.ps_translate_api_url),
+            value = baseUrl.takeIf { it != "https://openrouter.ai/api/v1" }.orEmpty(),
+            onChange = { setBaseUrl(it.trim()) },
+            placeholder = engine.chatUrl.ifBlank { "https://example.com/v1/chat/completions" },
+        )
+        if (engine.id == "Custom") {
+            SheetField(
+                label = stringResource(R.string.ps_translate_api_key_optional),
+                value = aiKey,
+                onChange = { setAiKey(it.trim()) },
+                secret = true,
+            )
+        }
+    }
+    if (engine.isAi) {
+        SheetField(
+            label = stringResource(R.string.ps_translate_model),
+            value = model,
+            onChange = { setModel(it.trim()) },
+            placeholder = engine.defaultModel.ifBlank { stringResource(R.string.ps_translate_model_hint) },
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(text = stringResource(R.string.ps_translate_mode), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(8.dp))
+        // translate the meaning, write how it sounds in the target language's letters (english lyrics in hangul, say), or romanise
+        listOf(
+            "line" to R.string.ps_translate_mode_meaning,
+            "Transcribed" to R.string.ps_translate_mode_sound,
+            "Romanized" to R.string.ps_translate_mode_romanized,
+        ).forEach { (id, label) ->
+            val on = mode == id || (id == "line" && mode !in setOf("Transcribed", "Romanized"))
+            PillButton(label = stringResource(label), highlighted = on, onClick = { setMode(id) })
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        SheetField(
+            label = stringResource(R.string.ps_translate_wishes),
+            value = wishes,
+            onChange = setWishes,
+            placeholder = stringResource(R.string.ps_translate_wishes_hint),
+            singleLine = false,
+        )
+    }
+}
+
+@Composable
+private fun SheetHint(text: String) {
+    Text(
+        text = text,
+        color = Color(0xFF9A9A9A),
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        modifier = Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp),
+    )
+}
+
+@Composable
+private fun SheetField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String = "",
+    secret: Boolean = false,
+    singleLine: Boolean = true,
+) {
+    Spacer(modifier = Modifier.height(12.dp))
+    Text(text = label, color = Color(0xFF9A9A9A), fontSize = 12.sp)
+    Spacer(modifier = Modifier.height(6.dp))
+    Box(
+        contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (singleLine) Modifier.height(44.dp) else Modifier.height(88.dp))
+            .clip(if (singleLine) RoundedCornerShape(50) else RoundedCornerShape(18.dp))
+            .background(MenuRowSurface)
+            .padding(horizontal = 16.dp, vertical = if (singleLine) 0.dp else 12.dp)
+    ) {
+        if (value.isEmpty() && placeholder.isNotEmpty()) {
+            Text(text = placeholder, color = Color(0xFF8A8A8A), fontSize = 13.sp, maxLines = if (singleLine) 1 else 3, overflow = TextOverflow.Ellipsis)
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onChange,
+            singleLine = singleLine,
+            textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+            cursorBrush = SolidColor(Color.White),
+            visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

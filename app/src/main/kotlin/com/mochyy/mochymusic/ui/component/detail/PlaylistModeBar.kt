@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +43,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,13 +52,13 @@ import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.ui.component.GlassPillBackground
 import com.mochyy.mochymusic.ui.component.GlassState
 import com.mochyy.mochymusic.ui.component.pressBounce
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.ui.theme.squarable
 import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.ui.component.RemoteFocus
 
-/**
- * what the playlist top bar shows instead of back and the dots while a song list is in a mode.
- * the screen keeps the state; the bar only draws it and reports taps.
- */
+// what the playlist top bar shows instead of back and the dots while a song list is in a mode, the screen keeps the state and the bar only draws it and reports taps
 sealed interface PlaylistModeBar {
     /** picking songs after a long press. [onMore] is where the actions for the picked songs live */
     class Select(
@@ -75,10 +74,17 @@ sealed interface PlaylistModeBar {
         val onMore: (() -> Unit)?,
         val onDone: () -> Unit,
     ) : PlaylistModeBar
+
+    /** Mix It DJ transition editing mode for a playlist */
+    class MixIt(
+        val customCount: Int,
+        val onOptions: () -> Unit,
+        val onDone: () -> Unit,
+    ) : PlaylistModeBar
 }
 
 private val ModeButtonFill = Color.White.copy(alpha = 0.24f)
-private val ModePillShape = RoundedCornerShape(17.dp)
+private val ModePillShape by squarable { RoundedCornerShape(17.dp) }
 
 /** the row inside the top bar while a mode is on. sits on the same frost as the normal bar */
 @Composable
@@ -99,32 +105,66 @@ internal fun PlaylistModeBarRow(
                 Spacer(Modifier.width(8.dp))
                 ModeCircleButton(
                     icon = R.drawable.more_horiz,
-                    contentDescription = "Actions for the picked songs",
+                    contentDescription = stringResource(R.string.pc_mode_actions),
                     enabled = mode.count > 0,
                     onClick = mode.onMore,
                 )
                 Spacer(Modifier.width(8.dp))
                 ModeCircleButton(
                     icon = R.drawable.close,
-                    contentDescription = "Stop selecting",
+                    contentDescription = stringResource(R.string.pc_mode_stop),
                     onClick = mode.onClose,
                 )
             }
 
             is PlaylistModeBar.EditOrder -> {
-                EditOrderPill(glassState = glassState, coverUrl = coverUrl, cover = cover, tint = tint)
+                EditOrderPill(
+                    glassState = glassState,
+                    coverUrl = coverUrl,
+                    cover = cover,
+                    tint = tint,
+                    label = stringResource(R.string.pc_mode_edit_order),
+                )
                 Spacer(Modifier.weight(1f))
                 if (mode.onMore != null) {
                     ModeCircleButton(
                         icon = R.drawable.more_horiz,
-                        contentDescription = "Options",
+                        contentDescription = stringResource(R.string.options),
                         onClick = mode.onMore,
                     )
                     Spacer(Modifier.width(8.dp))
                 }
                 ModeCircleButton(
                     icon = R.drawable.check,
-                    contentDescription = "Done",
+                    contentDescription = stringResource(R.string.done),
+                    filled = true,
+                    onClick = mode.onDone,
+                )
+            }
+
+            is PlaylistModeBar.MixIt -> {
+                EditOrderPill(
+                    glassState = glassState,
+                    coverUrl = coverUrl,
+                    cover = cover,
+                    tint = tint,
+                    label = if (mode.customCount > 0) {
+                        "${stringResource(R.string.mixit_title)} · ${mode.customCount}"
+                    } else {
+                        stringResource(R.string.mixit_title)
+                    },
+                    accentDot = Color(0xFFF5D64B),
+                )
+                Spacer(Modifier.weight(1f))
+                ModeCircleButton(
+                    icon = R.drawable.tune,
+                    contentDescription = stringResource(R.string.mixit_playlist_settings_title),
+                    onClick = mode.onOptions,
+                )
+                Spacer(Modifier.width(8.dp))
+                ModeCircleButton(
+                    icon = R.drawable.check,
+                    contentDescription = stringResource(R.string.done),
                     filled = true,
                     onClick = mode.onDone,
                 )
@@ -148,7 +188,7 @@ private fun SelectTitle(count: Int, modifier: Modifier = Modifier) {
         modifier = modifier,
     ) { shown ->
         Text(
-            text = if (shown == 0) "Select" else "$shown selected",
+            text = if (shown == 0) stringResource(R.string.pc_mode_select) else stringResource(R.string.pc_mode_n_selected, shown),
             style = PlaylistTitleStyle,
             color = Color.White,
             maxLines = 1,
@@ -179,7 +219,7 @@ private fun SelectAllPill(allSelected: Boolean, onClick: () -> Unit) {
             label = "selectAllLabel",
         ) { all ->
             Text(
-                text = if (all) "Deselect all" else "Select all",
+                text = stringResource(if (all) R.string.pc_mode_deselect_all else R.string.pc_mode_select_all),
                 style = PillLabelStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                 color = Color.White,
                 maxLines = 1,
@@ -188,10 +228,7 @@ private fun SelectAllPill(allSelected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/**
- * a 30dp round button, the size of the dots on the normal bar. [filled] is the white one that
- * confirms, so the way out of a mode is the brightest thing up there.
- */
+// a 30dp round button the size of the dots on the normal bar, the filled one is the white one that confirms so the way out of a mode is the brightest thing up ther
 @Composable
 private fun ModeCircleButton(
     icon: Int,
@@ -251,6 +288,8 @@ private fun EditOrderPill(
     coverUrl: String?,
     cover: (@Composable (Modifier) -> Unit)?,
     tint: State<Color>,
+    label: String = stringResource(R.string.pc_mode_edit_order),
+    accentDot: Color? = null,
 ) {
     Box(modifier = Modifier.height(47.dp)) {
         EditOrderGlass(glassState = glassState, tint = tint)
@@ -272,21 +311,27 @@ private fun EditOrderPill(
                     modifier = miniModifier,
                 )
             }
+            if (accentDot != null) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = 9.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(accentDot),
+                )
+            }
             Text(
-                text = "Edit order",
+                text = label,
                 style = PillLabelStyle,
                 color = Color.White,
                 maxLines = 1,
-                modifier = Modifier.padding(start = 9.dp),
+                modifier = Modifier.padding(start = if (accentDot != null) 6.dp else 9.dp),
             )
         }
     }
 }
 
-/**
- * the round tick a song row shows while picking. empty it's a thin ring; picked, a white disc
- * pops in with the check on it.
- */
+// the round tick a song row shows while picking, empty it's a thin ring and picked a white disc pops in with the check on it
 @Composable
 fun PlaylistSelectTick(checked: Boolean, modifier: Modifier = Modifier) {
     val progress by animateFloatAsState(
@@ -316,7 +361,7 @@ fun PlaylistSelectTick(checked: Boolean, modifier: Modifier = Modifier) {
         ) {
             Icon(
                 painter = painterResource(R.drawable.check),
-                contentDescription = if (checked) "Selected" else "Not selected",
+                contentDescription = stringResource(if (checked) R.string.pc_mode_selected else R.string.pc_mode_not_selected),
                 tint = PillContent,
                 modifier = Modifier
                     .size(14.dp)

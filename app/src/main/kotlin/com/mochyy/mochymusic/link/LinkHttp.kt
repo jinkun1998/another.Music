@@ -2,6 +2,7 @@
 
 package com.mochyy.mochymusic.link
 
+import com.mochyy.mochymusic.utils.LanHttpClient
 import timber.log.Timber
 import java.io.BufferedInputStream
 import java.io.InputStream
@@ -12,8 +13,10 @@ import java.net.Socket
 import java.net.SocketException
 import java.net.URLDecoder
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 // one request as the link server reads it: the path without its query, the query split up, headers in lowercase
 class LinkRequest(
@@ -25,9 +28,6 @@ class LinkRequest(
     val remoteHost: String,
 ) {
     fun header(name: String): String? = headers[name.lowercase()]
-
-    // the key a paired device sends, in the header for api calls or the link itself for a song the player streams
-    val key: String? get() = header(LinkWire.KeyHeader) ?: query["k"]
 
     fun bodyText(): String = body.toString(Charsets.UTF_8)
 }
@@ -47,6 +47,13 @@ class LinkResponse private constructor(
         fun json(text: String, status: Int = 200) = bytes(text.toByteArray(Charsets.UTF_8), "application/json; charset=utf-8", status)
 
         fun status(status: Int, message: String = "") = bytes(message.toByteArray(Charsets.UTF_8), "text/plain; charset=utf-8", status)
+
+        // a call turned away, saying which device turned it away, why, and the time here
+        fun refused(by: String, reason: String): LinkResponse {
+            val message = "not paired".toByteArray(Charsets.UTF_8)
+            val headers = mapOf(LinkAuth.RefusedBy to by, LinkAuth.RefusedFor to reason, LinkAuth.RefusedAt to System.currentTimeMillis().toString())
+            return LinkResponse(401, "text/plain; charset=utf-8", headers, message.size.toLong()) { it.write(message) }
+        }
 
         // a body whose size isn't known up front (a zipped database): it runs until the connection closes
         fun stream(contentType: String, writer: (OutputStream) -> Unit) = LinkResponse(200, contentType, emptyMap(), -1L, writer)
@@ -106,8 +113,17 @@ class LinkHttpServer(
         val server = runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(preferredPort)) } }
             .getOrElse { ServerSocket(0) }
         socket = server
-        // a few at once covers a song streaming while the library syncs and the art loads
-        val pool = Executors.newFixedThreadPool(MaxConnections) { runnable -> Thread(runnable, "$name-conn").apply { isDaemon = true } }
+        com.mochyy.mochymusic.utils.OwnPorts.add(server.localPort)
+        // bounded worker pool that shrinks to 0 idle threads so a background link doesn't pin 6 permanent threads in ram
+        val pool = ThreadPoolExecutor(
+            MaxConnections,
+            MaxConnections,
+            IdleThreadTimeoutSeconds,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+        ) { runnable -> Thread(runnable, "$name-conn").apply { isDaemon = true } }.apply {
+            allowCoreThreadTimeOut(true)
+        }
         workers = pool
         Thread({ acceptLoop(server, pool) }, "$name-accept").apply { isDaemon = true }.start()
         Timber.tag("Link").i("$name listening on ${server.localPort}")
@@ -116,6 +132,7 @@ class LinkHttpServer(
 
     @Synchronized
     fun stop() {
+        socket?.let { com.mochyy.mochymusic.utils.OwnPorts.remove(it.localPort) }
         runCatching { socket?.close() }
         socket = null
         workers?.shutdownNow()
@@ -143,12 +160,13 @@ class LinkHttpServer(
     private fun serve(client: Socket) {
         client.use { connection ->
             runCatching {
+                if (!LanHttpClient.isLocalOrLoopbackAddress(connection.inetAddress)) return
                 connection.soTimeout = ReadTimeoutMs
                 val input = BufferedInputStream(connection.getInputStream())
                 val request = readRequest(input, connection.inetAddress?.hostAddress.orEmpty()) ?: return
                 val response = runCatching { handler(request) }.getOrElse {
                     Timber.tag("Link").w(it, "$name route ${request.path} failed")
-                    LinkResponse.status(500, it.message.orEmpty())
+                    LinkResponse.status(500, "internal error")
                 }
                 val out = connection.getOutputStream().buffered(64 * 1024)
                 writeHead(out, response)
@@ -166,13 +184,22 @@ class LinkHttpServer(
         val parts = requestLine.split(' ')
         if (parts.size < 2) return null
         val headers = HashMap<String, String>()
+        var headerCount = 0
         while (true) {
             val line = readLine(input) ?: break
             if (line.isEmpty()) break
+            if (++headerCount > MaxHeaderCount) return null
             val colon = line.indexOf(':')
             if (colon > 0) headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
         }
-        val length = headers["content-length"]?.toIntOrNull()?.coerceIn(0, MaxBodyBytes) ?: 0
+        val rawLength = headers["content-length"]
+        val length = if (rawLength == null) {
+            0
+        } else {
+            val parsed = rawLength.toIntOrNull() ?: return null
+            if (parsed < 0 || parsed > MaxBodyBytes) return null
+            parsed
+        }
         val body = ByteArray(length)
         var read = 0
         while (read < length) {
@@ -181,10 +208,8 @@ class LinkHttpServer(
             read += got
         }
         val target = parts[1]
-        val path = URLDecoder.decode(target.substringBefore('?'), "UTF-8")
-        val query = target.substringAfter('?', "").split('&').filter { it.isNotEmpty() }.associate { pair ->
-            URLDecoder.decode(pair.substringBefore('='), "UTF-8") to URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
-        }
+        val path = runCatching { URLDecoder.decode(target.substringBefore('?'), "UTF-8") }.getOrNull() ?: return null
+        val query = LinkAuth.parseQuery(target.substringAfter('?', ""))
         return LinkRequest(parts[0].uppercase(), path, query, headers, body, remoteHost)
     }
 
@@ -220,13 +245,16 @@ class LinkHttpServer(
         404 -> "Not Found"
         409 -> "Conflict"
         416 -> "Range Not Satisfiable"
+        426 -> "Upgrade Required"
         else -> "Error"
     }
 
     private companion object {
         const val MaxConnections = 6
+        const val IdleThreadTimeoutSeconds = 30L
         const val ReadTimeoutMs = 15_000
         const val MaxBodyBytes = 8 * 1024 * 1024
         const val MaxHeaderLine = 16 * 1024
+        const val MaxHeaderCount = 64
     }
 }

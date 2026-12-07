@@ -4,18 +4,7 @@ import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import androidx.annotation.RequiresApi
 
-/*
- * AGSL shader plumbing, kept behind `Any`.
- *
- * `android.graphics.RuntimeShader` is API 33. Naming it in a parameter, return type or field
- * means ART has to resolve the class when that method is reached - and on Android 8 that is a
- * `NoClassDefFoundError: Failed resolution of: Landroid/graphics/RuntimeShader;` at launch, even
- * though every *call* is already behind an SDK check. Guarding the call is not enough; the type
- * must not appear in any signature reachable on an older device.
- *
- * So shaders travel as `Any` and only these helpers - each annotated, each invoked solely from
- * inside a version check - ever name the real type.
- */
+// agsl shader plumbing kept behind any, the runtime shader class is api 33 and naming it in a parameter, return type or field made android 8 throw a missing class error at launch even though every call is behind an sdk check, so shaders travel as any and only these helpers, each annotated and invoked only inside a version check, ever name the real type
 
 @RequiresApi(33)
 internal fun createAgslShader(source: String): Any = RuntimeShader(source)
@@ -33,6 +22,17 @@ internal fun Any.setAgslUniform(name: String, first: Float, second: Float) {
 @RequiresApi(33)
 internal fun Any.setAgslUniform(name: String, first: Float, second: Float, third: Float) {
     (this as RuntimeShader).setFloatUniform(name, first, second, third)
+}
+
+@RequiresApi(33)
+internal fun Any.setAgslUniform(name: String, first: Float, second: Float, third: Float, fourth: Float) {
+    (this as RuntimeShader).setFloatUniform(name, first, second, third, fourth)
+}
+
+// a uniform array: a float4 list of 16 takes 64 numbers, in order
+@RequiresApi(33)
+internal fun Any.setAgslUniformArray(name: String, values: FloatArray) {
+    (this as RuntimeShader).setFloatUniform(name, values)
 }
 
 /** For a `layout(color) uniform half4`: [color] is an sRGB ARGB int, converted for the shader. */

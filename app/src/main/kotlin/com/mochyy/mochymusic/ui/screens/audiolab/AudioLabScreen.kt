@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -63,13 +61,15 @@ import com.mochyy.mochymusic.constants.AudioQuality
 import com.mochyy.mochymusic.constants.AudioQualityKey
 import com.mochyy.mochymusic.constants.CrossmixMode
 import com.mochyy.mochymusic.constants.CrossmixModeKey
-import com.mochyy.mochymusic.constants.playable
+import com.mochyy.mochymusic.constants.DefaultTransitionMode
 import com.mochyy.mochymusic.eq.EqPresets
 import com.mochyy.mochymusic.eq.EqSettings
 import com.mochyy.mochymusic.playback.audio.AudioOutputs
 import com.mochyy.mochymusic.ui.component.damageBoundary
 import com.mochyy.mochymusic.ui.component.pressBounce
+import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.AudioLabViewModel
@@ -89,6 +89,7 @@ fun AudioLabScreen(
     val reverb by viewModel.reverb.collectAsState()
     val loudness by viewModel.loudness.collectAsState()
     val spatial by viewModel.spatial.collectAsState()
+    val eightD by viewModel.eightD.collectAsState()
     val playback by viewModel.playback.collectAsState()
     val volume by viewModel.volume.collectAsState()
     val (quality) = rememberEnumPreference(AudioQualityKey, defaultValue = AudioQuality.AUTO)
@@ -101,9 +102,10 @@ fun AudioLabScreen(
         if (id == com.mochyy.mochymusic.modules.SourceModules.YouTubeId) youTubeOn
         else modules.any { it.module.info.id == id && it.enabled && it.account is com.mochyy.mochymusic.module.AccountState.SignedIn }
     }
-    val (mode) = rememberEnumPreference(CrossmixModeKey, defaultValue = CrossmixMode.AUTO_CROSSFADE)
+    val (mode) = rememberEnumPreference(CrossmixModeKey, defaultValue = DefaultTransitionMode)
 
-    val effects = activeEffects(reverb, loudness, spatial, playback, volume)
+    val stage by viewModel.stage.collectAsState()
+    val effects = activeEffects(reverb, loudness, spatial, eightD, playback, volume, stage)
 
     AudioLabPage(
         title = LabTitle("Audio", "Lab"),
@@ -111,7 +113,7 @@ fun AudioLabScreen(
     ) {
         val equalizer: @Composable (Modifier) -> Unit = { modifier ->
             BigHubCard(
-                title = "Equalizer",
+                title = stringResource(R.string.lab_equalizer),
                 status = equalizerStatus(eq, presets.associate { it.id to it.name }),
                 on = eq.enabled,
                 onClick = { navController.navigate("equalizer") },
@@ -120,7 +122,7 @@ fun AudioLabScreen(
         }
         val effect: @Composable (Modifier) -> Unit = { modifier ->
             BigHubCard(
-                title = "Audio Effect",
+                title = stringResource(R.string.lab_audio_effect),
                 status = effectsStatus(effects),
                 on = effects.isNotEmpty(),
                 onClick = { navController.navigate("audio_fx") },
@@ -129,7 +131,7 @@ fun AudioLabScreen(
         }
         val qualityCard: @Composable (Modifier) -> Unit = { modifier ->
             SmallHubCard(
-                title = "Audio Quality",
+                title = stringResource(R.string.lab_audio_quality),
                 status = qualityName(quality, firstProvider),
                 onClick = { navController.navigate("audio_quality") },
                 modifier = modifier,
@@ -137,12 +139,12 @@ fun AudioLabScreen(
         }
         val transition: @Composable (Modifier) -> Unit = { modifier ->
             SmallHubCard(
-                title = "Transition",
-                status = when (mode.playable()) {
-                    CrossmixMode.OFF -> "Off"
-                    CrossmixMode.AUTO_CROSSFADE -> "Auto"
-                    CrossmixMode.MANUAL_CROSSFADE -> "Manual"
-                    CrossmixMode.CROSSMIX -> "CrossMix"
+                title = stringResource(R.string.lab_transition),
+                status = when (mode) {
+                    CrossmixMode.OFF -> stringResource(R.string.lab_transition_off)
+                    CrossmixMode.AUTO_CROSSFADE -> stringResource(R.string.lab_transition_auto)
+                    CrossmixMode.MANUAL_CROSSFADE -> stringResource(R.string.lab_transition_manual)
+                    CrossmixMode.CROSSMIX -> stringResource(R.string.lab_transition_crossmix)
                 },
                 onClick = { navController.navigate("crossmix_settings") },
                 modifier = modifier,
@@ -193,31 +195,41 @@ fun AudioLabScreen(
 }
 
 /** the effects status line, first names then "and 2 more" as in the mock */
+@Composable
 private fun effectsStatus(effects: List<ActiveEffect>): String {
-    val names = effects.map { it.label.uppercase() }
+    val names = effects.map { stringResource(effectLabelRes(it.key)).uppercase() }
     return when {
-        names.isEmpty() -> "ALL OFF"
+        names.isEmpty() -> stringResource(R.string.lab_status_all_off)
         names.size <= 2 -> names.joinToString(", ")
-        else -> names.take(2).joinToString(", ") + " and ${names.size - 2} more"
+        else -> stringResource(R.string.lab_effects_and_more, names.take(2).joinToString(", "), names.size - 2)
     }
 }
 
+@Composable
 private fun equalizerStatus(eq: EqSettings, userPresets: Map<String, String>): String {
-    if (!eq.enabled) return "OFF"
-    val curve = eq.presetId?.let { id -> EqPresets.BuiltIn.firstOrNull { it.id == id }?.name ?: userPresets[id] } ?: "Custom"
+    if (!eq.enabled) return stringResource(R.string.lab_status_off)
+    val custom = stringResource(R.string.lab_status_custom)
+    val curve = eq.presetId?.let { id -> EqPresets.BuiltIn.firstOrNull { it.id == id }?.name ?: userPresets[id] } ?: custom
     val correction = eq.correction?.takeIf { eq.correctionEnabled }?.model
     return (if (correction != null) "$curve · $correction" else curve).uppercase()
 }
 
+@Composable
 private fun qualityName(q: AudioQuality, firstProvider: String?): String = when (firstProvider) {
-    com.mochyy.mochymusic.module.monochrome.MonochromeModule.Id -> "Monochrome · Lossless"
-    com.mochyy.mochymusic.module.applemusic.AppleMusicModule.Id -> "Apple Music · AAC"
-    else -> "YouTube · " + when (q) {
-        AudioQuality.LOW -> "Low"
-        AudioQuality.MEDIUM -> "Medium"
-        AudioQuality.HIGH -> "High"
-        else -> "Auto"
-    }
+    com.mochyy.mochymusic.module.monochrome.MonochromeModule.Id -> stringResource(R.string.lab_quality_monochrome)
+    com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> stringResource(R.string.lab_quality_apple_music)
+    com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> "Spotify · AAC"
+    else -> stringResource(
+        R.string.lab_quality_youtube,
+        stringResource(
+            when (q) {
+                AudioQuality.LOW -> R.string.lab_quality_low
+                AudioQuality.MEDIUM -> R.string.lab_quality_medium
+                AudioQuality.HIGH -> R.string.lab_quality_high
+                else -> R.string.lab_quality_auto
+            },
+        ),
+    )
 }
 
 /** the equalizer's and effects' card, a green dot and the state in small type with the name under it */
@@ -382,7 +394,8 @@ private fun BoxScope.FxSketch(active: Boolean) {
 private fun BoxScope.QualitySketch(quality: AudioQuality, firstProvider: String?) {
     val fine = when {
         firstProvider == com.mochyy.mochymusic.module.monochrome.MonochromeModule.Id -> 1f
-        firstProvider == com.mochyy.mochymusic.module.applemusic.AppleMusicModule.Id -> 0.65f
+        firstProvider == com.mochyy.mochymusic.module.ServiceIds.APPLE_MUSIC -> 0.65f
+        firstProvider == com.mochyy.mochymusic.module.ServiceIds.SPOTIFY -> 0.65f
         quality == AudioQuality.LOW -> 0f
         quality == AudioQuality.MEDIUM -> 0.35f
         else -> 0.65f

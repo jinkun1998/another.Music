@@ -2,6 +2,8 @@
 
 package com.mochyy.mochymusic.ui.tv
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.mochyy.mochymusic.link.isLowRamDevice
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import com.mochyy.mochymusic.ui.utils.resize
 import kotlin.math.roundToInt
@@ -175,11 +178,15 @@ internal fun TvCover(
     shape: Shape = RoundedCornerShape(14.dp),
     contentScale: ContentScale = ContentScale.Crop,
 ) {
+    val context = LocalContext.current
     val px = with(LocalDensity.current) { size.toPx().roundToInt() }.coerceAtLeast(64)
+    val request = remember(context, url, px) {
+        url?.let { ImageRequest.Builder(context).data(it.resize(px, px)).size(px).build() }
+    }
     Box(modifier.clip(shape).drawWithCache { onDrawBehind { drawRect(TvColors.Placeholder.copy(alpha = 0.35f)) } }) {
-        if (url != null) {
+        if (request != null) {
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(url.resize(px, px)).size(px).build(),
+                model = request,
                 contentDescription = null,
                 contentScale = contentScale,
                 modifier = Modifier.matchParentSize(),
@@ -192,8 +199,13 @@ internal fun TvCover(
 @Composable
 internal fun TvBackdropImage(url: String?, modifier: Modifier = Modifier, alignment: Alignment = Alignment.Center) {
     if (url == null) return
+    val context = LocalContext.current
+    val backdropPx = remember(context) { if (context.isLowRamDevice()) BackdropLowRamPx else BackdropPx }
+    val request = remember(context, url, backdropPx) {
+        ImageRequest.Builder(context).data(url.resize(backdropPx, backdropPx)).size(backdropPx).build()
+    }
     AsyncImage(
-        model = ImageRequest.Builder(LocalContext.current).data(url.resize(BackdropPx, BackdropPx)).size(BackdropPx).build(),
+        model = request,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         alignment = alignment,
@@ -202,6 +214,7 @@ internal fun TvBackdropImage(url: String?, modifier: Modifier = Modifier, alignm
 }
 
 private const val BackdropPx = 900
+private const val BackdropLowRamPx = 540
 
 // the welcome and phone pages' dot grid, built once per size and drawn as one path
 internal fun Modifier.tvDots(spacing: Dp = 16.dp, color: Color = TvColors.Dot): Modifier = drawWithCache {
@@ -220,9 +233,16 @@ internal fun Modifier.tvDots(spacing: Dp = 16.dp, color: Color = TvColors.Dot): 
     onDrawBehind { drawPath(dots, color) }
 }
 
+// the glide a page makes to the next focused item: no bounce, softer than compose's own so a press reads as a slide across the room instead of a jump, and it carries its speed when the remote is held
+private val TvScrollGlide = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f)
+
 // vertical pages scroll so the focused row sits a third of the way down, never jammed against an edge
 @OptIn(ExperimentalFoundationApi::class)
 internal val TvColumnPivot = object : BringIntoViewSpec {
+    // marked deprecated, but compose 1.11 still drives the scroll with it
+    @Suppress("OVERRIDE_DEPRECATION")
+    override val scrollAnimationSpec: AnimationSpec<Float> = TvScrollGlide
+
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         if (offset >= 0f && offset + size <= containerSize * 0.92f) return 0f
         val keyline = containerSize * 0.3f
@@ -234,6 +254,10 @@ internal val TvColumnPivot = object : BringIntoViewSpec {
 // rows keep the focused card near their start, so the next ones are always in sight
 @OptIn(ExperimentalFoundationApi::class)
 internal val TvRowPivot = object : BringIntoViewSpec {
+    // marked deprecated, but compose 1.11 still drives the scroll with it
+    @Suppress("OVERRIDE_DEPRECATION")
+    override val scrollAnimationSpec: AnimationSpec<Float> = TvScrollGlide
+
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val keyline = containerSize * 0.12f
         if (offset >= keyline && offset + size <= containerSize * 0.8f) return 0f

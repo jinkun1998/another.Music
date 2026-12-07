@@ -18,16 +18,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
 import com.mochyy.mochymusic.LocalPlayerConnection
+import com.mochyy.mochymusic.R
 import kotlin.math.ceil
 
 /** The red of a failed stream's countdown. */
 val StreamFailureRed = Color(0xFFFF4D4F)
 
-/**
- * How far a failed stream is through its timeout, 0..1, or -1 while nothing has failed. Read it
- * inside a draw or layer block so each frame redraws only that, not the composition.
- */
+// how far a failed stream is through its timeout from 0 to 1 or -1 while nothing has failed, read it inside a draw or layer block so each frame redraws only that and not the composition
 @Composable
 fun rememberStreamFailureProgress(): State<Float> {
     val failure by (LocalPlayerConnection.current?.streamFailure
@@ -52,20 +51,18 @@ fun rememberStreamFailureProgress(): State<Float> {
 fun rememberStreamFailureLabel(progress: State<Float>): State<String?> {
     val failure by (LocalPlayerConnection.current?.streamFailure
         ?: return remember { object : State<String?> { override val value: String? = null } }).collectAsState()
+    val context = LocalContext.current
     return remember(failure) {
         derivedStateOf {
             val f = failure
             val p = progress.value
             if (f == null || p < 0f) null
-            else "Error, timeout in ${ceil((1f - p) * f.timeoutMs / 1000f).toInt().coerceAtLeast(0)}s"
+            else context.getString(R.string.pc_stream_error_timeout, ceil((1f - p) * f.timeoutMs / 1000f).toInt().coerceAtLeast(0))
         }
     }
 }
 
-/**
- * Paints [progress] of the width in red, growing from the right edge to the left, over whatever
- * the content drew - so every bar style keeps its own shape and only its colour changes.
- */
+// paints the progress share of the width in red growing from the right edge to the left over whatever the content drew, so every bar style keeps its own shape and only its colour changes
 fun Modifier.streamFailureOverlay(progress: State<Float>): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {

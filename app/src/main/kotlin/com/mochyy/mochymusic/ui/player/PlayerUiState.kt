@@ -30,7 +30,7 @@ class PlayerUiState(connection: PlayerConnection) {
             canSkipNext = canSkipNext,
             canSkipPrevious = canSkipPrevious,
         )
-    }.combine(connection.playbackState) { partial, playbackState ->
+    }.combine(connection.effectivePlaybackState) { partial, playbackState ->
         partial.copy(playbackState = playbackState)
     }.distinctUntilChanged().stateIn(scope, SharingStarted.Lazily, TransportState())
 
@@ -48,13 +48,8 @@ class PlayerUiState(connection: PlayerConnection) {
         )
     }.distinctUntilChanged().stateIn(scope, SharingStarted.Lazily, TrackInfo())
 
-    val queueState: StateFlow<QueueState> = combine(
-        connection.queueItems,
-        connection.currentWindowIndex,
-        connection.queueTitle,
-    ) { items, currentIndex, title ->
-        QueueState(items = items, currentIndex = currentIndex, title = title.orEmpty())
-    }.distinctUntilChanged().stateIn(scope, SharingStarted.Lazily, QueueState())
+    // the snapshot already pairs the items with the current spot, and follows a steered device's queue too
+    val queueState: StateFlow<QueueState> = connection.queueSnapshot
 
     val progressState = connection.progressState
 }

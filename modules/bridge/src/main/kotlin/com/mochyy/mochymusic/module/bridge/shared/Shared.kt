@@ -1,8 +1,8 @@
-// the only classes mochy and a zip module share at runtime: just text, bytes and these few shapes cross, so neither side's kotlin, r8 or library versions can trip the other
+// the only classes mochy and a zip module or .mochypck share at runtime: just text, bytes, and these few interfaces cross so kotlin or r8 versions can never collide
 
 package com.mochyy.mochymusic.module.bridge.shared
 
-/** the module's end, mochy loads it from the zip's code and calls it */
+/** the module's end, mochy loads it from the pack or zip code and calls it */
 interface ModuleBridge {
     /** makes the module from its class name and says what it is, as json */
     fun open(entry: String): String
@@ -34,6 +34,9 @@ interface HostBridge {
     fun log(message: String)
 
     fun folder(): String
+
+    /** optional android application context handed to user-trusted .mochypck modules for webview/cookie features */
+    fun platformContext(): Any? = null
 }
 
 /** how a slow call answers */
@@ -48,3 +51,24 @@ interface BridgeReply {
 
 /** an http answer on its way back to the module, its headers as json */
 class BridgeResponse(val code: Int, val headers: String, val body: ByteArray)
+
+/** optional live framebuffer bridge a code module implements when it drives a live player surface */
+interface SurfaceBridge {
+    fun hasSurface(): Boolean
+
+    fun surfaceStart(assetPath: String, dataDir: String, extraPaths: Array<String>?): Int
+
+    fun surfaceSize(): IntArray
+
+    fun surfaceTick(): Boolean
+
+    fun surfaceCopyFrame(pixels: IntArray, lastSeq: Long): Long
+
+    fun surfaceSetPaused(paused: Boolean)
+
+    fun surfaceKey(keyCode: Int, pressed: Boolean)
+
+    fun surfaceTurn(delta: Int)
+
+    fun surfaceLastError(): String
+}

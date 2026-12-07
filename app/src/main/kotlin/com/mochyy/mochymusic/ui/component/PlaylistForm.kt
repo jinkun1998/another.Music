@@ -17,9 +17,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.playlistcover.CoverChoice
 
 private const val MaxNameLength = 80
@@ -28,10 +30,7 @@ private const val MaxDescriptionLength = 300
 /** How far the carousel overflows the sheet's side padding - the sheet pads its content by 20dp. */
 private val SheetSidePadding = 20.dp
 
-/**
- * What the create and edit sheets are editing. Plain state held outside the composition: the sheet
- * body and its pinned button bar are composed separately by the popup host, and both read it.
- */
+// what the create and edit sheets are editing, plain state held outside the composition since the sheet body and its pinned button bar are composed separately by the popup host and both read it
 @Stable
 internal class PlaylistFormState(name: String, description: String) {
     var name by mutableStateOf(name)
@@ -47,14 +46,7 @@ internal class PlaylistFormState(name: String, description: String) {
     var busy by mutableStateOf(false)
 }
 
-/**
- * The body of the create and edit sheets, as in the reference mocks: the cover carousel, then
- * "Playlist title" and "Playlist desc". Scrolls when the screen is short or the text large; the
- * sheet's own button bar stays pinned underneath.
- *
- * @param seed what a playlist with no top song yet takes its colours from.
- * @param extra anything the caller wants below the fields (the create sheet's sync switch).
- */
+// the body of the create and edit sheets as in the reference mocks, the cover carousel then the playlist title and desc, it scrolls when the screen is short or the text large while the sheet's own button bar stays pinned, seed is what a playlist with no top song takes its colours from and extra is anythign the caller wants below the fields
 @Composable
 internal fun PlaylistFormContent(
     form: PlaylistFormState,
@@ -69,10 +61,11 @@ internal fun PlaylistFormContent(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 12.dp)
+            // room for the sheet's handle inside the scroll, so the covers slide up under its fade
+            .padding(top = sheetHandleRoom(), bottom = 12.dp)
     ) {
         PlaylistCoverCarousel(
-            title = form.name.ifBlank { "My playlist" },
+            title = form.name.ifBlank { stringResource(R.string.pc_playlist_default_title) },
             seed = seed,
             artworkUrl = artworkUrl,
             startPage = startPage,
@@ -84,12 +77,12 @@ internal fun PlaylistFormContent(
 
         Spacer(Modifier.height(22.dp))
 
-        SheetLabel("Playlist title")
+        SheetLabel(stringResource(R.string.pc_playlist_title))
         Spacer(Modifier.height(8.dp))
         SheetTextField(
             value = form.name,
             onValueChange = { form.name = it.take(MaxNameLength) },
-            placeholder = "Name your playlist",
+            placeholder = stringResource(R.string.pc_playlist_name_hint),
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Sentences,
                 imeAction = ImeAction.Next,
@@ -98,12 +91,12 @@ internal fun PlaylistFormContent(
 
         Spacer(Modifier.height(18.dp))
 
-        SheetLabel("Playlist desc")
+        SheetLabel(stringResource(R.string.pc_playlist_desc))
         Spacer(Modifier.height(8.dp))
         SheetTextField(
             value = form.description,
             onValueChange = { form.description = it.take(MaxDescriptionLength) },
-            placeholder = "What is it about?",
+            placeholder = stringResource(R.string.pc_playlist_desc_hint),
             singleLine = false,
             maxLines = 4,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),

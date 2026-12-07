@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,14 +39,17 @@ import com.mochyy.mochymusic.modules.SourceModules
 import com.mochyy.mochymusic.modules.skin.ActiveSkin
 import com.mochyy.mochymusic.modules.skin.SkinSource
 import com.mochyy.mochymusic.ui.component.AppSwitch
+import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.ui.theme.squarable
 import com.mochyy.mochymusic.utils.rememberDataSaverActive
 import java.text.DateFormat
 import java.util.Date
 
 /** a card on a module's page: a lighter wash over whatever colour the page took, so it reads on any banner */
 internal val PageCardColor = Color.White.copy(alpha = 0.10f)
-internal val PageCardShape = RoundedCornerShape(22.dp)
+internal val PageCardShape by squarable { RoundedCornerShape(22.dp) }
 internal val PageSoftText = Color.White.copy(alpha = 0.62f)
 
 @Composable
@@ -72,9 +73,14 @@ internal fun EnableCard(entry: ModuleEntry, onChange: (Boolean) -> Unit) {
     val on = entry.enabled && signedIn
     val what = buildList {
         if (entry.adds(ModuleFeature.AudioSource)) add(stringResource(R.string.module_use_songs, name))
+        if (entry.adds(ModuleFeature.Catalog)) add(stringResource(R.string.module_adds_catalog))
         if (entry.adds(ModuleFeature.Lyrics)) add(stringResource(R.string.module_use_lyrics))
+        if (entry.adds(ModuleFeature.Cover)) add(stringResource(R.string.module_adds_cover))
+        if (entry.adds(ModuleFeature.Canvas)) add(stringResource(R.string.module_adds_canvas))
         if (entry.adds(ModuleFeature.Metadata)) add(stringResource(R.string.module_use_metadata))
         if (entry.adds(ModuleFeature.Look)) add(stringResource(R.string.module_use_look))
+        if (entry.adds(ModuleFeature.AudioProcessor)) add(stringResource(R.string.module_use_audio))
+        if (entry.adds(ModuleFeature.Integration)) add(stringResource(R.string.module_use_integration, name))
     }
     PageCard(padding = 14) {
         Row(
@@ -102,9 +108,9 @@ internal fun EnableCard(entry: ModuleEntry, onChange: (Boolean) -> Unit) {
     }
 }
 
-/** when it came in, from where, which version and who made it */
+/** when it came in, from where, which version and who made it; [onRaise] puts a covered look back on top */
 @Composable
-internal fun InfoCard(entry: ModuleEntry) {
+internal fun InfoCard(entry: ModuleEntry, onRaise: () -> Unit) {
     val info = entry.module.info
     val added = entry.addedAt?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it)) }
     val source = when (val origin = entry.origin) {
@@ -113,6 +119,14 @@ internal fun InfoCard(entry: ModuleEntry) {
         is ModuleOrigin.Web -> origin.base.substringAfter("://")
         is ModuleOrigin.File -> origin.fileName
         is ModuleOrigin.Code -> origin.fileName
+        is ModuleOrigin.Pack -> {
+            val trust = when {
+                origin.preinstalled -> R.string.modules_pack_preinstalled
+                origin.official -> R.string.modules_pack_verified
+                else -> R.string.modules_pack_community
+            }
+            "${origin.packName} (${stringResource(trust)})"
+        }
     }
     PageCard(padding = 18) {
         Text(stringResource(R.string.module_info), fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = PageSoftText)
@@ -123,21 +137,32 @@ internal fun InfoCard(entry: ModuleEntry) {
         info.author?.takeIf { it.isNotBlank() }?.let { InfoLine(stringResource(R.string.module_info_author), it) }
         InfoLine(stringResource(R.string.module_info_status), moduleStatus(entry))
         GlassNote(entry)
+        CoveredNote(entry, onRaise)
     }
 }
 
-/** a look that brings its own glass or player shaders says when this phone can't run them, or when one didn't compile and why */
+/** a look that's on but sits under another one bringing the same things says which, and can go back on top */
+@Composable
+private fun CoveredNote(entry: ModuleEntry, onRaise: () -> Unit) {
+    val above = entry.coveredBy?.takeIf { entry.active } ?: return
+    Spacer(Modifier.height(8.dp))
+    Text(stringResource(R.string.module_look_covered, above), fontFamily = InterFontFamily, fontSize = 12.sp, lineHeight = 17.sp, color = PageSoftText)
+    Spacer(Modifier.height(10.dp))
+    PillButton(text = stringResource(R.string.module_look_raise), filled = true, onClick = onRaise)
+}
+
+// a look that brings its own glass, player or bar shaders says when this phone can't run them, or when one didn't compile and why
 @Composable
 private fun GlassNote(entry: ModuleEntry) {
     val skin = (entry.module as? SkinSource)?.skin ?: return
-    if (skin.glass == null && skin.playerShaders.isEmpty()) return
+    if (skin.glass == null && skin.playerShaders.isEmpty() && skin.customLyricShaders.isEmpty()) return
     val glassProblem = ActiveSkin.glassProblem?.takeIf { it.first == entry.id }?.second
-    val shaderProblem = ActiveSkin.shaderProblem?.takeIf { it.first == entry.id }?.second
+    val shaderProblem = ActiveSkin.shaderProblems[entry.id]
     val text = when {
         glassProblem != null -> stringResource(R.string.module_glass_problem, glassProblem)
         shaderProblem != null -> stringResource(R.string.module_shader_problem, shaderProblem)
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && skin.glass != null -> stringResource(R.string.module_glass_needs_13)
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU -> stringResource(R.string.module_shader_needs_13)
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && skin.glass != null -> stringResource(R.string.module_glass_needs_10)
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && skin.customLyricShaders.isNotEmpty() -> stringResource(R.string.module_lyrics_shader_needs_13)
         else -> return
     }
     Spacer(Modifier.height(8.dp))
@@ -208,6 +233,27 @@ internal fun DataSaverCard(entry: ModuleEntry) {
     }
 }
 
+/** lets a module reach servers on the home network and tailscale; this phone and mochy itself stay out of reach either way */
+@Composable
+internal fun LocalNetworkCard(on: Boolean, onChange: (Boolean) -> Unit) {
+    Spacer(Modifier.height(10.dp))
+    PageCard(padding = 14) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onChange(!on) }) {
+            Box(Modifier.size(24.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.network_node), null, tint = Color.Black, modifier = Modifier.size(14.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                stringResource(R.string.module_local_network), fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp, color = Color.White, modifier = Modifier.weight(1f),
+            )
+            AppSwitch(checked = on, onCheckedChange = onChange)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.module_local_network_desc), fontFamily = InterFontFamily, fontSize = 12.sp, lineHeight = 17.sp, color = PageSoftText)
+    }
+}
+
 /** a round-ended button on a module's page; filled is the one thing to do next */
 @Composable
 internal fun PillButton(
@@ -256,4 +302,47 @@ internal fun PageSectionTitle(text: String, subtitle: String? = null) {
         Text(it, fontFamily = InterFontFamily, fontSize = 12.sp, lineHeight = 17.sp, color = PageSoftText)
     }
     Spacer(Modifier.height(12.dp))
+}
+
+/** where the module updates from, and the button that brings the newer copy in once one is out */
+@Composable
+internal fun UpdateCard(entry: ModuleEntry, updating: Boolean, checking: Boolean, onUpdate: () -> Unit, onCheck: () -> Unit) {
+    val source = entry.source ?: return
+    val update = entry.update
+    val checked = entry.checkedAt?.let { android.text.format.DateUtils.getRelativeTimeSpanString(it).toString() }
+    val headline = when {
+        update?.version != null -> stringResource(R.string.module_update_ready, update.version)
+        update != null -> stringResource(R.string.module_update_ready_unnamed)
+        checked != null -> stringResource(R.string.module_update_none, checked)
+        else -> stringResource(R.string.module_update_never)
+    }
+    Spacer(Modifier.height(10.dp))
+    PageCard(padding = 16) {
+        Text(stringResource(R.string.module_update_title), fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, color = PageSoftText)
+        Spacer(Modifier.height(6.dp))
+        Text(headline, fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp, color = Color.White)
+        Spacer(Modifier.height(2.dp))
+        Text(stringResource(R.string.module_update_from, source.label), fontFamily = InterFontFamily, fontSize = 12.sp, color = PageSoftText)
+        Spacer(Modifier.height(12.dp))
+        if (update != null) {
+            PillButton(
+                text = when {
+                    updating -> stringResource(R.string.module_updating)
+                    update.version != null -> stringResource(R.string.module_update_to, update.version)
+                    else -> stringResource(R.string.module_update_now)
+                },
+                icon = R.drawable.download,
+                filled = true,
+                busy = updating,
+                onClick = onUpdate,
+            )
+        } else {
+            PillButton(
+                text = stringResource(if (checking) R.string.module_checking else R.string.module_update_check),
+                icon = R.drawable.refresh,
+                busy = checking,
+                onClick = onCheck,
+            )
+        }
+    }
 }

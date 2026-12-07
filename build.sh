@@ -1,6 +1,15 @@
 #!/bin/bash
 set -e
 
+# BSD sed needs an empty backup suffix; GNU sed does not.
+sed_in_place() {
+    if [[ "$OSTYPE" == darwin* ]]; then
+        sed -i '' "$@"
+    else
+        sed -i "$@"
+    fi
+}
+
 # build defaults
 BUILD_ATTEMPT_FILE=".build_number"
 if [ ! -f "$BUILD_ATTEMPT_FILE" ]; then
@@ -17,10 +26,17 @@ PUBLISH_RELEASE=false
 CHANGELOG_TEXT=""
 CUSTOM_BUILD_INFO=""
 IS_CUSTOM_BUILD=false
+NIGHTLY_NUMBER=""
+GH_BUILD=false
+GH_TARGET="release-arm64"
 
 BETA_NOTICE_FILE="app/src/main/kotlin/com/mochyy/mochymusic/ui/screens/beta/BetaNoticeScreen.kt"
 
 cleanup() {
+    # a nightly's fourth number only lives for its own build
+    if [ -n "$NIGHTLY_NUMBER" ] && [ -n "$BASE_VERSION" ] && [ -n "$BUILD_ATTEMPT" ]; then
+        sed_in_place "s/versionName = \".*\"/versionName = \"$BASE_VERSION build#$BUILD_ATTEMPT\"/g" app/build.gradle.kts
+    fi
     if [ "$IS_CUSTOM_BUILD" = true ]; then
         echo ""
         echo "Restoring original build files after custom build..."
@@ -31,6 +47,87 @@ cleanup() {
     fi
 }
 trap cleanup EXIT INT TERM
+
+# builds on github actions with the real keys instead of on this mac, then pulls the apk into apk-generated/github
+gh_build() {
+    local repo="jinkun1998/another.Music"
+    if ! command -v gh > /dev/null; then
+        echo "The GitHub CLI (gh) isn't installed, so there's no way to start the build."
+        exit 1
+    fi
+    # the repo owner's login can start runs and read artifacts, whichever gh account is active
+    local token
+    token=$(gh auth token --user "${MOCHY_GH_USER:-jinkun1998}" 2> /dev/null) || token=""
+    [ -n "$token" ] && export GH_TOKEN="$token"
+
+    # github builds what's pushed, so say when this mac has more than that
+    local branch ahead
+    branch=$(git rev-parse --abbrev-ref HEAD)
+    git fetch -q origin "$branch" 2> /dev/null || true
+    ahead=$(git rev-list --count "origin/$branch..HEAD" 2> /dev/null || echo "?")
+    if [ "$ahead" != "0" ]; then
+        echo "Heads up: $ahead commit(s) on $branch aren't pushed, so GitHub builds origin/$branch without them."
+    fi
+    if ! git diff --quiet HEAD 2> /dev/null; then
+        echo "Heads up: uncommitted changes here won't be in the GitHub build."
+    fi
+
+    # run ids only go up, so the newest one before asking tells the new run apart
+    local before run_id=""
+    before=$(gh run list -R "$repo" --workflow release.yml -L 1 --json databaseId --jq '.[0].databaseId // 0')
+    echo "Starting a $GH_TARGET build on GitHub from $branch..."
+    gh workflow run release.yml -R "$repo" --ref "$branch" -f build="$GH_TARGET"
+    for _ in $(seq 1 30); do
+        run_id=$(gh run list -R "$repo" --workflow release.yml -L 1 --json databaseId --jq ".[0].databaseId // 0")
+        [ "$run_id" -gt "$before" ] && break
+        run_id=""
+        sleep 2
+    done
+    if [ -z "$run_id" ]; then
+        echo "The GitHub run didn't show up, have a look at https://github.com/$repo/actions"
+        exit 1
+    fi
+
+    echo "Building on GitHub, this takes about 15 minutes: https://github.com/$repo/actions/runs/$run_id"
+    if ! gh run watch "$run_id" -R "$repo" --interval 30 --exit-status > /dev/null; then
+        echo "The GitHub build failed: https://github.com/$repo/actions/runs/$run_id"
+        exit 1
+    fi
+
+    # kept out of apk-generated itself, so -commit never publishes a downloaded apk by accident
+    local dir="apk-generated/github"
+    local tmp="$dir/run-$run_id"
+    rm -rf "$tmp"
+    mkdir -p "$dir"
+    gh run download "$run_id" -R "$repo" -D "$tmp"
+    local apk artifact
+    apk=$(find "$tmp" -name "*.apk" | head -n 1)
+    if [ -z "$apk" ]; then
+        echo "The run finished but had no apk to download."
+        exit 1
+    fi
+    artifact=$(basename "$(dirname "$apk")")
+    mv "$apk" "$dir/$artifact.apk"
+    rm -rf "$tmp"
+    echo "Downloaded $dir/$artifact.apk"
+
+    if [ "$INSTALL_ON_DEVICES" = true ]; then
+        local package="com.mochy.mochymusic"
+        [ "$GH_TARGET" = "debug-arm64" ] && package="com.mochy.mochymusic.debug"
+        local devices
+        devices=$(adb devices | grep -v "^List" | grep -w "device" | cut -f1)
+        if [ -z "$devices" ]; then
+            echo "No devices connected to install."
+            return
+        fi
+        echo "$devices" | while IFS= read -r device; do
+            [ -z "$device" ] && continue
+            echo "Installing $artifact on device '$device'..."
+            adb -s "$device" install -r "$dir/$artifact.apk"
+            adb -s "$device" shell monkey -p "$package" -c android.intent.category.LAUNCHER 1
+        done
+    fi
+}
 
 # parse build arguments
 while [[ "$#" -gt 0 ]]; do
@@ -55,7 +152,16 @@ while [[ "$#" -gt 0 ]]; do
             echo "                           Format: -g \"2026-08-12,6.0.2,999\" or -g \"date,ver,attempt\""
             echo "  -commit <changelog>,     Publish release to GitHub 'dev' tag with the given changelog"
             echo "  --commit <changelog>"
+            echo "  -n, --nightly <number>   Build a nightly: version becomes <base>.<number> (e.g. 8.3.2.4), and"
+            echo "                           -commit publishes it as a GitHub prerelease that only the nightly"
+            echo "                           channel picks up. Count up from the release it's built on."
             echo "  -k, --kill               Kill all active Gradle daemons and build processes and exit"
+            echo "  -gh                      Build on GitHub Actions with the real keys instead of on this Mac,"
+            echo "                           then download the apk into apk-generated/github (add -i to install it)."
+            echo "                           GitHub builds what's pushed. Pick what to build with one of:"
+            echo "  -releasearm                signed release arm64 apk (the default for -gh)"
+            echo "  -debugarm                  debug arm64 apk, signed with this Mac's debug key"
+            echo "  -releaseuniversal          signed release universal apk"
             echo ""
             echo "Examples:"
             echo "  ./build.sh --debug -i                              # Build debug universal APK & install"
@@ -65,7 +171,10 @@ while [[ "$#" -gt 0 ]]; do
             echo "  ./build.sh -fd --release -a                        # Build F-Droid release for all architectures"
             echo "  ./build.sh --release -a -commit \"lyrics fix\"       # Build all & publish to GitHub dev tag"
             echo "  ./build.sh --install-only --release -commit \"notes\" # Publish existing release APKs"
+            echo "  ./build.sh --release -cc -n 4 -commit \"notes\"    # Build and publish nightly <base>.4"
             echo "  ./build.sh -k                                      # Kill all active build processes"
+            echo "  ./build.sh -gh -releasearm                         # Signed release arm64 apk built on GitHub"
+            echo "  ./build.sh -gh -debugarm -i                        # Debug arm64 from GitHub, installed on the phone"
             exit 0
             ;;
         --debug) VARIANT="debug" ;;
@@ -90,6 +199,18 @@ while [[ "$#" -gt 0 ]]; do
             CHANGELOG_TEXT="$2"
             shift
             ;;
+        -n|--nightly)
+            NIGHTLY_NUMBER="$2"
+            if ! [[ "$NIGHTLY_NUMBER" =~ ^[0-9]+$ ]] || [ "$NIGHTLY_NUMBER" -lt 1 ]; then
+                echo "A nightly needs a number from 1 up, like -n 4"
+                exit 1
+            fi
+            shift
+            ;;
+        -gh|--github) GH_BUILD=true ;;
+        -releasearm) GH_BUILD=true; GH_TARGET="release-arm64" ;;
+        -debugarm) GH_BUILD=true; GH_TARGET="debug-arm64" ;;
+        -releaseuniversal) GH_BUILD=true; GH_TARGET="release-universal" ;;
         -k|--kill)
             echo "Stopping all Gradle daemons and killing active build processes..."
             ./gradlew --stop 2>/dev/null || true
@@ -102,6 +223,11 @@ while [[ "$#" -gt 0 ]]; do
     esac
     shift
 done
+
+if [ "$GH_BUILD" = true ]; then
+    gh_build
+    exit 0
+fi
 
 if [ "$SKIP_BUILD" = false ]; then
     # configure custom build
@@ -135,14 +261,21 @@ if [ "$SKIP_BUILD" = false ]; then
 
     if [ -n "$CHANGE_VERSION" ]; then
         echo "Changing base app version to $CHANGE_VERSION..."
-        sed -i '' "s/versionName = \".*\"/versionName = \"$CHANGE_VERSION\"/g" app/build.gradle.kts
+        sed_in_place "s/versionName = \".*\"/versionName = \"$CHANGE_VERSION\"/g" app/build.gradle.kts
     fi
 
     # read base version
     BASE_VERSION=$(grep 'versionName =' app/build.gradle.kts | head -n 1 | sed 's/.*versionName = "\(.*\)".*/\1/' | sed 's/ build#.*//')
 
-    # update version name
-    sed -i '' "s/versionName = \".*\"/versionName = \"$BASE_VERSION build#$BUILD_ATTEMPT\"/g" app/build.gradle.kts
+    # update version name, a nightly gets its fourth number for this build only (cleanup puts it back)
+    VERSION_LABEL="$BASE_VERSION"
+    GRADLE_FLAGS=""
+    if [ -n "$NIGHTLY_NUMBER" ]; then
+        VERSION_LABEL="$BASE_VERSION.$NIGHTLY_NUMBER"
+        GRADLE_FLAGS="-Pnightly=true"
+        echo "Building nightly $VERSION_LABEL..."
+    fi
+    sed_in_place "s/versionName = \".*\"/versionName = \"$VERSION_LABEL build#$BUILD_ATTEMPT\"/g" app/build.gradle.kts
 
     # update beta notice
     if [ -f "$BETA_NOTICE_FILE" ]; then
@@ -150,10 +283,10 @@ if [ "$SKIP_BUILD" = false ]; then
         if [ -n "$CUSTOM_DATE" ]; then
             NOTICE_TITLE="mochy build #$BUILD_ATTEMPT $VARIANT ($CUSTOM_DATE)"
         fi
-        sed -i '' -e "s/text = \"Mochy DEV PREV\"/text = \"$NOTICE_TITLE\"/g" "$BETA_NOTICE_FILE"
-        sed -i '' -e "s/text = \"mochy build #[0-9]* .*\"/text = \"$NOTICE_TITLE\"/g" "$BETA_NOTICE_FILE"
-        sed -i '' -e "s/text = \"[0-9]*\.[0-9]*\.[0-9]*DEV\"/text = \"$BASE_VERSION build#$BUILD_ATTEMPT\"/g" "$BETA_NOTICE_FILE"
-        sed -i '' -e "s/text = \"[0-9]*\.[0-9]*\.[0-9]* build#[0-9]*\"/text = \"$BASE_VERSION build#$BUILD_ATTEMPT\"/g" "$BETA_NOTICE_FILE"
+        sed_in_place -e "s/text = \"Mochy DEV PREV\"/text = \"$NOTICE_TITLE\"/g" "$BETA_NOTICE_FILE"
+        sed_in_place -e "s/text = \"mochy build #[0-9]* .*\"/text = \"$NOTICE_TITLE\"/g" "$BETA_NOTICE_FILE"
+        sed_in_place -e "s/text = \"[0-9]*\.[0-9]*\.[0-9]*DEV\"/text = \"$BASE_VERSION build#$BUILD_ATTEMPT\"/g" "$BETA_NOTICE_FILE"
+        sed_in_place -e "s/text = \"[0-9]*\.[0-9]*\.[0-9]* build#[0-9]*\"/text = \"$BASE_VERSION build#$BUILD_ATTEMPT\"/g" "$BETA_NOTICE_FILE"
     fi
 
     # select gradle task
@@ -172,7 +305,7 @@ if [ "$SKIP_BUILD" = false ]; then
     fi
 
     # run gradle build
-    ./gradlew $TASK
+    ./gradlew $TASK $GRADLE_FLAGS
 
     # clean old apks
     OUTPUT_DIR="apk-generated"
@@ -184,6 +317,8 @@ else
     echo "Skipping compilation (--install-only/--no-compile requested for $VARIANT variant)..."
     BUILD_ATTEMPT=$(cat "$BUILD_ATTEMPT_FILE")
     BASE_VERSION=$(grep 'versionName =' app/build.gradle.kts | head -n 1 | sed 's/.*versionName = "\(.*\)".*/\1/' | sed 's/ build#.*//')
+    VERSION_LABEL="$BASE_VERSION"
+    [ -n "$NIGHTLY_NUMBER" ] && VERSION_LABEL="$BASE_VERSION.$NIGHTLY_NUMBER"
 fi
 
 # publish github release
@@ -203,16 +338,35 @@ if [ "$PUBLISH_RELEASE" = true ]; then
         fi
     }
 
-    format_apk "*universal-${FLAVOR}-release.apk" "mochy-$BASE_VERSION-universal.apk"
-    format_apk "*arm64-${FLAVOR}-release.apk" "mochy-$BASE_VERSION-arm64-v8a.apk"
-    format_apk "*armeabi-${FLAVOR}-release.apk" "mochy-$BASE_VERSION-armeabi-v7a.apk"
-    format_apk "*x86_64-${FLAVOR}-release.apk" "mochy-$BASE_VERSION-x86_64.apk"
-    format_apk "*x86-${FLAVOR}-release.apk" "mochy-$BASE_VERSION-x86.apk"
+    format_apk "*universal-${FLAVOR}-release.apk" "mochy-$VERSION_LABEL-universal.apk"
+    format_apk "*arm64-${FLAVOR}-release.apk" "mochy-$VERSION_LABEL-arm64-v8a.apk"
+    format_apk "*armeabi-${FLAVOR}-release.apk" "mochy-$VERSION_LABEL-armeabi-v7a.apk"
+    format_apk "*x86_64-${FLAVOR}-release.apk" "mochy-$VERSION_LABEL-x86_64.apk"
+    format_apk "*x86-${FLAVOR}-release.apk" "mochy-$VERSION_LABEL-x86.apk"
 
     if [ -z "$CHANGELOG_TEXT" ]; then
-        CHANGELOG_TEXT="mochy $BASE_VERSION ($BUILD_ATTEMPT)"
+        CHANGELOG_TEXT="mochy $VERSION_LABEL ($BUILD_ATTEMPT)"
     fi
 
+    # a nightly is its own prerelease, tagged by its version, so the app's nightly channel can tell them apart
+    if [ -n "$NIGHTLY_NUMBER" ]; then
+        TAG="nightly-$VERSION_LABEL"
+        TITLE="Mochy $VERSION_LABEL nightly ($BUILD_ATTEMPT)"
+        echo "Publishing nightly prerelease: '$TITLE'..."
+        git tag -f "$TAG" main 2>/dev/null || true
+        git push -f origin "$TAG" 2>/dev/null || true
+        if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$CHANGELOG_TEXT" --prerelease
+            gh release upload "$TAG" "$OUTPUT_DIR"/mochy-"$VERSION_LABEL"-*.apk --clobber
+        else
+            gh release create "$TAG" "$OUTPUT_DIR"/mochy-"$VERSION_LABEL"-*.apk --title "$TITLE" --notes "$CHANGELOG_TEXT" --prerelease
+        fi
+        echo "Nightly published to https://github.com/jinkun1998/another.Music/releases/tag/$TAG"
+        PUBLISH_RELEASE=false
+    fi
+fi
+
+if [ "$PUBLISH_RELEASE" = true ]; then
     # update dev tag
     echo "Updating git tag 'dev' on main..."
     git tag -f dev main 2>/dev/null || true
@@ -249,11 +403,11 @@ if [ "$INSTALL_ON_DEVICES" = true ]; then
     else
         DEVICES=$(adb devices | grep -v "^List" | grep -w "device" | cut -f1)
         
-        PACKAGE_NAME="com.mochyy.mochymusic"
+        PACKAGE_NAME="com.mochy.mochymusic"
         if [ "$VARIANT" == "debug" ]; then
-            PACKAGE_NAME="com.mochyy.mochymusic.debug"
+            PACKAGE_NAME="com.mochy.mochymusic.debug"
         elif [ "$VARIANT" == "profileable" ]; then
-            PACKAGE_NAME="com.mochyy.mochymusic.profileable"
+            PACKAGE_NAME="com.mochy.mochymusic.profileable"
         fi
 
         if [ -z "$DEVICES" ]; then

@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
@@ -45,11 +47,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.LocalPlayerConnection
@@ -68,9 +73,10 @@ import com.mochyy.mochymusic.ui.component.RemoteFocus
 @Composable
 fun SongInfoRow(
     modifier: Modifier = Modifier,
-    isExpandMenuOpen: Boolean = false,
-    /** Hides this row's chevron while the lyrics page's chevron (the same control, moved) is up. */
-    hideChevron: Boolean = false,
+    // read by the chevron alone, so opening its menu doesn't recompose this row or the player around it
+    isExpandMenuOpen: () -> Boolean = { false },
+    // hides this row's chevron while the lyrics page's (the same control, moved) is up; read while drawing
+    hideChevron: () -> Boolean = { false },
     onToggleExpandMenu: () -> Unit = {},
     onTitlePositioned: (androidx.compose.ui.geometry.Rect) -> Unit = {},
     onChevronPositioned: (androidx.compose.ui.geometry.Rect) -> Unit = {},
@@ -91,13 +97,10 @@ fun SongInfoRow(
     onSongInfoClick: (() -> Unit)? = null,
     /** A tap on the format badge: the playing stream's info, straight away. */
     onStreamInfoClick: (() -> Unit)? = null,
-    /**
-     * How much of the title and artist shows. The page header's title takes their place as a page
-     * opens, drawn exactly like them, so this hides them the moment it does. Read while drawing.
-     */
+    // how much of the title and artist shows, the page header's title takes their place as a page opens drawn exactly like them so this hides them the moment it does, read while drawing
     infoAlpha: () -> Float = { 1f },
-    /** How much of the format badge shows; it has nowhere to go in the header, so it fades. */
-    badgeAlpha: () -> Float = { 1f },
+    // how far the format badge has tucked into the title's end, 0 to 1; it has nowhere to go in the header, so it slides away as a page opens
+    badgeTuck: () -> Float = { 0f },
     /** Where the side button goes as a page opens (into the page's button column, or behind the chevron). */
     sideLayer: (androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit)? = null,
     onSidePositioned: (androidx.compose.ui.geometry.Rect) -> Unit = {},
@@ -130,10 +133,7 @@ fun SongInfoRow(
                     } else Modifier
                 )
 
-                // Only the last few dp fade here, softening what slides past the edge on a song
-                // change; each line fades its own overflow, so the format badge after the title
-                // stays crisp. The left edge fades too, only while a title is crossing it: cut
-                // straight there, the outgoing title's first letters were sliced off.
+                // only the last few dp fade here to soften what slides past the edge on a sogn change, each line fades its own overflow so the format badge stays crisp, and the left edge fades only while a title is crossing it or the outgoing title's first letters were sliced off
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithCache {
                     val edge = (TitleEdgeFade.toPx() / size.width).coerceIn(0f, 1f)
@@ -177,7 +177,7 @@ fun SongInfoRow(
                         showFormatBadge = showFormatBadge,
                         showSampleRate = showSampleRate,
                         infoAlpha = infoAlpha,
-                        badgeAlpha = badgeAlpha,
+                        badgeTuck = badgeTuck,
                         onBadgeClick = onStreamInfoClick,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -191,7 +191,7 @@ fun SongInfoRow(
                                 showFormatBadge = showFormatBadge,
                                 showSampleRate = showSampleRate,
                                 infoAlpha = infoAlpha,
-                                badgeAlpha = badgeAlpha,
+                                badgeTuck = badgeTuck,
                                 onBadgeClick = onStreamInfoClick,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -233,47 +233,112 @@ fun SongInfoRow(
                     modifier = sidePlaced,
                 )
             }
-            val arrowRotation by animateFloatAsState(
-                targetValue = if (isExpandMenuOpen) 180f else 0f, 
-                label = "arrowRot",
-                animationSpec = spring(dampingRatio = 0.55f, stiffness = 380f)
-            )
-            val arrowScale by animateFloatAsState(
-                targetValue = if (isExpandMenuOpen) 0.86f else 1f, 
-                label = "arrowScale",
-                animationSpec = spring(dampingRatio = 0.55f, stiffness = 380f)
-            )
-            val chevronBgColor by animateColorAsState(
-                targetValue = if (isExpandMenuOpen) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.15f),
-                label = "chevronBgColor",
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-            )
-            val chevronTint by animateColorAsState(
-                targetValue = if (isExpandMenuOpen) Color.White else Color.White.copy(alpha = 0.90f),
-                label = "chevronTint",
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-            )
-            PressScaleActionButton(
-                icon = R.drawable.expand_less,
-                tint = chevronTint,
-                containerColor = chevronBgColor,
+            RowChevron(
+                open = isExpandMenuOpen,
+                hidden = hideChevron,
                 onClick = onToggleExpandMenu,
-                hasShadow = false,
                 modifier = Modifier
                     .onGloballyPositioned { coords ->
                         onChevronPositioned(coords.boundsInRoot())
                         onChevronPlaced?.invoke(coords)
                     }
-                    .then(chevronModifier)
-                    .graphicsLayer {
-                        rotationZ = arrowRotation
-                        scaleX = arrowScale
-                        scaleY = arrowScale
-                        alpha = if (isExpandMenuOpen || hideChevron) 0f else 1f
-                    }
+                    .then(chevronModifier),
             )
         }
     }
+}
+
+// the row as it sits in the player, drawn from the same parts with a made-up song, for setup's tutorial where nothing is playing
+@Composable
+internal fun SongInfoStill(
+    title: String,
+    artist: String,
+    modifier: Modifier = Modifier,
+    chevronHidden: Boolean = false,
+    onChevronClick: (() -> Unit)? = null,
+    onChevronPlaced: ((LayoutCoordinates) -> Unit)? = null,
+    chevronOverlay: (@Composable BoxScope.() -> Unit)? = null,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = PlayerHorizontalPadding),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            FadingOverflowText(
+                text = title,
+                style = androidx.compose.material3.MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+            )
+            Text(
+                text = artist,
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = Color.White.copy(alpha = 0.7f),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            PressScaleActionButton(
+                icon = R.drawable.ic_untitled_heart_unfill,
+                tint = Color.White.copy(alpha = 0.85f),
+                containerColor = Color.White.copy(alpha = 0.15f),
+                onClick = {},
+            )
+            Box(contentAlignment = Alignment.Center) {
+                PressScaleActionButton(
+                    icon = R.drawable.expand_less,
+                    tint = Color.White.copy(alpha = 0.90f),
+                    containerColor = Color.White.copy(alpha = 0.15f),
+                    onClick = { onChevronClick?.invoke() },
+                    modifier = Modifier
+                        .onGloballyPositioned { onChevronPlaced?.invoke(it) }
+                        .graphicsLayer { alpha = if (chevronHidden) 0f else 1f },
+                )
+                chevronOverlay?.invoke(this)
+            }
+        }
+    }
+}
+
+// the chevron on its own, so its menu opening and its colour fade recompose this button and nothing around it
+@Composable
+private fun RowChevron(open: () -> Boolean, hidden: () -> Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val isOpen = open()
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (isOpen) 180f else 0f,
+        label = "arrowRot",
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 380f)
+    )
+    val arrowScale by animateFloatAsState(
+        targetValue = if (isOpen) 0.86f else 1f,
+        label = "arrowScale",
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 380f)
+    )
+    val chevronBgColor by animateColorAsState(
+        targetValue = if (isOpen) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.15f),
+        label = "chevronBgColor",
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+    )
+    val chevronTint by animateColorAsState(
+        targetValue = if (isOpen) Color.White else Color.White.copy(alpha = 0.90f),
+        label = "chevronTint",
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+    )
+    PressScaleActionButton(
+        icon = R.drawable.expand_less,
+        tint = chevronTint,
+        containerColor = chevronBgColor,
+        onClick = onClick,
+        hasShadow = false,
+        modifier = modifier.graphicsLayer {
+            rotationZ = arrowRotation
+            scaleX = arrowScale
+            scaleY = arrowScale
+            alpha = if (isOpen || hidden()) 0f else 1f
+        }
+    )
 }
 
 /** One song's title, format badge and artist. */
@@ -285,7 +350,7 @@ private fun SongLines(
     showFormatBadge: Boolean,
     showSampleRate: Boolean,
     infoAlpha: () -> Float,
-    badgeAlpha: () -> Float,
+    badgeTuck: () -> Float,
     onBadgeClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -309,8 +374,7 @@ private fun SongLines(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            // A long title gives way to the badge: it ends short of it, fades out where
-            // it's cut and scrolls by, as it did against the buttons.
+            // a long title gives way to the badge, it ends short of it, fades out where it's cut and scrolls by as it did against the buttons
             FadingOverflowText(
                 text = title,
                 style = androidx.compose.material3.MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -319,13 +383,24 @@ private fun SongLines(
                     .weight(1f, fill = false)
                     .graphicsLayer { alpha = infoAlpha() },
             )
+            // toward the title's end, which is the right side on an rtl title
+            val tuckSide = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
             AnimatedVisibility(
                 visible = badge != null,
-                modifier = Modifier.graphicsLayer { alpha = badgeAlpha() },
+                // cut at the title's end, so the badge slides into it and disappears instead of drifting over the words
+                modifier = Modifier.clipToBounds(),
                 enter = fadeIn(tween(220)) + expandHorizontally(tween(280, easing = FastOutSlowInEasing), expandFrom = Alignment.Start),
                 exit = fadeOut(tween(160)) + shrinkHorizontally(tween(240, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Start),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.graphicsLayer {
+                        val tuck = badgeTuck()
+                        translationX = tuckSide * size.width * tuck
+                        // a little fade near the end, so its last sliver doesn't blink out at the edge
+                        alpha = 1f - tuck * tuck
+                    },
+                ) {
                     Spacer(Modifier.width(8.dp))
                     StreamFormatBadge(
                         text = badge ?: lastBadge[0].orEmpty(),
@@ -373,10 +448,7 @@ private fun Modifier.trailingFade(cut: (shownWidth: Float) -> Boolean = { true }
         }
     }
 
-/**
- * One line that scrolls by once when it doesn't fit, fading where it's cut. A title that fits
- * isn't faded at all, so whatever sits right after it (the format badge) meets its last letter.
- */
+// one line that scrolls by once when it doesn't fit, fading where it's cut, a title that fits isn't faded at all so whatever follows like the format badge meets its last letter
 @Composable
 internal fun FadingOverflowText(
     text: String,
@@ -384,8 +456,7 @@ internal fun FadingOverflowText(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    // The marquee lays the text out at its full width, wider than it's shown when it's cut. Read
-    // while drawing, so a new width redraws the fade without recomposing.
+    // the marquee lays the text out at its full width, wider than it's shown when cut, read while drawing so a new width redraws the fade without recomposing
     var fullWidth by remember { mutableIntStateOf(0) }
     Text(
         text = text,
@@ -421,10 +492,7 @@ fun PressScaleActionButton(
         label = "pressScaleActionButton"
     )
 
-    // The tap is taken on a box that holds still; the press only shrinks what's drawn inside it.
-    // With the click on the shrinking layer, its bounds shrank under a resting finger, and on
-    // screens that report the finger's slightest tremble as a move, a tap near the button's edge
-    // read as sliding off it and was dropped - the chevron that wouldn't open on some phones.
+    // the tap is taken on a box that holds still and the press only shrinks what's drawn inside it, with the click on the shrinking layer its bounds shrank under a resting finger and on some screens a tap near the edge was dropped, the chevron that wouldn't open on some phones
     Box(
         modifier = modifier
             .size(size)

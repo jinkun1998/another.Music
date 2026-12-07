@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -56,8 +55,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
-import com.music.innertube.models.SongItem
-import com.music.innertube.models.WatchEndpoint
+import com.mochyy.mochymusic.module.catalog.SongItem
+import com.mochyy.mochymusic.module.catalog.WatchEndpoint
 import com.mochyy.mochymusic.LocalPlayerAwareWindowInsets
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
@@ -73,6 +72,7 @@ import com.mochyy.mochymusic.ui.component.shimmer.ShimmerHost
 import com.mochyy.mochymusic.ui.component.shimmer.TextPlaceholder
 import com.mochyy.mochymusic.ui.menu.YouTubeAlbumMenu
 import com.mochyy.mochymusic.ui.menu.YouTubeSongMenu
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.utils.SnapLayoutInfoProvider
 import com.mochyy.mochymusic.utils.listItemShape
 import com.mochyy.mochymusic.viewmodels.ChartsViewModel
@@ -256,10 +256,11 @@ fun ExploreScreen(
                                 items = sectionSongs,
                                 key = { _, it -> it.id },
                             ) { index, song ->
+                                val active = song.id == mediaMetadata?.id
                                 YouTubeListItem(
                                     item = song,
-                                    isActive = song.id == mediaMetadata?.id,
-                                    isPlaying = isPlaying,
+                                    isActive = active,
+                                    isPlaying = active && isPlaying,
                                     isSwipeable = false,
                                     shape = listItemShape(index % 4, 4),
                                     trailingContent = {
@@ -288,10 +289,7 @@ fun ExploreScreen(
                                                     playerConnection.togglePlayPause()
                                                 } else {
                                                     playerConnection.playQueue(
-                                                        YouTubeQueue(
-                                                            endpoint = WatchEndpoint(videoId = song.id),
-                                                            preloadItem = song.toMediaMetadata(),
-                                                        ),
+                                                        YouTubeQueue.radio(song.toMediaMetadata()),
                                                     )
                                                 }
                                             },
@@ -331,10 +329,11 @@ fun ExploreScreen(
                             items = distinctNewReleases,
                             key = { it.id },
                         ) { album ->
+                            val active = mediaMetadata?.album?.id == album.id
                             YouTubeGridItem(
                                 item = album,
-                                isActive = mediaMetadata?.album?.id == album.id,
-                                isPlaying = isPlaying,
+                                isActive = active,
+                                isPlaying = active && isPlaying,
                                 coroutineScope = coroutineScope,
                                 modifier = Modifier
                                     .combinedClickable(
@@ -374,10 +373,11 @@ fun ExploreScreen(
                             items = topVideos,
                             key = { it.id },
                         ) { video ->
+                            val active = video.id == mediaMetadata?.id
                             YouTubeGridItem(
                                 item = video,
-                                isActive = video.id == mediaMetadata?.id,
-                                isPlaying = isPlaying,
+                                isActive = active,
+                                isPlaying = active && isPlaying,
                                 coroutineScope = coroutineScope,
                                 modifier = Modifier
                                     .combinedClickable(
@@ -386,10 +386,7 @@ fun ExploreScreen(
                                                 playerConnection.togglePlayPause()
                                             } else {
                                                 playerConnection.playQueue(
-                                                    YouTubeQueue(
-                                                        endpoint = WatchEndpoint(videoId = video.id),
-                                                        preloadItem = video.toMediaMetadata(),
-                                                    ),
+                                                    YouTubeQueue.radio(video.toMediaMetadata()),
                                                 )
                                             }
                                         },

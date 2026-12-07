@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +63,6 @@ import com.mochyy.mochymusic.ui.component.LocalPlayerBottomSheetState
 import com.mochyy.mochymusic.ui.component.PopupSheetHost
 import com.mochyy.mochymusic.ui.component.PopupSheetState
 import com.mochyy.mochymusic.ui.component.glassRoot
-import com.mochyy.mochymusic.constants.VideoModeUprightKey
 import com.mochyy.mochymusic.constants.VideoModeWholeVideoKey
 import com.mochyy.mochymusic.ui.menu.AddToPlaylistDialog
 import com.mochyy.mochymusic.ui.player.menu.LocalMenuSheetFloating
@@ -72,6 +72,7 @@ import com.mochyy.mochymusic.ui.player.PlaybackClock
 import com.mochyy.mochymusic.ui.player.SongVideo
 import com.mochyy.mochymusic.ui.player.models.TrackInfo
 import com.mochyy.mochymusic.ui.player.rememberSongVideoLookup
+import com.mochyy.mochymusic.ui.menu.songedit.VideoPickerSheet
 import com.mochyy.mochymusic.ui.player.styles.StyleActions
 import com.mochyy.mochymusic.ui.player.styles.quarterTurn
 import com.mochyy.mochymusic.ui.player.styles.sin01
@@ -86,6 +87,9 @@ import kotlinx.coroutines.launch
 
 // the whole screen up close: auto may go up to full hd here
 private const val ModeAutoCap = 1080
+
+// filling the screen may cut at most this much of the picture, so a 16 by 9 video on any phone fills it while an upright or 4 by 3 one isn't zoomed down to a thin slice and sits whole with the edge light round it
+private const val ModeFillMaxLoss = 0.3f
 
 // how long the picture takes to go between zoomed to fill and shown whole
 private const val FitMs = 600
@@ -110,7 +114,7 @@ private const val PaneDragShare = 0.7f
 // a pull down this far on the video closes the player
 private val CloseDrag = 48.dp
 
-// the player round the song's youtube video, its lyrics sliding in from the right; on a phone held upright it turns itself sideways unless rotated back
+// the player round the song's youtube video, its lyrics sliding in from the right; always sideways, the window held that way while it's open
 @Composable
 fun VideoPlayerStyle(actions: StyleActions, modifier: Modifier = Modifier, preview: Boolean = false) {
     if (preview) VideoModePreview(modifier) else VideoModeScreen(actions, modifier)
@@ -147,9 +151,9 @@ private fun VideoModeScreen(actions: StyleActions, modifier: Modifier) {
     val sheetShowing by remember(sheet) { derivedStateOf { sheet == null || sheet.progress > 0f } }
     val running = transport.isPlaying && sheetShowing
     val lyricClock = remember(connection) {
-        PlaybackClock({ connection.player }, { connection.lyricsOffsetMs.value.toLong() })
+        PlaybackClock(connection) { connection.lyricsOffsetMs.value.toLong() }
     }
-    val seekClock = remember(connection) { PlaybackClock({ connection.player }) }
+    val seekClock = remember(connection) { PlaybackClock(connection) }
     val lyrics = rememberVideoLyrics()
     val look = rememberVideoLyricLook()
     val glass = remember { GlassState() }
@@ -175,19 +179,32 @@ private fun VideoModeScreen(actions: StyleActions, modifier: Modifier) {
     // collapsed, the mini player plays this same session; the mode only holds it while any of it shows
     val session = if (sheetShowing) video?.let { rememberYouTubeVideoSession(it.videoId) } else null
     if (session != null && video != null) DriveYouTubeVideo(session, video, running, ModeAutoCap)
-    // a window on its side needs no turn, the phone already did it; upright the mode turns itself unless its rotate button stood it up
-    val windowUpright = !isLandscapeWindow()
-    val (standUpright, onStandUpright) = rememberPreference(VideoModeUprightKey, defaultValue = false)
-    val turned = windowUpright && !standUpright
-    // zoomed to fill by default; the menu's switch eases it out to the whole picture and back, and stood upright it's always whole, a filled 16:9 would show a sliver
+    // once the player is all the way open the window turns sideways and stays that way until it closes to the mini player, and until the window has turned or for good with landscape locked the mode turns itself so it's sideways from the first frame
+    var holdSideways by remember { mutableStateOf(sheet == null) }
+    LaunchedEffect(sheet) {
+        if (sheet == null) return@LaunchedEffect
+        snapshotFlow { sheet.isExpanded to (sheet.isCollapsed || sheet.isDismissed) }.collect { (open, closed) ->
+            if (open) holdSideways = true else if (closed) holdSideways = false
+        }
+    }
+    // with landscape still locked (Experimental) the window stays upright and the turned frame does it all, as it used to
+    val (landscapeUnlocked) = rememberPreference(com.mochyy.mochymusic.constants.LandscapeUnlockedKey, defaultValue = false)
+    com.mochyy.mochymusic.ui.utils.HoldOrientation(
+        orientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+        active = holdSideways && landscapeUnlocked,
+    )
+    val turned = !isLandscapeWindow()
+    // zoomed to fill by default, the menu's switch eases it out to the whole picture and back
     val (wholeVideo) = rememberPreference(VideoModeWholeVideoKey, defaultValue = false)
     val fit = animateFloatAsState(
-        targetValue = if (wholeVideo || (windowUpright && standUpright)) 1f else 0f,
+        targetValue = if (wholeVideo) 1f else 0f,
         animationSpec = tween(FitMs, easing = FastOutSlowInEasing),
         label = "videoFit",
     )
 
     var showAddToPlaylist by remember { mutableStateOf(false) }
+    // the song select video was opened for, held so a skip doesn't swap it mid-pick
+    var songForVideo by remember { mutableStateOf<TrackInfo?>(null) }
     // the lyrics, the queue and the sheets in here fling the right way while the whole frame is turned
     com.mochyy.mochymusic.ui.player.styles.TurnedFlingFix(active = turned)
     // its own sheet host, inside the turned frame, so "add to playlist" opens the right way up
@@ -218,7 +235,6 @@ private fun VideoModeScreen(actions: StyleActions, modifier: Modifier) {
                         controls = controls,
                         fit = { fit.value },
                         onClose = { sheet?.collapseSoft() },
-                        onRotate = if (windowUpright) { { onStandUpright(!standUpright) } } else null,
                         onExitFullScreen = actions.onExitVideoMode,
                     )
                     if (state.menuOpen) {
@@ -229,6 +245,7 @@ private fun VideoModeScreen(actions: StyleActions, modifier: Modifier) {
                             onOpenPane = { state.openPane(it) },
                             onAddToPlaylist = { showAddToPlaylist = true },
                             onSongInfo = { state.songInfoOpen = true },
+                            onPickVideo = { songForVideo = track },
                         )
                     }
                     if (state.songInfoOpen) {
@@ -245,6 +262,14 @@ private fun VideoModeScreen(actions: StyleActions, modifier: Modifier) {
                         )
                     }
                     VideoAddToPlaylist(visible = showAddToPlaylist, onDismiss = { showAddToPlaylist = false })
+                    songForVideo?.let { song ->
+                        VideoPickerSheet(
+                            songId = song.mediaId,
+                            title = song.title,
+                            artist = song.artist,
+                            onDismiss = { songForVideo = null },
+                        )
+                    }
                 }
             }
         }
@@ -270,7 +295,6 @@ private fun VideoModeLayout(
     controls: () -> Float,
     fit: () -> Float,
     onClose: () -> Unit,
-    onRotate: (() -> Unit)?,
     onExitFullScreen: () -> Unit,
 ) {
     val sheet = LocalPlayerBottomSheetState.current
@@ -297,10 +321,10 @@ private fun VideoModeLayout(
                     frame = frame,
                     onCollapse = { sheet?.collapseSoft() },
                     onSeek = { forward ->
-                        val player = connection?.player ?: return@videoGestures
-                        val duration = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                        val to = (player.currentPosition + if (forward) SeekStepMs else -SeekStepMs).coerceIn(0L, duration)
-                        connection.seekTo(to)
+                        val conn = connection ?: return@videoGestures
+                        val duration = conn.effectiveDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+                        val to = (conn.effectivePositionMs + if (forward) SeekStepMs else -SeekStepMs).coerceIn(0L, duration)
+                        conn.seekTo(to)
                         state.flashSeek(forward)
                     },
                 ),
@@ -313,8 +337,7 @@ private fun VideoModeLayout(
                     .glassRoot(glass, isActive = { state.paneMounted })
                     .drawWithContent {
                         drawContent()
-                        // with the lyrics open the picture dims a touch and melts into the light behind it before
-                        // its right edge, so no hard edge or corner of it ever shows inside the pane
+                        // with the lyrics open the picture dims a touch and melts into the light behind it before its right edge, so no hard edge or corner of it ever shows inside the pane
                         val p = state.pane.value
                         if (p < 0.002f) return@drawWithContent
                         drawRect(Color.Black.copy(alpha = PaneDim * p))
@@ -341,6 +364,7 @@ private fun VideoModeLayout(
                         session = session,
                         isPlaying = running,
                         fit = fit,
+                        fillMaxLoss = ModeFillMaxLoss,
                         keepScreenOn = running,
                         onAmbient = ambient::follow,
                         modifier = Modifier.fillMaxSize(),
@@ -422,7 +446,6 @@ private fun VideoModeLayout(
                 controls = controls,
                 onClose = onClose,
                 onSongInfo = { state.songInfoOpen = true },
-                onRotate = onRotate,
                 onExitFullScreen = onExitFullScreen,
             )
             VideoTransport(state = state, controls = controls, isPlaying = isPlaying)
@@ -537,6 +560,11 @@ private fun VideoTurnFrame(turned: Boolean, modifier: Modifier, content: @Compos
         if (turned != shown) {
             arriving = false
             shown = turned
+            // the window itself just turned sideways under it, so the frame lands straight there instead of swinging round a second time
+            if (!turned) {
+                turn.snapTo(1f)
+                return@LaunchedEffect
+            }
             turn.snapTo(0f)
         } else if (turn.value < 1f) {
             repeat(2) { withFrameNanos { } }

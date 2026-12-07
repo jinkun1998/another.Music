@@ -2,7 +2,7 @@
 
 package com.mochyy.mochymusic.importer
 
-import com.music.innertube.models.SongItem
+import com.mochyy.mochymusic.module.catalog.SongItem
 
 data class ImportedTrack(
     val title: String,
@@ -18,6 +18,8 @@ data class ImportedTrack(
     val addedAtMs: Long? = null,
     /** the track's own id on its service ("spotify:track:..."), which a hand-picked version is saved under */
     val sourceId: String? = null,
+    /** international standard recording code when provided by Spotify, Apple Music, Tidal, or Deezer — improves cross-country matching */
+    val isrc: String? = null,
 )
 
 /** where imported music came from, kept on every imported song so the library can list imported from spotify and the youtube sync leaves these songs alone */
@@ -27,6 +29,7 @@ enum class ImportSource(val key: String, val label: String) {
     TIDAL("tidal", "Tidal"),
     YOUTUBE_MUSIC("youtube_music", "YouTube Music"),
     DEEZER("deezer", "Deezer"),
+    SOUNDCLOUD("soundcloud", "SoundCloud"),
 
     /** a file or a service with no name of its own (a tunemymusic csv, a mochy backup) */
     OTHER("other", "other sources");
@@ -63,6 +66,16 @@ data class PlaylistOrigin(
     val remoteId: String? = null,
     /** the share link it was read from */
     val remoteUrl: String? = null,
+    /** whoever made it there, so the playlist page can still credit them after the import */
+    val author: PlaylistAuthor? = null,
+)
+
+/** the person, curator or artist a playlist belongs to on its service */
+data class PlaylistAuthor(
+    val name: String,
+    val avatarUrl: String? = null,
+    /** their page on the service, opened when the name on the playlist page is tapped */
+    val profileUrl: String? = null,
 )
 
 /** one re-sync run: the playlist being read now, and what the run has done so far */
@@ -136,3 +149,30 @@ internal fun SongItem.toImportedTrack() = ImportedTrack(
     thumbnailUrl = thumbnail,
     ytItem = this,
 )
+
+/** converts a track from a built-in ServiceIntegrationModule into an importer track */
+fun com.mochyy.mochymusic.module.IntegrationTrack.toImportedTrack() = ImportedTrack(
+    title = title,
+    artist = artist,
+    album = album,
+    durationMs = durationMs,
+    thumbnailUrl = artworkUrl,
+    addedAtMs = addedAtMs ?: playedAtMs,
+    sourceId = sourceId,
+    isrc = isrc,
+)
+
+/** converts a resolved link result from a ServiceIntegrationModule into a ParsedImport */
+fun com.mochyy.mochymusic.module.ResolvedLinkResult.toParsedImport(provider: ImportSource): ParsedImport {
+    val importedTracks = tracks.map { it.toImportedTrack() }
+    val author = ownerName?.let { PlaylistAuthor(name = it, avatarUrl = ownerAvatarUrl, profileUrl = ownerUrl) }
+    val origin = PlaylistOrigin(remoteId = id, remoteUrl = shareUrl, author = author)
+    return ParsedImport(
+        likedSongs = emptyList(),
+        playlists = mapOf(name to importedTracks),
+        warnings = warnings,
+        provider = provider,
+        playlistCovers = artworkUrl?.let { mapOf(name to it) }.orEmpty(),
+        playlistOrigins = mapOf(name to origin),
+    )
+}

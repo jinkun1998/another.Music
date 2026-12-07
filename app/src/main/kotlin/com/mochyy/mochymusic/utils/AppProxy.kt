@@ -8,12 +8,13 @@ import com.mochyy.mochymusic.constants.ProxyPasswordKey
 import com.mochyy.mochymusic.constants.ProxyTypeKey
 import com.mochyy.mochymusic.constants.ProxyUrlKey
 import com.mochyy.mochymusic.constants.ProxyUsernameKey
+import com.mochyy.mochymusic.backend.CatalogBackend
 import com.mochyy.mochymusic.extensions.toEnum
-import com.music.innertube.YouTube
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -40,13 +41,27 @@ object AppProxy {
     var current: ProxyConfig? = null
         private set
 
-    // one pool for every client that follows the proxy, so a new proxy can drop the idle connections that went the old way
+    // one pool and dispatcher for every client in the app, so dozens of helpers don't each spin up their own thread pools
     internal val connectionPool = ConnectionPool()
+    internal val dispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 10
+    }
+
+    // shared base client so callers can use newBuilder() instead of allocating fresh pools and executors
+    val sharedClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(connectionPool)
+            .followSslRedirects(false)
+            .followAppProxy()
+            .build()
+    }
 
     // with no proxy of ours the phone's own proxy setting still counts, as it did before
     internal val selector = object : ProxySelector() {
         override fun select(uri: URI?): List<Proxy> =
-            YouTube.proxy?.let { listOf(it) }
+            CatalogBackend.proxy?.let { listOf(it) }
                 ?: ProxySelector.getDefault()?.select(uri)
                 ?: listOf(Proxy.NO_PROXY)
 
@@ -68,11 +83,10 @@ object AppProxy {
     /** sends youtube through config, or straight out when it's null, false when nothing changed */
     fun apply(config: ProxyConfig?): Boolean {
         if (config == current) return false
-        YouTube.proxyAuth = config?.takeIf { it.type == Proxy.Type.HTTP && it.hasLogin }
+        CatalogBackend.proxyAuth = config?.takeIf { it.type == Proxy.Type.HTTP && it.hasLogin }
             ?.let { Credentials.basic(it.username, it.password) }
         useSocksLogin(config)
-        // after the login: the youtube client rebuilds itself here and takes the login with it
-        YouTube.proxy = config?.let { Proxy(it.type, it.address) }
+        CatalogBackend.proxy = config?.let { Proxy(it.type, it.address) }
         current = config
         connectionPool.evictAll()
         return true
@@ -100,7 +114,7 @@ object AppProxy {
     suspend fun check(config: ProxyConfig): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
             useSocksLogin(config)
-            val client = OkHttpClient.Builder()
+            val client = sharedClient.newBuilder()
                 .proxy(Proxy(config.type, config.address))
                 .proxyAuthenticator { _, response ->
                     if (config.type != Proxy.Type.HTTP || !config.hasLogin || response.request.header(ProxyAuthHeader) != null) {
@@ -113,20 +127,29 @@ object AppProxy {
                 .readTimeout(10, TimeUnit.SECONDS)
                 .build()
             val started = System.nanoTime()
-            client.newCall(Request.Builder().url("https://www.youtube.com/generate_204").build()).execute().use { response ->
+            client.newCall(Request.Builder().url("https://connectivitycheck.gstatic.com/generate_204").build()).execute().use { response ->
                 if (!response.isSuccessful) throw ProxyRefusedException(response.code)
             }
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         }
     }
 
-    // socks has no header for a login, java asks this one global authenticator instead
+    // socks has no header for a login so java asks this one global authenticator instead, strictly scoped to proxy challenges matching the configured socks host and port so credentials never leak to http 401 servers
     private fun useSocksLogin(config: ProxyConfig?) {
         val login = config?.takeIf { it.type == Proxy.Type.SOCKS && it.hasLogin }
         Authenticator.setDefault(
-            login?.let {
+            login?.let { cfg ->
+                val expectedHost = cfg.address.hostString
+                val expectedPort = cfg.address.port
                 object : Authenticator() {
-                    override fun getPasswordAuthentication() = PasswordAuthentication(it.username, it.password.toCharArray())
+                    override fun getPasswordAuthentication(): PasswordAuthentication? {
+                        if (requestorType != RequestorType.PROXY) return null
+                        if (requestingPort != expectedPort) return null
+                        val hostMatches = requestingHost?.equals(expectedHost, ignoreCase = true) == true ||
+                            requestingSite?.hostAddress?.equals(expectedHost, ignoreCase = true) == true
+                        if (!hostMatches) return null
+                        return PasswordAuthentication(cfg.username, cfg.password.toCharArray())
+                    }
                 }
             },
         )
@@ -142,7 +165,7 @@ class ProxyRefusedException(val code: Int) : IOException("HTTP $code")
 fun OkHttpClient.Builder.followAppProxy(): OkHttpClient.Builder =
     proxySelector(AppProxy.selector)
         .proxyAuthenticator { _, response ->
-            val auth = YouTube.proxyAuth
+            val auth = CatalogBackend.proxyAuth
             // already sent once and still refused, asking again would only loop
             if (auth == null || response.request.header(ProxyAuthHeader) != null) {
                 null
@@ -150,4 +173,5 @@ fun OkHttpClient.Builder.followAppProxy(): OkHttpClient.Builder =
                 response.request.newBuilder().header(ProxyAuthHeader, auth).build()
             }
         }
+        .dispatcher(AppProxy.dispatcher)
         .connectionPool(AppProxy.connectionPool)

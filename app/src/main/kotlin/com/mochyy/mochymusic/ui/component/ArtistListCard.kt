@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,19 +26,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.models.ArtistGroup
-import com.music.innertube.models.YTItem
+import com.mochyy.mochymusic.module.catalog.CatalogItem
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 
 @Composable
 fun ArtistListCard(
     group: ArtistGroup,
     onClick: () -> Unit,
-    onItemClick: (YTItem) -> Unit,
+    onItemClick: (CatalogItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tintCovers = remember(group) {
@@ -77,7 +79,7 @@ fun ArtistListCard(
                             model = group.artistThumbnailUrl,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(52.dp).clip(CircleShape),
+                            modifier = Modifier.lookCover().size(52.dp).clip(CircleShape),
                         )
                     } else {
                         AlbumGradient(thumbnailUrl = null, modifier = Modifier.size(52.dp).clip(CircleShape))
@@ -86,7 +88,7 @@ fun ArtistListCard(
                 Spacer(modifier = Modifier.width(16.dp))
                 Column {
                     Text(
-                        text = "Similar to",
+                        text = stringResource(R.string.pc_hero_similar_to),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                         maxLines = 1,
@@ -122,7 +124,7 @@ fun ArtistListCard(
                                 model = url,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)),
+                                modifier = Modifier.lookCover().fillMaxSize().clip(RoundedCornerShape(16.dp)),
                             )
                         }
                     }
@@ -150,7 +152,7 @@ fun ArtistListCard(
                                 model = url,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                modifier = Modifier.lookCover().fillMaxSize().clip(CircleShape),
                             )
                         }
                     }

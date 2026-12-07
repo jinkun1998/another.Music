@@ -1,8 +1,4 @@
-// LibraryShelfCards.kt
-//
-// What the Local and Cached tabs have in common: the songs they count, and the cards built from
-// them - Songs, Playlist, Albums, Artist, then Recently added and Liked. Each tab adds its own
-// pieces around these: Local its import cards, Cached the list of every cached song.
+// what the local and cached tabs have in common, the songs they count and the cards built from them, each tab adds its own pieces around these, local its import cards and cached the list of every cached song
 
 package com.mochyy.mochymusic.ui.screens.library
 
@@ -15,10 +11,12 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.db.entities.Artist
 import com.mochyy.mochymusic.db.entities.Playlist
 import com.mochyy.mochymusic.db.entities.Song
@@ -42,11 +40,7 @@ class ShelfTabData(
     val files: List<Song> = songs.filter { it.song.isLocal }
 }
 
-/**
- * Null until the shelf's songs have been read once, so the tab waits a moment instead of flashing
- * its empty state. Collected with the lifecycle: watching the cache means looking at it every
- * couple of seconds, which has no business going on while the app is in the background.
- */
+// null until the shelf's songs have been read once so the tab waits a moment instead of flashing its empty state, collected with the lifecycle since watching the cache means looking at it every couple of seconds which has no business going on in the background
 @Composable
 fun collectShelfTabData(viewModel: LibraryHomeViewModel, kind: LibraryShelfKind): ShelfTabData? {
     val shelf = viewModel.shelf(kind)
@@ -61,10 +55,7 @@ fun collectShelfTabData(viewModel: LibraryHomeViewModel, kind: LibraryShelfKind)
     }
 }
 
-/**
- * The four category cards, Recently added and Liked, each counting only the shelf's songs and
- * opening that shelf's own page. [spaceAbove] keeps the gap under whatever the tab puts first.
- */
+// the four category cards plus recently added and liked, each counting only the shelf's songs and opening that shelf's own page, space above keeps the gap under whatever the tab puts first
 internal fun LazyListScope.libraryShelfCards(
     data: ShelfTabData,
     navController: NavController,
@@ -76,17 +67,17 @@ internal fun LazyListScope.libraryShelfCards(
         Spacer(modifier = Modifier.height(spaceAbove))
         LibraryCardGrid(
             listOf(
-                LibraryCardEntry("Songs", data.songs.size, data.songs.take(4).map { it.song.thumbnailUrl }, {
+                LibraryCardEntry(stringResource(R.string.songs), data.songs.size, data.songs.take(4).map { it.song.thumbnailUrl }, {
                     navController.navigate("auto_playlist/$key")
                 }),
-                LibraryCardEntry("Playlist", data.playlists.size, data.playlists.take(2).flatMap { it.thumbnails }, {
+                LibraryCardEntry(stringResource(R.string.lib_playlist), data.playlists.size, data.playlists.take(2).flatMap { it.thumbnails }, {
                     navController.navigate("library/$key/playlists")
                 }),
-                LibraryCardEntry("Albums", data.albums.size, data.albums.take(4).map { it.thumbnailUrl }, {
+                LibraryCardEntry(stringResource(R.string.albums), data.albums.size, data.albums.take(4).map { it.thumbnailUrl }, {
                     navController.navigate("library/$key/albums")
                 }),
                 LibraryCardEntry(
-                    "Artist",
+                    stringResource(R.string.lib_artist),
                     data.artists.size,
                     data.artists.take(4).map { it.artist.thumbnailUrl },
                     { navController.navigate("library/$key/artists") },
@@ -99,7 +90,7 @@ internal fun LazyListScope.libraryShelfCards(
 
     item(key = "${key}_recently_added") {
         LibraryWideCard(
-            title = "Recently added",
+            title = stringResource(R.string.library_recently_added),
             count = data.songs.size,
             covers = data.songs.take(4).map { it.song.thumbnailUrl },
             onClick = { navController.navigate("library/$key/added") },
@@ -112,7 +103,7 @@ internal fun LazyListScope.libraryShelfCards(
     if (data.liked.isNotEmpty()) {
         item(key = "${key}_liked") {
             LibraryWideCard(
-                title = "Liked",
+                title = stringResource(R.string.liked),
                 count = data.liked.size,
                 covers = data.liked.take(4).map { it.song.thumbnailUrl },
                 onClick = { navController.navigate("auto_playlist/${key}_liked") },

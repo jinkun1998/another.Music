@@ -38,6 +38,15 @@ object LyricsUtils {
         "ビャ" to "bya", "ビュ" to "byu", "ビョ" to "byo",
         "ピャ" to "pya", "ピュ" to "pyu", "ピョ" to "pyo",
 
+        // loanword sounds built with small kana, which used to leak into the reading as katakana
+        "ティ" to "ti", "ディ" to "di", "トゥ" to "tu", "ドゥ" to "du", "テュ" to "tyu", "デュ" to "dyu",
+        "ファ" to "fa", "フィ" to "fi", "フェ" to "fe", "フォ" to "fo", "フュ" to "fyu",
+        "ウィ" to "wi", "ウェ" to "we", "ウォ" to "wo", "イェ" to "ye",
+        "ヴァ" to "va", "ヴィ" to "vi", "ヴェ" to "ve", "ヴォ" to "vo", "ヴュ" to "vyu",
+        "シェ" to "she", "ジェ" to "je", "チェ" to "che",
+        "ツァ" to "tsa", "ツィ" to "tsi", "ツェ" to "tse", "ツォ" to "tso",
+        "クァ" to "kwa", "グァ" to "gwa",
+
         "ア" to "a", "イ" to "i", "ウ" to "u", "エ" to "e", "オ" to "o",
         "カ" to "ka", "キ" to "ki", "ク" to "ku", "ケ" to "ke", "コ" to "ko",
         "サ" to "sa", "シ" to "shi", "ス" to "su", "セ" to "se", "ソ" to "so",
@@ -55,8 +64,11 @@ object LyricsUtils {
 
         "バ" to "ba", "ビ" to "bi", "ブ" to "bu", "ベ" to "be", "ボ" to "bo",
         "パ" to "pa", "ピ" to "pi", "プ" to "pu", "ペ" to "pe", "ポ" to "po",
+        "ヴ" to "vu",
 
-        "ー" to ""
+        "ァ" to "a", "ィ" to "i", "ゥ" to "u", "ェ" to "e", "ォ" to "o",
+        "ャ" to "ya", "ュ" to "yu", "ョ" to "yo", "ヮ" to "wa",
+        "ヰ" to "i", "ヱ" to "e", "ヵ" to "ka", "ヶ" to "ke",
     )
 
     private val HANGUL_ROMAJA_MAP: Map<String, Map<String, String>> = mapOf(
@@ -313,8 +325,18 @@ object LyricsUtils {
         "Ѓ", "ѓ", "Ѕ", "ѕ", "Ќ", "ќ"
     )
 
-    private val kuromojiTokenizer: Tokenizer by lazy {
-        Tokenizer()
+    // built on demand and dropped on memory trims so the japanese ipadic tables (~20 mb) don't stay pinned in ram
+    @Volatile
+    private var kuromojiInstance: Tokenizer? = null
+    private val kuromojiLock = Any()
+
+    private val kuromojiTokenizer: Tokenizer
+        get() = kuromojiInstance ?: synchronized(kuromojiLock) {
+            kuromojiInstance ?: Tokenizer().also { kuromojiInstance = it }
+        }
+
+    fun releaseKuromoji() {
+        synchronized(kuromojiLock) { kuromojiInstance = null }
     }
 
     private val HEX_ENTITY_REGEX = "&#x([0-9a-fA-F]+);".toRegex()
@@ -416,33 +438,25 @@ object LyricsUtils {
                 romanizedTextFlow = MutableStateFlow(null),
                 rubyFlow = MutableStateFlow(null),
                 translatedTextFlow = MutableStateFlow(null),
+                romanizedWordsFlow = MutableStateFlow(null),
             )
         }
     }
 
-    // parse in the background as soon as a song's lyrics land, so opening the player finds them ready
+    // set by the lyrics page once it has laid lines out: works out where each of a song's lines wraps, off the main thread
+    @Volatile
+    var lineWarmer: ((List<LyricsEntry>) -> Unit)? = null
+
+    // parse in the background as soon as a song's lyrics land, so opening the player finds them ready, wraps and all
     fun warmParsedLyrics(lyrics: String?) {
         if (lyrics.isNullOrBlank() || lyrics == LyricsEntity.LYRICS_NOT_FOUND) return
-        if (synchronized(parsedCache) { parsedCache.containsKey(lyrics) }) return
-        val parsed = runCatching { parseLyrics(lyrics) }.getOrNull() ?: return
-        synchronized(parsedCache) { parsedCache[lyrics] = parsed }
+        val parsed = synchronized(parsedCache) { parsedCache[lyrics] }
+            ?: runCatching { parseLyrics(lyrics) }.getOrNull()?.also { synchronized(parsedCache) { parsedCache[lyrics] = it } }
+            ?: return
+        lineWarmer?.invoke(parsed)
     }
 
-    /**
-     * Repairs the two ways a line's word timings and its text come apart, so every lyrics style
-     * shows the same words:
-     *
-     *  - **Syllables timed as words** ("a" "gain", "lo" "ve"). The line text is right, but the
-     *    styles that lay out one timed word after another with a space between showed "let down a
-     *    gain you will not.. I thin k I lo ve yo u". Pieces with no space between them in the
-     *    line are one word, and are merged into it. The pieces themselves stay in
-     *    [LyricsEntry.syllables] for the main style, which sweeps syllable by syllable.
-     *  - **No spaces at all** ("<t>I<t>love<t>you" reads "Iloveyou"). When nearly every
-     *    multi-word line of a song has no space in it, the source dropped them: its timed pieces
-     *    are the words, and the text is rebuilt with spaces between them.
-     *
-     * Neither touches Chinese, Japanese or Thai, which are written without spaces.
-     */
+    // repairs the two ways word timings and text come apart, syllables timed as words get merged and a source that dropped all spaces gets them rebuilt from the timed pieces, never for chinese, japanese or thai
     private fun fixWordSpacing(entries: List<LyricsEntry>): List<LyricsEntry> {
         if (entries.none { (it.words?.size ?: 0) > 1 }) return entries
         val spacesDropped = spacesDropped(entries)
@@ -467,12 +481,7 @@ object LyricsUtils {
             text.none(Char::isWhitespace) &&
             dominantScript(text).let { it !in UnspacedScripts && it != Script.UNKNOWN }
 
-    /**
-     * Whether the source left out the spaces between words: at least three multi-piece lines in a
-     * spaced script, four in five of them with no space at all, and those split into three or more
-     * pieces on average. Lyrics timed in syllables still have spaces between their words on most
-     * lines, so they never get this far, and neither do a few glued "oh-oh"s.
-     */
+    // whether the source left out the spaces between words, needs at least three multi piece lines in a spaced script and most of them with no space at all
     private fun spacesDropped(entries: List<LyricsEntry>): Boolean {
         val lines = entries.filter { entry ->
             val words = entry.words ?: return@filter false
@@ -499,11 +508,7 @@ object LyricsUtils {
         }
     }
 
-    /**
-     * [words] as whole words of [text]: consecutive pieces with nothing between them in the text
-     * become one word, timed from the first piece's start to the last one's end. Blank pieces (a
-     * timed space) drop out. A piece that can't be found in the text is left as it is.
-     */
+    // the pieces as whole words of the text, pieces with nothing between them become one word timed first start to last end, blank pieces drop out
     private fun mergeWordPieces(text: String, words: List<WordTimestamp>): List<WordTimestamp> {
         val pieces = words.filter { it.text.isNotBlank() }
         val ranges = wordCharRanges(text, pieces)
@@ -557,10 +562,7 @@ object LyricsUtils {
 
                 val wordTimings = parseRichSyncWords(content, index, lines)
 
-                // Strip the word tags and nothing else. The old pattern also ate the whitespace
-                // after each tag, and some sources carry the gap between words as its own timed
-                // piece ("<t>I<t> <t>love<t> <t>you") or put it after the tag ("<t> love"), so the
-                // spaces went with the tags and the line read "Iloveyou".
+                // strip the word tags and nothing else, the old pattern ate the whitespace after each tag and the line read iloveyou
                 val plainText = repairRichSyncPlainText(
                     content.replace(RICH_SYNC_TAG_REGEX, "").trim()
                 )
@@ -574,15 +576,7 @@ object LyricsUtils {
         return result.sorted()
     }
 
-    /**
-     * Undoes the old syllable-split cache format ("wa nt  yo u": syllables single-spaced, words
-     * double-spaced) and otherwise only normalises whitespace.
-     *
-     * The rejoin used to fire on ANY double space in a line, and it glues together every run of
-     * short words, so one stray double space turned "I love you  baby" into "Iloveyou baby". It
-     * now needs the line to actually look syllable-split: most double-spaced groups have to be
-     * made of several pieces. Real text with an odd double space has mostly single-word groups.
-     */
+    // undoes the old syllable split cache format and otherwise only normalises whitespace, it needs the line to realy look syllable split or one stray double space turned i love you baby into iloveyou baby
     internal fun repairRichSyncPlainText(text: String): String {
         val compacted = text.replace(Regex("[\\t\\u00A0]+"), " ").trim()
         if (compacted.isBlank()) return compacted
@@ -741,20 +735,10 @@ object LyricsUtils {
             }.toList()
     }
 
-    /**
-     * How early a line lights up before its own timestamp. Singers anticipate the beat and the
-     * scroll needs a head start, but this is also why a line can look "wrong" at the boundary, so
-     * it is a named constant rather than a literal buried in the loop.
-     */
+    // how early a lien lights up before its own timestamp, singers anticipate the beat and the scroll needs a head start, named so it isn't buried in the loop
     const val LineLeadInMs = 300L
 
-    /**
-     * Index of the line that should read as ACTIVE at [position], or -1 before the first line.
-     *
-     * Returns [lines].size — one past the end — once playback has run past the final line's own
-     * end, so callers can tell "the last line is being sung" apart from "the lyrics are over".
-     * Without that distinction the last line stayed lit through the entire outro.
-     */
+    // index of the line that reads as active at the position or -1 before the first, the line count once playback is past the last line so the outro isn't lit
     fun findCurrentLineIndex(
         lines: List<LyricsEntry>,
         position: Long,
@@ -769,10 +753,7 @@ object LyricsUtils {
         return lines.lastIndex
     }
 
-    /**
-     * When a line stops being sung: the end of its last word if the line is word-synced, otherwise
-     * the start of the next line, otherwise a plain-LRC guess.
-     */
+    // when a line stops being sung, the end of its last word if word synced, else the next line's start, else a guess
     fun lineEndMs(lines: List<LyricsEntry>, index: Int): Long {
         val entry = lines.getOrNull(index) ?: return 0L
         entry.words?.lastOrNull()?.let { return (it.endTime * 1000).toLong() }
@@ -789,21 +770,9 @@ object LyricsUtils {
     /** Fallback duration for a line with no word timings and no successor. */
     private const val UntimedLineDurationMs = 5_000L
 
-    // ---------------------------------------------------------------------------------------
-    // Provider result grading
-    //
-    // These exist because provider selection used to accept a result on
-    // `contains("<") && contains(">") && contains(":")`, which is true of any LRC file with an
-    // emoticon in it and false of several genuinely word-synced formats. Grading a result means
-    // parsing it once and looking at what actually came out.
-    // ---------------------------------------------------------------------------------------
+    // provider results are graded by parsing them once and looking at what came out, because checking for angle brackets and a colon matched any lrc with an emoticon
 
-    /**
-     * Whether parsed [lines] carry no usable timing: several lines, no word timings, and every
-     * line on the same timestamp. Some providers hand back unsynced lyrics as LRC with each line
-     * stamped [00:00.00]; played as synced, the whole song counted as "already sung" a few seconds
-     * in and every line sat blurred and dimmed.
-     */
+    // whether parsed lines carry no usable timing, several lines on the same stamp, some providers send unsynced lyrics as lrc and played as synced the whole song went blurred
     fun isUnsynced(lines: List<LyricsEntry>): Boolean {
         if (lines.size < 2) return false
         if (lines.any { !it.words.isNullOrEmpty() }) return false
@@ -814,10 +783,7 @@ object LyricsUtils {
     private val LRC_TIME_TAG_REGEX = "\\[\\d{1,2}:\\d{2}(?:[.:]\\d{1,3})?\\]".toRegex()
     private val LRC_META_LINE_REGEX = "^\\[[a-zA-Z#]+:.*\\]$".toRegex()
 
-    /**
-     * Plain lyrics with no timing at all, one entry per non-blank line, all at time 0. Used for
-     * display only, where [parseLyrics] would drop every line for lacking a timestamp.
-     */
+    // plain lyrics with no timing, one entry per non blank line at time 0, for display only where the parser would drop every line
     fun parsePlainLyrics(lyrics: String): List<LyricsEntry> =
         decodeHtmlEntities(lyrics.trim().replace("\\n", "\n").replace("\\r", "\r"))
             .lines()
@@ -841,22 +807,15 @@ object LyricsUtils {
             // Parsed to nothing but has text in it — unsynced plain lyrics.
             return if (rawLyrics.any(Char::isLetter)) SyncKind.PLAIN else SyncKind.NONE
         }
-        // Every line on the same stamp (usually [00:00.00]) is plain text wearing LRC syntax.
-        // Grading it as line-synced let it beat genuinely timed lyrics.
+        // every line on the same stamp is plain text wearing lrc syntax, grading it as line synced let it beat genuinely timed lyrics
         if (isUnsynced(entries)) return SyncKind.PLAIN
-        // One word timing on one line is noise; a genuinely word-synced payload has them
-        // throughout. Requiring half the lines keeps a stray <00:12.34> from promoting a
-        // line-synced file.
-        // counted on the pieces as sent: a one-word line sung in two syllables is still word-timed
+        // one word timing on one line is noise so it takes half the lines to count as word synced, counted on the pieces as sent
         val wordSynced = entries.count { ((it.syllables ?: it.words)?.size ?: 0) > 1 }
         if (wordSynced * 2 >= entries.size && wordSynced > 0) return SyncKind.WORD
         return SyncKind.LINE
     }
 
-    /**
-     * Writing systems we care about telling apart when deciding whether a provider handed back
-     * the song or handed back a translation of it.
-     */
+    // writing systems we tell apart when deciding whether a provider gave the song or a translation of it
     enum class Script { LATIN, HAN, KANA, HANGUL, CYRILLIC, ARABIC, DEVANAGARI, THAI, GREEK, HEBREW, UNKNOWN }
 
     private fun scriptOf(ch: Char): Script? {
@@ -876,13 +835,7 @@ object LyricsUtils {
         }
     }
 
-    /**
-     * The script most of [text] is written in.
-     *
-     * Kana wins over Han whenever any kana is present: Japanese is mostly kanji by character count
-     * but the presence of kana is decisive, and calling a Japanese song "Chinese" sends it to the
-     * pinyin romanizer, which is exactly the "why is this in Chinese" symptom.
-     */
+    // the script most of the text is written in, kana wins over han whenever any kana is there or a japanese song gets called chinese and sent to the pinyin romanizer
     fun dominantScript(text: String): Script {
         val counts = HashMap<Script, Int>()
         var total = 0
@@ -897,14 +850,95 @@ object LyricsUtils {
         return counts.maxByOrNull { it.value }?.key ?: Script.UNKNOWN
     }
 
+    // the script the readings are for: kana settles it; otherwise the commonest script that isn't latin, as long as a tenth of the letters are in it, so a korean song with english verses still reads as korean instead of losing its readings
+    fun romanizableScript(text: String): Script {
+        val counts = HashMap<Script, Int>()
+        var total = 0
+        for (ch in text) {
+            val s = scriptOf(ch) ?: continue
+            counts[s] = (counts[s] ?: 0) + 1
+            total++
+        }
+        if (total == 0) return Script.UNKNOWN
+        if ((counts[Script.KANA] ?: 0) > 0) return Script.KANA
+        val (script, count) = counts.filterKeys { it != Script.LATIN }.maxByOrNull { it.value } ?: return Script.UNKNOWN
+        return if (count * 10 >= total) script else Script.UNKNOWN
+    }
+
+    // the line read out: each run with a reading replaced by it, the rest (latin words, say) kept as it is
+    fun readingLine(text: String, ruby: List<RubyToken>): String = buildString {
+        var at = 0
+        ruby.sortedBy { it.start }.forEach { token ->
+            if (token.start > at) append(text, at, token.start.coerceAtMost(text.length))
+            if (isNotEmpty() && !last().isWhitespace()) append(' ')
+            append(token.text)
+            at = maxOf(at, token.end)
+        }
+        if (at < text.length) append(text, at, text.length)
+    }.trim()
+
+    // the line's timed pieces said in romanisation, so the romanised line can be sung piece by piece like the original; a reading that spans several pieces goes to the first and the rest lengthen it
+    suspend fun romanizedWords(
+        text: String,
+        pieces: List<WordTimestamp>,
+        ruby: List<RubyToken>?,
+        romanizeWord: suspend (String) -> String?,
+    ): List<WordTimestamp>? {
+        if (pieces.isEmpty()) return null
+        val ranges = wordCharRanges(text, pieces)
+        val said = ArrayList<String>(pieces.size)
+        if (ruby != null) {
+            val tokens = ruby.sortedBy { it.start }
+            var next = 0
+            for (range in ranges) {
+                val out = StringBuilder()
+                if (!range.isEmpty()) {
+                    var at = range.first
+                    while (next < tokens.size && tokens[next].start <= range.last) {
+                        val token = tokens[next]
+                        next++
+                        if (token.start < range.first) continue
+                        if (token.start > at) out.append(text, at, token.start)
+                        if (out.isNotEmpty() && !out.last().isWhitespace()) out.append(' ')
+                        out.append(token.text)
+                        at = maxOf(at, token.end)
+                    }
+                    if (at <= range.last) out.append(text, at, (range.last + 1).coerceAtMost(text.length))
+                }
+                said += out.toString().trim()
+            }
+        } else {
+            for (piece in pieces) {
+                val word = piece.text.trim()
+                said += (romanizeWord(word) ?: word).trim()
+            }
+        }
+        // a piece left with nothing to say lengthens the one before it, or waits for the first that says something
+        val out = ArrayList<WordTimestamp>(pieces.size)
+        var pendingStart: Double? = null
+        for (i in pieces.indices) {
+            val piece = pieces[i]
+            val word = said[i]
+            if (word.isEmpty()) {
+                if (out.isNotEmpty()) out[out.lastIndex] = out.last().copy(endTime = maxOf(out.last().endTime, piece.endTime))
+                else if (pendingStart == null) pendingStart = piece.startTime
+                continue
+            }
+            out += WordTimestamp(word, pendingStart ?: piece.startTime, piece.endTime)
+            pendingStart = null
+        }
+        if (out.isEmpty()) return null
+        // a space after every piece but the last, so the pieces add up to the line they make
+        return out.mapIndexed { i, piece -> if (i < out.lastIndex) piece.copy(text = piece.text + " ") else piece }
+    }
+
     /** Whether a payload carries `{agent:…}` voice tags — i.e. can drive left/right duet layout. */
     fun hasVoiceTags(rawLyrics: String): Boolean = rawLyrics.contains("{agent:")
 
-    /**
-     * Whether a payload would actually lay out on both sides: two or more voices among its lead
-     * lines, counting untagged lines as the lead voice. Same rule as the lyrics screen. A provider
-     * that tags every line {agent:v1} has voice tags but nothing to put on the right.
-     */
+    // lines tagged {bg} are the backing vocals the lyrics page draws small under the lead line
+    fun hasBackgroundVocals(rawLyrics: String): Boolean = rawLyrics.contains("{bg}")
+
+    // whether a payload would lay out on both sides, two or more voices among the lead lines with untagged lines counted as lead, same rule as the lyrics screen
     fun hasDistinctVoices(rawLyrics: String): Boolean {
         if (!hasVoiceTags(rawLyrics)) return false
         val lines = try {
@@ -915,14 +949,7 @@ object LyricsUtils {
         return lines.filter { !it.isBackground }.map { it.agent ?: "v1" }.distinct().size > 1
     }
 
-    /**
-     * Character range each timed word occupies inside [text].
-     *
-     * Word timings arrive as bare strings with no offsets, so the position has to be recovered by
-     * walking the line. Mirrors the same walk [com.mochyy.mochymusic.ui.player.LyricsGlowLine] does
-     * to build its karaoke mask, so the romanisation lines up with the sweep rather than drifting
-     * out of step with it. A word that cannot be located yields an empty range and is skipped.
-     */
+    // character range each timed word takes inside the text, found by walking the line the same way the glow line builds its karaoke mask so readings stay in step
     fun wordCharRanges(text: String, words: List<WordTimestamp>): List<IntRange> {
         var searchFrom = 0
         return words.map { word ->
@@ -935,45 +962,30 @@ object LyricsUtils {
         }
     }
 
-    /**
-     * Romanises Japanese [text] **once, with full sentence context**, returning each token's
-     * reading tagged with the character range it came from.
-     *
-     * The context matters: kuromoji picks a kanji's reading from its neighbours, so feeding it one
-     * word at a time gets measurably worse readings than feeding it the line. But rendering wants
-     * per-word readings, so the answer is not "romanise per word" — it is "romanise the line and
-     * keep the offsets", which is what this returns. Callers regroup the tokens onto whatever word
-     * boundaries they care about via [wordCharRanges].
-     */
-    suspend fun romanizeJapaneseAligned(text: String): List<Pair<IntRange, String>> =
+    // romanises japanese text once with the whole sentence for context, since kuromoji picks a kanji's reading from its neighbours, and keeps each token's character range for regrouping
+    // spoken: how the word is said rather than spelled (the particle は as wa, 東京 as toーkyoー), with each long vowel kept as a dash, for the hangul readings
+    suspend fun romanizeJapaneseAligned(text: String, spoken: Boolean = false): List<Pair<IntRange, String>> =
         withContext(Dispatchers.Default) {
             val tokens = kuromojiTokenizer.tokenize(text)
+            fun readingOf(token: com.atilika.kuromoji.ipadic.Token): String {
+                val said = token.pronunciation?.takeIf { spoken && it.isNotEmpty() && it != "*" }
+                    ?: readingOf(token.surface, token.reading)
+                return if (spoken) said.replace('ー', '-') else said
+            }
             tokens.mapIndexed { index, token ->
-                val reading = token.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: token.surface
-                val next = tokens.getOrNull(index + 1)
-                val nextReading = next?.reading?.takeIf { it.isNotEmpty() && it != "*" } ?: next?.surface
+                val reading = readingOf(token)
+                val nextReading = tokens.getOrNull(index + 1)?.let { readingOf(it) }
                 val start = token.position
                 (start until start + token.surface.length) to katakanaToRomaji(reading, nextReading)
             }
         }
 
-    /**
-     * Per-word readings for [text], positioned over the characters they belong to.
-     *
-     * Returns kuromoji's own tokens rather than regrouping them onto the provider's syllable
-     * timings. An earlier version did regroup, and it was wrong twice over: Apple's Japanese
-     * timings are per *syllable* (13-22 per line), and a single kuromoji token spans several of
-     * them — so every syllable in a token got that token's whole reading and the output repeated
-     * itself. Kuromoji's tokens already are the word boundaries a reader wants a reading over.
-     *
-     * Returns null when there is nothing useful to show, so callers can skip the ruby row.
-     */
-    suspend fun rubyFor(text: String, script: Script): List<RubyToken>? = when (script) {
-        Script.KANA -> romanizeJapaneseAligned(text)
+    // per word readings placed over the characters they belong to, using kuromoji's own tokens because regrouping onto apple's syllable timings repeated readings, null when there's nothing to show
+    suspend fun rubyFor(text: String, script: Script, spoken: Boolean = false): List<RubyToken>? = when (script) {
+        Script.KANA -> romanizeJapaneseAligned(text, spoken)
             .mapNotNull { (range, reading) ->
                 val clean = reading.trim()
-                // Latin runs inside Japanese lyrics ("pool", "JANE DOE") are already readable;
-                // a reading over them is noise.
+                // latin runs inside japanese lyrics are already readable so a reading over them is noise
                 if (clean.isEmpty() || range.isEmpty()) return@mapNotNull null
                 val surface = text.substring(range.first, (range.last + 1).coerceAtMost(text.length))
                 if (surface.none { scriptOf(it) == Script.KANA || scriptOf(it) == Script.HAN }) {
@@ -994,12 +1006,7 @@ object LyricsUtils {
         else -> null
     }
 
-    /**
-     * Which language Latin-script lyrics are in, told by how often each language's commonest small
-     * words turn up ("the", "yang", "que"...): script alone can't tell an Indonesian song from its
-     * English translation. An ISO-style code ("en", "id"; "ja-Latn" for romanised Japanese), or
-     * null for another script, too few words, or no clear winner.
-     */
+    // which language latin script lyrics are in, told by how often each language's commonest small words show up, null for another script, too few words or no clear winner
     fun latinLanguage(rawLyrics: String): String? {
         if (lyricsScript(rawLyrics) != Script.LATIN) return null
         val tokens = rawLyrics
@@ -1018,19 +1025,11 @@ object LyricsUtils {
         return best.takeIf { hits * 10 >= tokens.size && hits * 2 >= runnerUp * 3 }
     }
 
-    /**
-     * Timestamps, word timings, voice tags: everything in a payload that isn't the words. Every
-     * closing bracket and brace is escaped: Android's regex engine (ICU) rejects a bare "}" that
-     * desktop Java accepts, and this is compiled when LyricsUtils first loads - a bare one made
-     * every lyrics screen, the player's included, crash on opening.
-     */
+    // everything in a payload that isn't the words, every closing bracket and brace is escaped because android's regex rejects a bare brace and it crashed every lyrics screen on opening
     private val MarkupRegex = Regex("""\[[^\]]*\]|<[^>]*>|\{[^}]*\}""")
     private val NonWordRegex = Regex("""[^\p{L}'’]+""")
 
-    /**
-     * Small words that mark a language, chosen to be told apart: words common to several
-     * languages ("a", "de", "la", "no") are left out, since they would count for all of them.
-     */
+    // small words that mark a language, chosen to be told apart, words shared by several languages are left out since they'd count for all of them
     private val LanguageMarkers: Map<String, Set<String>> = mapOf(
         "en" to setOf(
             "the", "and", "you", "i", "i'm", "my", "it's", "don't", "your", "that", "what", "with",
@@ -1091,6 +1090,12 @@ object LyricsUtils {
             "naega", "neol", "neoreul", "nan", "nae", "neon", "geu", "nal", "naneun", "neoui",
             "uri", "saranghae", "jigeum", "modeun", "ije", "geurae", "eonjena",
         ),
+        "hi-Latn" to setOf(
+            "hai", "hain", "mein", "main", "tera", "teri", "tere", "mera", "meri", "mere",
+            "dil", "pyaar", "pyar", "ishq", "nahi", "nahin", "nhi", "bhi", "toh", "kya",
+            "koi", "hum", "tum", "tujhe", "tujhko", "mujhe", "mujhko", "aur", "tha", "thi",
+            "yeh", "woh", "kaise", "kyun", "kabhi", "apna", "apni", "apne", "saath", "zindagi",
+        ),
     )
 
     /** The script of the lyric text only, with timestamps and markup stripped. */
@@ -1101,97 +1106,88 @@ object LyricsUtils {
         return dominantScript(stripped)
     }
 
-    fun katakanaToRomaji(katakana: String?): String {
-        if (katakana.isNullOrEmpty()) return ""
-
-        val romajiBuilder = StringBuilder(katakana.length)
-        var i = 0
-        val n = katakana.length
-        while (i < n) {
-            var consumed = false
-            if (i + 1 < n) {
-                val twoCharCandidate = katakana.substring(i, i + 2)
-                val mappedTwoChar = KANA_ROMAJI_MAP[twoCharCandidate]
-                if (mappedTwoChar != null) {
-                    romajiBuilder.append(mappedTwoChar)
-                    i += 2
-                    consumed = true
-                }
-            }
-
-            if (!consumed) {
-                val oneCharCandidate = katakana[i].toString()
-                val mappedOneChar = KANA_ROMAJI_MAP[oneCharCandidate]
-                if (mappedOneChar != null) {
-                    romajiBuilder.append(mappedOneChar)
-                } else {
-                    romajiBuilder.append(oneCharCandidate)
-                }
-                i += 1
-            }
-        }
-        return romajiBuilder.toString().lowercase()
-    }
-
     suspend fun romanizeJapanese(text: String): String = withContext(Dispatchers.Default) {
         val tokens = kuromojiTokenizer.tokenize(text)
         val romanizedTokens = tokens.mapIndexed { index, token ->
-            val currentReading = if (token.reading.isNullOrEmpty() || token.reading == "*") {
-                token.surface
-            } else {
-                token.reading
-            }
-            val nextTokenReading = if (index + 1 < tokens.size) {
-                tokens[index + 1].reading?.takeIf { it.isNotEmpty() && it != "*" } ?: tokens[index + 1].surface
-            } else {
-                null
-            }
-            katakanaToRomaji(currentReading, nextTokenReading)
+            val nextTokenReading = tokens.getOrNull(index + 1)?.let { readingOf(it.surface, it.reading) }
+            katakanaToRomaji(readingOf(token.surface, token.reading), nextTokenReading)
         }
         romanizedTokens.joinToString(" ")
     }
 
-    fun katakanaToRomaji(katakana: String?, nextKatakana: String? = null): String {
-        if (katakana.isNullOrEmpty()) return ""
-
-        val romajiBuilder = StringBuilder(katakana.length)
-        var i = 0
-        val n = katakana.length
-        while (i < n) {
-            var consumed = false
-            if (i + 1 < n) {
-                val twoCharCandidate = katakana.substring(i, i + 2)
-                val mappedTwoChar = KANA_ROMAJI_MAP[twoCharCandidate]
-                if (mappedTwoChar != null) {
-                    romajiBuilder.append(mappedTwoChar)
-                    i += 2
-                    consumed = true
-                }
-            }
-
-            if (!consumed && katakana[i] == 'ッ') {
-                val nextCharToDouble = nextKatakana?.getOrNull(0)
-                if (nextCharToDouble != null) {
-                    val nextCharRomaji = KANA_ROMAJI_MAP[nextCharToDouble.toString()]?.getOrNull(0)?.toString()
-                        ?: nextCharToDouble.toString()
-                    romajiBuilder.append(nextCharRomaji.lowercase().trim())
-                }
-                i += 1
-                consumed = true
-            }
-
-            if (!consumed) {
-                val oneCharCandidate = katakana[i].toString()
-                val mappedOneChar = KANA_ROMAJI_MAP[oneCharCandidate]
-                if (mappedOneChar != null) {
-                    romajiBuilder.append(mappedOneChar)
+    // a word the dictionary has no reading for (a name, a rare compound) used to keep its kanji in the romaji, so each kanji is looked up alone instead
+    private fun readingOf(surface: String, reading: String?): String {
+        reading?.takeIf { it.isNotEmpty() && it != "*" }?.let { return it }
+        if (surface.none { scriptOf(it) == Script.HAN }) return surface
+        return buildString {
+            for (ch in surface) {
+                val alone = if (scriptOf(ch) == Script.HAN) {
+                    kuromojiTokenizer.tokenize(ch.toString()).firstOrNull()?.reading?.takeIf { it.isNotEmpty() && it != "*" }
                 } else {
-                    romajiBuilder.append(oneCharCandidate)
+                    null
                 }
-                i += 1
+                append(alone ?: ch)
             }
         }
-        return romajiBuilder.toString().lowercase()
+    }
+
+    // a word's katakana reading in romaji; the next word's reading is only for a small tsu that ends this one
+    fun katakanaToRomaji(kana: String?, nextKana: String? = null): String {
+        if (kana.isNullOrEmpty()) return ""
+        // the table is katakana, and a word without a dictionary reading comes in as hiragana, which went through untouched
+        val katakana = toKatakana(kana)
+        val nextKatakana = nextKana?.let(::toKatakana)
+
+        val romaji = StringBuilder(katakana.length * 2)
+        var i = 0
+        while (i < katakana.length) {
+            val ch = katakana[i]
+            when (ch) {
+                // a small tsu doubles the sound right after it, so ハッピー is happii, not the next word's letter
+                'ッ' -> {
+                    val after = if (i + 1 < katakana.length) katakana.substring(i + 1) else nextKatakana
+                    doubledConsonant(after)?.let { romaji.append(it) }
+                    i++
+                }
+                // a long-vowel mark stretches the vowel before it, so デザート reads dezaato instead of dezato
+                'ー' -> {
+                    romaji.lastOrNull()?.takeIf { it in "aiueo" }?.let { romaji.append(it) }
+                    i++
+                }
+                else -> {
+                    val pair = if (i + 1 < katakana.length) KANA_ROMAJI_MAP[katakana.substring(i, i + 2)] else null
+                    if (pair != null) {
+                        romaji.append(pair)
+                        i += 2
+                    } else {
+                        romaji.append(KANA_ROMAJI_MAP[ch.toString()] ?: ch.toString())
+                        i++
+                    }
+                }
+            }
+        }
+        return romaji.toString().lowercase()
+    }
+
+    // hiragana moved to the katakana block, the two sit 0x60 apart
+    private fun toKatakana(text: String): String {
+        if (text.none { it in '\u3041'..'\u3096' }) return text
+        return buildString(text.length) {
+            for (ch in text) append(if (ch in '\u3041'..'\u3096') ch + 0x60 else ch)
+        }
+    }
+
+    // the consonant a small tsu doubles before kana, or null when there's no consonant to double
+    private fun doubledConsonant(kana: String?): Char? {
+        if (kana.isNullOrEmpty()) return null
+        val sound = (if (kana.length >= 2) KANA_ROMAJI_MAP[kana.substring(0, 2)] else null)
+            ?: KANA_ROMAJI_MAP[kana.substring(0, 1)]
+            ?: return null
+        return when {
+            sound.startsWith("ch") -> 't'
+            sound.first() in "aiueon" -> null
+            else -> sound.first()
+        }
     }
 
     suspend fun romanizeKorean(text: String): String = withContext(Dispatchers.Default) {

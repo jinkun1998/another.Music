@@ -54,9 +54,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.music.innertube.YouTube
-import com.music.innertube.models.SongItem
-import com.music.innertube.pages.SearchSummary
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.module.catalog.SongItem
+import com.mochyy.mochymusic.module.catalog.SearchSummary
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.db.MusicDatabase
 import com.mochyy.mochymusic.db.entities.SearchHistory
@@ -70,7 +70,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.net.URLDecoder
 import javax.inject.Inject
 
 @HiltViewModel
@@ -88,7 +87,8 @@ internal class TvSearchViewModel @Inject constructor(
     private val _searching = MutableStateFlow(false)
     val searching: StateFlow<Boolean> = _searching.asStateFlow()
 
-    val initialQuery: String = savedStateHandle.get<String>("q")?.let { URLDecoder.decode(it, "UTF-8") }.orEmpty()
+    // navigation already decoded it, decoding again turned a typed + into a space
+    val initialQuery: String = savedStateHandle.get<String>("q").orEmpty()
 
     init {
         if (initialQuery.isNotBlank()) search(initialQuery)
@@ -100,7 +100,7 @@ internal class TvSearchViewModel @Inject constructor(
         _searching.value = true
         viewModelScope.launch(Dispatchers.IO) {
             database.query { insert(SearchHistory(query = text)) }
-            _results.value = YouTube.searchSummary(text).getOrNull()?.summaries.orEmpty()
+            _results.value = CatalogBackend.searchSummary(text).getOrNull()?.summaries.orEmpty()
             _searching.value = false
         }
     }

@@ -27,11 +27,7 @@ import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/**
- * Where the player studio is: the player itself, the selector the player shrinks into, the
- * flagship's edit tiles, and the things a tile opens in place (the cover editor, the middle part,
- * the menu the middle part's chevron leads to, and the bottom bar's styles).
- */
+// where the player studio is, the player itself, the selector it shrinks into, the flagship's edit tiles, and the things a tile opens in place
 enum class StudioStage { PLAYER, SELECTOR, EDIT, COVER, MIDDLE, MENU, BAR }
 
 /** the sheets the editor opens over itself */
@@ -45,10 +41,7 @@ private const val HandoffFrames = 3
 /** one smooth, slightly unhurried spring for every move in the studio, so it all flows as one */
 internal val StudioSpring: AnimationSpec<Float> = spring(dampingRatio = 0.88f, stiffness = 210f)
 
-/**
- * A value the studio animates. Drags write it directly (no coroutine, no mutex, so it tracks the
- * finger exactly); letting go settles it with [animateTo]. Writing it cancels any settle.
- */
+// a value the studio animates, drags write it directly with no coroutine so it tracks the finger exactly, letting go settles it and writing it cancels any settle
 @Stable
 class Motion internal constructor(private val scope: CoroutineScope, initial: Float = 0f) {
     private val state = mutableFloatStateOf(initial)
@@ -85,11 +78,7 @@ class Motion internal constructor(private val scope: CoroutineScope, initial: Fl
     }
 }
 
-/**
- * Positions of the flagship's parts, measured where they sit on the player before the studio
- * moves them, relative to the player sheet (so the sheet shrinking into a card doesn't change
- * them). The studio maps these to where each part goes in the editor.
- */
+// positions of the flagship's parts measured where they sit on the player before the studio moves them, relative to the sheet so shrinking into a card doesn't change them
 @Stable
 class StudioAnchors {
     private val pending = HashMap<MutableState<Rect>, LayoutCoordinates>()
@@ -149,10 +138,7 @@ class StudioAnchors {
 fun Modifier.studioAnchor(anchors: StudioAnchors?, slot: (StudioAnchors) -> MutableState<Rect>): Modifier =
     if (anchors == null) this else onGloballyPositioned { anchors.capture(slot(anchors), it) }
 
-/**
- * The studio's state: which stage it's on and every animated value between them. One instance
- * lives with the player for as long as the player does.
- */
+// the studio's state, which stage it's on and every animated value between them, one instance lives with the player for as long as the player does
 @Stable
 class PlayerStudioState internal constructor(
     private val scope: CoroutineScope,
@@ -202,19 +188,12 @@ class PlayerStudioState internal constructor(
 
     /** the selector's position across its columns, in cards */
     val page = Motion(scope)
-    /**
-     * 1 while a newly picked style's card still covers the live player, which is building that
-     * style behind it; it fades to 0 as the player grows back out of the card
-     */
+    // 1 while a newly picked style's card still covers the live player which is building that style behind it, and it fades to 0 as the player grows back out of the card
     val handoff = Motion(scope)
     /** the card that is the live player (the style it's showing) */
     var livePage by mutableIntStateOf(0)
 
-    /**
-     * the cover editor's position among the cover styles, in styles. it moves freely while swiping
-     * (and may cross several); the style under it is applied once it comes to rest, so a new swipe
-     * can always start straight away from wherever it is
-     */
+    // the cover editor's position among the cover styles, it moves freely while swiping and the style under it is applied once it comes to rest so a new swipe can always start straight away
     val coverPage = Motion(scope)
     /** the cover style applied (the live cover); the cover is drawn [coverCommitted] - [coverPage] screens aside */
     var coverCommitted by mutableIntStateOf(0)
@@ -225,10 +204,7 @@ class PlayerStudioState internal constructor(
     val barPage = Motion(scope)
     var barCommitted by mutableIntStateOf(0)
 
-    /**
-     * the player sheet is covered by the editor's still of it (the middle part's camera): it stops
-     * drawing until the camera is back out
-     */
+    // the player sheet is covered by the editor's still of it, so it stops drawing until the camera is back out
     var sheetCovered by mutableStateOf(false)
         internal set
 
@@ -267,20 +243,14 @@ class PlayerStudioState internal constructor(
         handoff.value = 0f
         stage = StudioStage.SELECTOR
         sheet = null
-        // prepare, then animate: the cards are built before the player starts shrinking into its
-        // own, so their first frames aren't the spring's
+        // prepare then animate, the cards are built before the player starts shrinking into its own so their first frames aren't the spring's
         scope.launch {
             repeat(PrepareFrames) { withFrameNanos { } }
             if (stage == StudioStage.SELECTOR) go(StudioStage.SELECTOR)
         }
     }
 
-    /**
-     * Back to the player on card [index] - a tap on a card, Set, or a swipe down. When it's another
-     * style ([restyled]: the player has just been switched to it) the live player moves under that
-     * card, which keeps covering it while the style is built behind it; only then does the player
-     * grow back out, the card fading into it. Nothing heavy happens while anything moves.
-     */
+    // back to the player on a card, from a tap, set or a swipe down, when it's another style the live player moves under that card which keeps covering it while the style is built, and only then does the player grow back out
     fun settleOn(index: Int, restyled: Boolean, velocity: Float = 0f, after: () -> Unit = {}) {
         livePage = index
         if (!restyled) {
@@ -411,6 +381,12 @@ data class PartTransform(val scale: Float = 1f, val dx: Float = 0f, val dy: Floa
 /** the selector card's size against the screen, and where its centre sits */
 internal const val CardScale = 0.72f
 internal const val CardCenterY = 0.465f
+
+// on its side the screen is short: smaller cards a touch lower, so the header above and the dots and buttons under them still fit
+private const val LandscapeCardScale = 0.54f
+private const val LandscapeCardCenterY = 0.485f
+internal fun cardScaleFor(w: Float, h: Float): Float = if (w > h) LandscapeCardScale else CardScale
+internal fun cardCenterYFor(w: Float, h: Float): Float = if (w > h) LandscapeCardCenterY else CardCenterY
 internal val CardCorner: Dp = 34.dp
 internal val CardGap: Dp = 18.dp
 
@@ -419,10 +395,7 @@ internal const val BoxScale = 0.6f
 internal const val BoxCenterY = 0.43f
 internal val BoxCorner: Dp = 30.dp
 
-/**
- * Where the editor's tiles are: around the flagship's parts, right where they sit on the player.
- * Nothing moves or shrinks to make room - the tiles are drawn around the parts as they are.
- */
+// where the editor's tiles are, around the flagship's parts right where they sit on the player, nothing moves or shrinks to make room
 class TileLayout(
     val coverTile: Rect,
     val middleTile: Rect,
@@ -449,6 +422,57 @@ fun tileLayout(
     val margin = TileMargin.toPx()
     val pad = TilePadding.toPx()
     val gap = 8.dp.toPx()
+    val landscape = width > height
+    if (landscape) {
+        val cover = anchors.cover.value.takeIf { it.width > 0f }
+            ?: Rect(margin, height * 0.14f, width * 0.42f, height * 0.86f)
+        val middle = anchors.middle.takeIf { it.width > 0f }
+            ?: Rect(width * 0.48f, height * 0.2f, width * 0.9f, height * 0.52f)
+        val transport = anchors.transport.value.takeIf { it.width > 0f }
+            ?: Rect(width * 0.48f, height * 0.56f, width * 0.9f, height * 0.76f)
+        val bar = anchors.bar(barStyle).value.takeIf { it.width > 0f }
+
+        val coverTile = if (fullCover) {
+            Rect(0f, margin, cover.right.coerceAtMost(width * 0.5f), height - margin)
+        } else {
+            Rect(
+                (cover.left - pad).coerceAtLeast(margin),
+                (cover.top - pad).coerceAtLeast(margin),
+                cover.right + pad,
+                (cover.bottom + pad).coerceAtMost(height - margin),
+            )
+        }
+        // confine right-side tiles cleanly to the controls column so they never overlap the cover or edge buttons
+        val rightLeft = maxOf(coverTile.right + gap, minOf(middle.left, transport.left) - pad)
+        val rightRight = maxOf(
+            rightLeft + 80.dp.toPx(),
+            minOf(width - margin, maxOf(middle.right, transport.right, bar?.right ?: 0f) + pad),
+        )
+        var middleTile = Rect(rightLeft, (middle.top - pad).coerceAtLeast(margin), rightRight, middle.bottom + pad)
+        var controlsTile = Rect(rightLeft, transport.top - pad, rightRight, transport.bottom + pad)
+        var barTile = bar?.let {
+            val bottom = if (barStyle == PlayerBottomBarStyle.STACK) height + TileCorner.toPx() * 2f else (it.bottom + pad).coerceAtMost(height - margin)
+            Rect(rightLeft, it.top - pad, rightRight, bottom)
+        }
+        if (middleTile.bottom + gap > controlsTile.top) {
+            val split = (middle.bottom + transport.top) / 2f
+            middleTile = middleTile.copy(bottom = split - gap / 2f)
+            controlsTile = controlsTile.copy(top = split + gap / 2f)
+        }
+        if (bar != null && barTile != null && controlsTile.bottom + gap > barTile.top) {
+            val split = (transport.bottom + bar.top) / 2f
+            controlsTile = controlsTile.copy(bottom = split - gap / 2f)
+            barTile = barTile.copy(top = split + gap / 2f)
+        }
+        return@with TileLayout(
+            coverTile = coverTile,
+            middleTile = middleTile,
+            controlsTile = controlsTile,
+            barTile = barTile,
+            fullCover = fullCover,
+        )
+    }
+
     val cover = anchors.cover.value.takeIf { it.width > 0f } ?: Rect(margin, height * 0.1f, width - margin, height * 0.5f)
     val middle = anchors.middle.takeIf { it.width > 0f } ?: Rect(0f, height * 0.62f, width, height * 0.74f)
     val transport = anchors.transport.value.takeIf { it.width > 0f } ?: Rect(0f, height * 0.78f, width, height * 0.86f)

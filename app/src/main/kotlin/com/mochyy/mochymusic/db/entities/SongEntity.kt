@@ -5,7 +5,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import com.music.innertube.YouTube
+import com.mochyy.mochymusic.backend.CatalogBackend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,22 +56,21 @@ data class SongEntity(
     // in the library only because it was liked, so its album stays out of Albums unless the old way is on
     @ColumnInfo(defaultValue = "0")
     val addedByLike: Boolean = false,
+    // a local file's genre tag, "" once read from a file that has none, null until it's been read
+    val genre: String? = null,
 ) {
     fun localToggleLike() = copy(
         liked = !liked,
         likedDate = if (!liked) LocalDateTime.now() else null,
     )
 
+    // pure local state update, callers sync to youtube throught the like song helper so retries, offline queueing, the likes memory and import exclusion rules stay consistent with no double firing
     fun toggleLike() = copy(
         liked = !liked,
         likedDate = if (!liked) LocalDateTime.now() else null,
         inLibrary = if (!liked) inLibrary ?: LocalDateTime.now() else inLibrary,
         addedByLike = if (!liked && inLibrary == null) true else addedByLike,
-    ).also {
-        CoroutineScope(Dispatchers.IO).launch {
-            YouTube.likeVideo(id, !liked)
-        }
-    }
+    )
 
     // byLike is for the youtube sync, where a liked song lands in the library on its own
     fun toggleLibrary(syncToYouTube: Boolean = true, byLike: Boolean = false) = copy(
@@ -84,7 +83,7 @@ data class SongEntity(
             CoroutineScope(Dispatchers.IO).launch {
 
                 val addToLibrary = inLibrary == null
-                YouTube.toggleSongLibrary(id, addToLibrary)
+                CatalogBackend.toggleSongLibrary(id, addToLibrary)
             }
         }
     }

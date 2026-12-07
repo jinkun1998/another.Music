@@ -39,8 +39,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +91,8 @@ internal fun TvNowPlayingPill(
     player: PlayerConnection,
     onOpenPlayer: () -> Unit,
     modifier: Modifier = Modifier,
+    // the full player grows out of exactly this spot, so it needs the pill's own rect while it's sitting still
+    onPlaced: (Rect) -> Unit = {},
 ) {
     val metadata by player.mediaMetadata.collectAsState()
     val isPlaying by player.isPlaying.collectAsState()
@@ -107,6 +112,7 @@ internal fun TvNowPlayingPill(
                 .clip(CircleShape)
                 .background(TvColors.Pill)
                 .border(1.dp, TvColors.PillEdge, CircleShape)
+                .onGloballyPositioned { onPlaced(it.boundsInRoot()) }
                 .onFocusChanged { focusedInside = it.hasFocus }
                 .focusGroup()
                 .padding(horizontal = 8.dp, vertical = 5.dp),
@@ -160,9 +166,9 @@ internal fun TvNowPlayingPill(
     }
 }
 
-// the four places, down the right edge like the concept
+// the places down the right edge; playlists live in the library
 internal enum class TvTab(val route: String, val icon: Any, val label: Int) {
-    Home(TvRoutes.Home, R.raw.home, R.string.home),
+    Home(TvRoutes.Home, R.drawable.nav_mochy_outline, R.string.home),
     Search(TvRoutes.Search, R.raw.search, R.string.search),
     Library(TvRoutes.Library, R.raw.lib, R.string.your_library),
     Mochy(TvRoutes.Mochy, R.drawable.nav_mochy_outline, R.string.tv_mochy),
@@ -219,7 +225,8 @@ internal fun tabOf(route: String?): TvTab? = when {
     route == null -> null
     route.startsWith(TvRoutes.Home) || route.startsWith(TvRoutes.Recap) -> TvTab.Home
     route.startsWith(TvRoutes.Search) || route.startsWith(TvRoutes.Browse) -> TvTab.Search
-    route.startsWith(TvRoutes.Library) || route.startsWith(TvRoutes.Songs) || route.startsWith("local_playlist") -> TvTab.Library
+    route.startsWith(TvRoutes.Library) || route.startsWith(TvRoutes.Songs) || route.startsWith(TvRoutes.Grid) ||
+        route.startsWith("local_playlist") || route.startsWith("online_playlist") -> TvTab.Library
     route.startsWith(TvRoutes.Mochy) || route.startsWith(TvRoutes.Phone) -> TvTab.Mochy
     else -> null
 }

@@ -1,9 +1,4 @@
-// StatsCharts.kt
-//
-// The Stats page's charts, drawn on Canvas: a line (listening over days, months or hours), weekday
-// bars, the genre donut and a ranked list. One series each, so no legend boxes - the card title
-// names it. Marks stay thin, the grid recedes, text keeps text colours, and the one accent colour
-// marks the peak. Press and drag to read any point.
+// the stats page's charts drawn on canvas, a line for listening over days, months or hours, weekday bars, the genre donut and a ranked list, one series each so no legend boxes and the card title names it, marks stay thin, the grid recedes, text keeps text colours and the one accent colour marks the peak, press and drag to read any point
 
 package com.mochyy.mochymusic.ui.screens.recap
 
@@ -78,8 +73,15 @@ private val TooltipBg = Color(0xFF2C2C2C)
 internal val GenreColors = listOf(Color(0xFF3987E5), Color(0xFFD95926), Color(0xFF199E70), Color(0xFFC98500), Color(0xFFD55181))
 internal val GenreOther = Color(0xFF5A5A5A)
 
-private val AxisStyle = TextStyle(fontFamily = InterFontFamily, fontSize = 11.sp, color = StatsInkMuted)
-private val TipStyle = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = StatsInk)
+private val AxisStyleCache = com.mochyy.mochymusic.ui.theme.globalTextStyle(
+    TextStyle(fontSize = 11.sp, color = StatsInkMuted),
+)
+private val AxisStyle: TextStyle get() = AxisStyleCache.current()
+
+private val TipStyleCache = com.mochyy.mochymusic.ui.theme.globalTextStyle(
+    TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = StatsInk),
+)
+private val TipStyle: TextStyle get() = TipStyleCache.current()
 
 /** "3h 05m" for a tooltip, "45m" when under an hour. */
 internal fun shortDuration(ms: Long): String {
@@ -95,10 +97,7 @@ private fun rememberGrowIn(key: Any?): Animatable<Float, *> {
     return a
 }
 
-/**
- * Listening over time as a line with a soft area under it. [labelAt] names the ticks it returns
- * non-null for; [nameOf] titles a point in the scrub tooltip.
- */
+// listening over time as a line with a soft area under it, label at names the ticks it returns non null for and name of titles a point in the scrub tooltip
 @Composable
 internal fun ListeningLine(
     values: List<Long>,
@@ -276,16 +275,17 @@ internal fun RankList(
                     Spacer(Modifier.width(12.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    // two lines each, so long titles and artist lists read in full instead of stopping at one
                     Text(
                         row.title,
                         style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = StatsInk),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         row.detail,
                         style = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, color = StatsInkMuted),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(6.dp))

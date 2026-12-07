@@ -1,8 +1,4 @@
-// LibraryManageSheets.kt
-//
-// "Manage imports", "Manage local" and "Manage cache": big tiles for the main actions and a row per
-// other action, as in the mocks. Anything that takes music out of the library asks once more on a
-// sheet pushed over this one.
+// manage imports, manage local and manage cache, big tiles for the main actions and a row per other action as in the mocks, and anything that takes music out of the library asks once more on a sheet pushed over this one
 
 package com.mochyy.mochymusic.ui.screens.library
 
@@ -18,13 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,12 +36,10 @@ import com.mochyy.mochymusic.ui.component.SheetIcon
 import com.mochyy.mochymusic.ui.component.SheetPillButton
 import com.mochyy.mochymusic.ui.player.menu.MenuRowSurface
 import com.mochyy.mochymusic.ui.screens.search.SearchColors
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.viewmodels.LibraryImportViewModel
 
-/**
- * [sources] are the services that have brought music in, one "Delete ... imports" row each.
- * [onResyncAll] checks every imported playlist for new songs: a long tile under the two others.
- */
+// the sources are the services that have brought music in with one delete imports row each, and resync all checks every imported playlist for new songs as a long tile under the two others
 fun PopupSheetState.showManageImportsSheet(
     sources: List<ImportSource>,
     viewModel: LibraryImportViewModel,
@@ -57,36 +52,38 @@ fun PopupSheetState.showManageImportsSheet(
             sheet?.dismiss()
         }
     sheet = showWithHandle {
+        val context = LocalContext.current
         ManageLayout(
-            ManageAction(R.drawable.delete, "Delete all imports") {
+            ManageAction(R.drawable.delete, stringResource(R.string.lib_manage_delete_all_imports)) {
                 confirmThen(
-                    title = "Delete all imports?",
-                    message = "Every song, like and playlist you imported leaves your library. Songs that were " +
-                        "already in it stay, and so does music YouTube sync keeps up to date.",
-                    action = "Delete all imports",
+                    title = context.getString(R.string.lib_manage_delete_all_imports_title),
+                    message = context.getString(R.string.lib_manage_delete_all_imports_msg),
+                    action = context.getString(R.string.lib_manage_delete_all_imports),
                     run = viewModel::deleteAllImports,
                 )
             },
-            ManageAction(R.drawable.undo, "Undo import session") {
+            ManageAction(R.drawable.undo, stringResource(R.string.lib_manage_undo_session)) {
                 confirmThen(
-                    title = "Undo your last import?",
-                    message = "The songs, likes and playlists your last import brought in leave your library. " +
-                        "Anything that was there before stays.",
-                    action = "Undo import",
+                    title = context.getString(R.string.lib_manage_undo_last_title),
+                    message = context.getString(R.string.lib_manage_undo_last_msg),
+                    action = context.getString(R.string.lib_manage_undo_import),
                     run = viewModel::undoLatestImport,
                 )
             },
-            wide = ManageAction(R.drawable.sync, "Re-sync all") {
+            wide = ManageAction(R.drawable.sync, stringResource(R.string.lib_manage_resync_all)) {
                 sheet?.dismiss()
                 onResyncAll()
             },
             rows = sources.map { source ->
-                ManageAction(R.drawable.delete, "Delete ${source.label} imports") {
+                ManageAction(R.drawable.delete, stringResource(R.string.lib_manage_delete_source, source.label)) {
                     confirmThen(
-                        title = "Delete ${source.label} imports?",
-                        message = "Everything you imported from ${source.label} leaves your library, playlists included." +
-                            if (source == ImportSource.YOUTUBE_MUSIC) " Music YouTube sync keeps up to date stays." else "",
-                        action = "Delete",
+                        title = context.getString(R.string.lib_manage_delete_source_title, source.label),
+                        message = context.getString(
+                            if (source == ImportSource.YOUTUBE_MUSIC) R.string.lib_manage_delete_source_msg_youtube
+                            else R.string.lib_manage_delete_source_msg,
+                            source.label,
+                        ),
+                        action = context.getString(R.string.lib_manage_delete),
                         run = { viewModel.deleteImportsFrom(source) },
                     )
                 }
@@ -95,10 +92,7 @@ fun PopupSheetState.showManageImportsSheet(
     }
 }
 
-/**
- * [onRescan], [onAddFolder] and [onRemoveFromList] open their own sheets or pickers, so this one
- * closes first. Re-scan also brings back missing covers and reads the picked folders again.
- */
+// rescan, add folder and remove from list open their own sheets or pickers so this one closes first, and re-scan also brings back missing covers and reads the picked folders again
 fun PopupSheetState.showManageLocalSheet(
     viewModel: LibraryImportViewModel,
     onRescan: () -> Unit,
@@ -107,25 +101,26 @@ fun PopupSheetState.showManageLocalSheet(
 ) {
     var sheet: PopupSheetHandle? = null
     sheet = showWithHandle {
+        val context = LocalContext.current
         ManageLayout(
-            ManageAction(R.drawable.refresh, "Re-scan local") {
+            ManageAction(R.drawable.refresh, stringResource(R.string.lib_manage_rescan_local)) {
                 sheet?.dismiss()
                 onRescan()
             },
-            ManageAction(R.drawable.delete, "Delete from list") {
+            ManageAction(R.drawable.delete, stringResource(R.string.lib_manage_delete_from_list)) {
                 sheet?.dismiss()
                 onRemoveFromList()
             },
-            wide = ManageAction(R.drawable.library_add, "Add a music folder") {
+            wide = ManageAction(R.drawable.library_add, stringResource(R.string.lib_manage_add_folder)) {
                 sheet?.dismiss()
                 onAddFolder()
             },
             rows = listOf(
-                ManageAction(R.drawable.undo, "Undo import session") {
+                ManageAction(R.drawable.undo, stringResource(R.string.lib_manage_undo_session)) {
                     showConfirm(
-                        title = "Undo your last local import?",
-                        message = "The songs it added leave your library. The files stay on your phone.",
-                        action = "Undo import",
+                        title = context.getString(R.string.lib_manage_undo_local_title),
+                        message = context.getString(R.string.lib_manage_undo_local_msg),
+                        action = context.getString(R.string.lib_manage_undo_import),
                     ) {
                         viewModel.undoLatestLocalImport()
                         sheet?.dismiss()
@@ -136,10 +131,7 @@ fun PopupSheetState.showManageLocalSheet(
     }
 }
 
-/**
- * [cachedSongs] are the songs "Remove songs" lists. Clearing goes further and also drops songs that
- * only got partly cached; downloads are kept apart and never touched.
- */
+// the cached songs are the ones remove songs lists, clearing goes further and also drops songs that only got partly cached, downloads are kept apart and never touched
 fun PopupSheetState.showManageCachedSheet(
     cachedSongs: List<Song>,
     onClearCache: () -> Unit,
@@ -147,19 +139,19 @@ fun PopupSheetState.showManageCachedSheet(
 ) {
     var sheet: PopupSheetHandle? = null
     sheet = showWithHandle {
+        val context = LocalContext.current
         ManageLayout(
-            ManageAction(R.drawable.clear_all, "Clear cache") {
+            ManageAction(R.drawable.clear_all, stringResource(R.string.lib_manage_clear_cache)) {
                 showConfirm(
-                    title = "Clear your cache?",
-                    message = "Every cached song is deleted from this phone and streams again the next time " +
-                        "you play it. Your library and your downloads stay as they are.",
-                    action = "Clear cache",
+                    title = context.getString(R.string.lib_manage_clear_cache_title),
+                    message = context.getString(R.string.lib_manage_clear_cache_msg),
+                    action = context.getString(R.string.lib_manage_clear_cache),
                 ) {
                     onClearCache()
                     sheet?.dismiss()
                 }
             },
-            ManageAction(R.drawable.delete, "Remove songs") {
+            ManageAction(R.drawable.delete, stringResource(R.string.lib_manage_remove_songs)) {
                 sheet?.dismiss()
                 showRemoveCachedSheet(cachedSongs, onRemove)
             },

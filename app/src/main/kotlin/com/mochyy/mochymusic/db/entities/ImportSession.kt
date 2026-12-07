@@ -6,12 +6,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.time.LocalDateTime
 
-/**
- * One run of an import: everything brought in from one service (or from the phone's storage) in
- * one go. Kept so "Undo import session" can take exactly that run back out, and nothing else.
- *
- * [source] is an `ImportSource.key`, or [DEVICE_SOURCE] for files imported from the phone.
- */
+// one run of an import, everything brought in from one service or from the phone's storage in one go, kept so undo import session can take exactly that run back out and nothing else, the source is an import source key or the device source for files imported from the phone
 @Immutable
 @Entity(tableName = "import_session")
 data class ImportSession(
@@ -25,10 +20,7 @@ data class ImportSession(
     }
 }
 
-/**
- * What one session did to one song. Undoing the session only reverses what it changed itself: a
- * song that was already in the library, or already liked, before the import stays that way.
- */
+// what one session did to one song, undoing the session only reverses what it changed itself so a song that was already in the library or already liked before the import stays that way
 @Immutable
 @Entity(
     tableName = "import_session_song",
@@ -44,14 +36,13 @@ data class ImportSessionSong(
     val liked: Boolean,
 )
 
-/**
- * A playlist that came from a service, so the Library can count "Spotify playlists" and deleting
- * Spotify's imports can take its playlists with it. [sessionId] is null for a playlist that YouTube
- * sync brought in: it follows the account, so no import session owns it.
- *
- * [remoteId] and [remoteUrl] say where it lives on the service, so Re-sync can read it again.
- * Imports from before version 41 have neither; Re-sync then looks the playlist up by its name.
- */
+// a song an import liked, with the newest import that did it, so a lost like can come back near where it was
+data class ImportedLike(
+    val songId: String,
+    val importedAt: LocalDateTime,
+)
+
+// a playlist that came from a service so the library can count its playlists and deleting that service's imports can take them with it, the session id is null for a playlist youtube sync brought in since it follows the account, and the remote id and url say where it lives so re-sync can read it again, imports from before version 41 have neither so re-sync looks it up by name
 @Immutable
 @Entity(
     tableName = "imported_playlist",
@@ -67,13 +58,14 @@ data class ImportedPlaylist(
     /** The share link it was read from, when it came in by link. */
     val remoteUrl: String? = null,
     val lastSyncedAt: LocalDateTime? = null,
+    /** who made it on the service, so its page can credit them; imports from before version 45 have none */
+    val authorName: String? = null,
+    val authorAvatarUrl: String? = null,
+    /** the author's page on the service */
+    val authorUrl: String? = null,
 )
 
-/**
- * A song the service's playlist already had the last time it was read (see `trackKey`). Re-sync
- * only adds what isn't listed here, so songs the user took out of the local copy stay out, and
- * songs already matched aren't searched for again.
- */
+// a song the service's playlist already had the last time it was read, re-sync only adds what isn't listed here so songs the user took out of the local copy stay out and songs already matched aren't searched for again
 @Immutable
 @Entity(
     tableName = "imported_playlist_track",

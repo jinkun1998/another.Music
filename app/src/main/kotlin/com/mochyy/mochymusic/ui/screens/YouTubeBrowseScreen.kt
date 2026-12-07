@@ -24,10 +24,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.music.innertube.models.AlbumItem
-import com.music.innertube.models.ArtistItem
-import com.music.innertube.models.PlaylistItem
-import com.music.innertube.models.SongItem
+import com.mochyy.mochymusic.module.catalog.AlbumItem
+import com.mochyy.mochymusic.module.catalog.ArtistItem
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
+import com.mochyy.mochymusic.module.catalog.SongItem
 import com.mochyy.mochymusic.LocalPlayerAwareWindowInsets
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
@@ -87,14 +87,15 @@ fun YouTubeBrowseScreen(
             key = { it.id },
             contentType = { it::class }
         ) { item ->
+            val active = when (item) {
+                is SongItem -> mediaMetadata?.id == item.id
+                is AlbumItem -> mediaMetadata?.album?.id == item.id
+                else -> false
+            }
             YouTubeGridItem(
                 item = item,
-                isActive = when (item) {
-                    is SongItem -> mediaMetadata?.id == item.id
-                    is AlbumItem -> mediaMetadata?.album?.id == item.id
-                    else -> false
-                },
-                isPlaying = isPlaying,
+                isActive = active,
+                isPlaying = active && isPlaying,
                 fillMaxWidth = true,
                 coroutineScope = coroutineScope,
                 modifier = Modifier
@@ -154,6 +155,7 @@ fun YouTubeBrowseScreen(
         }
     }
 
+    if (!com.mochyy.mochymusic.ui.theme.LookTheme.hideTopBar) {
     TopAppBar(
         title = { Text(browseResult?.title.orEmpty()) },
         navigationIcon = {
@@ -168,4 +170,5 @@ fun YouTubeBrowseScreen(
             }
         }
     )
+    }
 }

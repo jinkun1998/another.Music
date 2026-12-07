@@ -24,10 +24,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import com.mochyy.mochymusic.R
+import com.mochyy.mochymusic.ui.component.damageBoundary
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -73,6 +74,8 @@ import com.mochyy.mochymusic.ui.screens.audiolab.rememberLabTime
 import com.mochyy.mochymusic.ui.screens.audiolab.rememberOnScreen
 import com.mochyy.mochymusic.ui.screens.audiolab.rememberPicturesHeld
 import com.mochyy.mochymusic.ui.screens.audiolab.trackOnScreen
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.utils.AppMotion
 import com.mochyy.mochymusic.utils.rememberPreference
 import kotlinx.coroutines.delay
@@ -272,6 +275,9 @@ internal fun LyricsStylePreview(style: LyricsMotionStyle) {
         derivedStateOf { PreviewLyrics.indexOfLast { it.first.time <= position() }.coerceAtLeast(0) }
     }
     val (highBloom) = rememberPreference(LyricsHighBloomKey, defaultValue = true)
+    // with translation on, the first line shows one under it, so the card shows how a translated line sits
+    val (translate) = rememberPreference(com.mochyy.mochymusic.constants.TranslateLyricsKey, defaultValue = false)
+    val sampleTranslation = stringResource(R.string.customise_lyrics_preview_translation)
     val heights = remember { mutableStateListOf(0, 0, 0) }
     val scroll by animateFloatAsState(
         targetValue = heights.take(current).sum().toFloat(),
@@ -279,7 +285,7 @@ internal fun LyricsStylePreview(style: LyricsMotionStyle) {
         label = "lyricsPreviewScroll",
     )
 
-    Box(Modifier.fillMaxSize().trackOnScreen(onScreen)) {
+    Box(Modifier.fillMaxSize().trackOnScreen(onScreen).damageBoundary()) {
         Box(
             Modifier
                 .wrapContentSize(Alignment.TopStart, unbounded = true)
@@ -312,6 +318,7 @@ internal fun LyricsStylePreview(style: LyricsMotionStyle) {
                             highBloom = highBloom,
                             alignment = alignment,
                             motionStyle = style,
+                            translation = if (translate && index == 0) sampleTranslation else null,
                             modifier = Modifier.onSizeChanged { heights[index] = it.height },
                         )
                     }

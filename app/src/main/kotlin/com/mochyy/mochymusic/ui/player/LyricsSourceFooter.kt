@@ -35,10 +35,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -55,40 +57,53 @@ private val LabelColor = Color.White.copy(alpha = 0.55f)
 private val ValueColor = Color.White.copy(alpha = 0.38f)
 private val StarColor = Color(0xFFFFD60A)
 
-private val FooterTextStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontSize = 17.sp,
-    letterSpacing = (-0.01).em,
-    color = ValueColor,
+private val FooterTextStyleCache = com.mochyy.mochymusic.ui.theme.globalTextStyle(
+    TextStyle(fontSize = 17.sp, letterSpacing = (-0.01).em, color = ValueColor),
 )
+private val FooterTextStyle: TextStyle get() = FooterTextStyleCache.current()
 
-private val ButtonTextStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.SemiBold,
-    fontSize = 13.sp,
+private val ButtonTextStyleCache = com.mochyy.mochymusic.ui.theme.globalTextStyle(
+    TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 13.sp),
 )
+private val ButtonTextStyle: TextStyle get() = ButtonTextStyleCache.current()
 
-/**
- * The end of the lyrics page: where these lyrics came from, a button to pick another source and,
- * when the source is open source, a button that opens its project on GitHub to star it.
- */
+// the end of the lyrics page, where these lyrics came from, a button to pick another source and wehn the source is open source a button that opens its project on github to star it
 @Composable
 internal fun LyricsSourceFooter(
     provider: String,
     onSwitchSource: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    rawLyrics: String? = null,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val project = remember(provider) { LyricsProviderRegistry.getProject(provider) }
+    val website = remember(provider) { LyricsProviderRegistry.getWebsite(provider) }
+    // some community lyrics providers include a header credit line for song and submitter links
+    val unisonCredit = remember(provider, rawLyrics) {
+        if (provider == "Unison") parseLyricsCredit(rawLyrics) else null
+    }
+    val sourceUrl = unisonCredit?.songUrl ?: website
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            LabeledText(label = "Source", value = sourceName(provider))
+            LabeledText(
+                label = stringResource(R.string.pc_lyrics_source),
+                value = sourceName(provider),
+                onValueClick = sourceUrl?.let { url -> { uriHandler.safeOpenUri(context, url) } },
+            )
             if (onSwitchSource != null) {
                 Spacer(modifier = Modifier.width(10.dp))
                 SwitchSourceButton(onClick = onSwitchSource)
             }
+        }
+        val submitterName = unisonCredit?.submitterName
+        if (submitterName != null) {
+            LabeledText(
+                label = stringResource(R.string.pc_lyrics_submitted_by),
+                value = submitterName,
+                onValueClick = unisonCredit.submitterUrl?.let { url -> { uriHandler.safeOpenUri(context, url) } },
+            )
         }
         if (project != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -97,25 +112,66 @@ internal fun LyricsSourceFooter(
                 StarOnGitHubButton(onClick = { uriHandler.safeOpenUri(context, project.repoUrl) })
             }
         }
+        ReadingCredit(rawLyrics)
+    }
+}
+
+// which library the readings over the lines came from, and that they're machine made, only while readings are showing
+@Composable
+private fun ReadingCredit(rawLyrics: String?) {
+    val switch = remember(rawLyrics) {
+        rawLyrics?.let { romanizeSwitchFor(com.mochyy.mochymusic.lyrics.LyricsUtils.parseLyricsCached(it)) }
+    }
+    val (on) = com.mochyy.mochymusic.utils.rememberPreference(switch ?: com.mochyy.mochymusic.constants.LyricsRomanizeJapaneseKey, defaultValue = true)
+    val (script) = com.mochyy.mochymusic.utils.rememberPreference(
+        com.mochyy.mochymusic.constants.LyricsReadingScriptKey,
+        defaultValue = com.mochyy.mochymusic.constants.defaultReadingScript(),
+    )
+    if (switch == null || !on) return
+    val library = when (switch) {
+        com.mochyy.mochymusic.constants.LyricsRomanizeJapaneseKey -> "Kuromoji"
+        com.mochyy.mochymusic.constants.LyricsRomanizeChineseKey -> "TinyPinyin"
+        else -> "Mochy"
+    }
+    // only japanese and chinese turn into hangul, the rest stay in latin letters
+    val inHangul = script == "hangul" && library != "Mochy"
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LabeledText(
+            label = stringResource(R.string.pc_lyrics_reading_source),
+            value = if (inHangul) stringResource(R.string.pc_lyrics_reading_in_hangul, library) else library,
+        )
+        Text(
+            text = stringResource(R.string.pc_lyrics_reading_note),
+            style = FooterTextStyle.copy(fontSize = 13.sp, lineHeight = 18.sp),
+        )
     }
 }
 
 /** The name to show for a saved provider, including the two that aren't online sources. */
+@Composable
 private fun sourceName(provider: String): String = when (provider) {
-    EmbeddedLyrics.Provider -> "Song file"
-    LyricsMenuViewModel.USER_EDITED -> "Your edit"
+    EmbeddedLyrics.Provider -> stringResource(R.string.pc_lyrics_song_file)
+    LyricsMenuViewModel.USER_EDITED -> stringResource(R.string.pc_lyrics_your_edit)
     else -> LyricsProviderRegistry.getDisplayName(provider)
 }
 
 @Composable
-private fun LabeledText(label: String, value: String?) {
+private fun LabeledText(label: String, value: String?, onValueClick: (() -> Unit)? = null) {
     Text(
         text = buildAnnotatedString {
             withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = LabelColor)) { append(label) }
-            if (value != null) append(" $value")
+            if (value == null) return@buildAnnotatedString
+            append(" ")
+            // an underline tells people the source name opens its website
+            if (onValueClick != null) {
+                withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(value) }
+            } else {
+                append(value)
+            }
         },
         style = FooterTextStyle,
         maxLines = 1,
+        modifier = if (onValueClick != null) Modifier.clickable(onClick = onValueClick) else Modifier,
     )
 }
 
@@ -127,7 +183,7 @@ private fun SwitchSourceButton(onClick: () -> Unit) {
         background = Color.White.copy(alpha = 0.08f),
     ) {
         FooterIcon(Icons.Rounded.SwapVert, tint = LabelColor)
-        Text(text = "Switch", style = ButtonTextStyle.copy(color = LabelColor))
+        Text(text = stringResource(R.string.pc_lyrics_switch), style = ButtonTextStyle.copy(color = LabelColor))
     }
 }
 
@@ -145,7 +201,7 @@ private fun StarOnGitHubButton(onClick: () -> Unit) {
             tint = Color.White.copy(alpha = 0.85f),
             modifier = Modifier.size(15.dp),
         )
-        Text(text = "Star on GitHub", style = ButtonTextStyle.copy(color = Color.White.copy(alpha = 0.85f)))
+        Text(text = stringResource(R.string.pc_star_github), style = ButtonTextStyle.copy(color = Color.White.copy(alpha = 0.85f)))
         FooterIcon(Icons.Rounded.Star, tint = StarColor)
     }
 }
@@ -185,4 +241,23 @@ private fun FooterButton(
 @Composable
 private fun FooterIcon(icon: ImageVector, tint: Color) {
     Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+}
+
+internal data class LyricsCredit(val songUrl: String?, val submitterName: String?, val submitterUrl: String?)
+
+internal fun parseLyricsCredit(raw: String?): LyricsCredit? {
+    if (raw.isNullOrBlank()) return null
+    val line = raw.lineSequence().firstOrNull { it.trim().startsWith("[unison:") }?.trim() ?: return null
+    val inner = line.removePrefix("[unison:").removeSuffix("]")
+    val parts = inner.split("|", limit = 3)
+    if (parts.size != 3) return null
+    val videoId = parts[0].trim().takeIf { it.isNotEmpty() }
+    val keyId = parts[1].trim().takeIf { it.isNotEmpty() }
+    val displayName = parts[2].trim().takeIf { it.isNotEmpty() }
+    if (videoId == null && displayName == null) return null
+    return LyricsCredit(
+        songUrl = videoId?.let { "https://unison.betterlyrics.org/song/$it" } ?: "https://unison.betterlyrics.org",
+        submitterName = displayName,
+        submitterUrl = keyId?.let { "https://unison.betterlyrics.org/curator/$it" },
+    )
 }

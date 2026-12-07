@@ -32,6 +32,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.res.stringResource
+import com.mochyy.mochymusic.R
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,7 +86,7 @@ fun AlternatePlayerStyle(
         PlayerStyle.BEDSIDE -> com.mochyy.mochymusic.ui.player.bedside.BedsidePlayerStyle(actions, modifier, preview)
         PlayerStyle.BEDSIDE_TILES -> com.mochyy.mochymusic.ui.player.bedside.BedsideTilesStyle(actions, modifier, preview)
         PlayerStyle.MODULE -> ModulePlayerStyle(actions, modifier, preview)
-        PlayerStyle.FLAGSHIP, PlayerStyle.CLASSIC, PlayerStyle.TURNTABLE -> Unit
+        PlayerStyle.FLAGSHIP, PlayerStyle.TURNTABLE -> Unit
     }
 }
 
@@ -98,9 +100,7 @@ internal fun rememberStyleTrack(): StyleTrack {
     return remember(track) { StyleTrack(track.title, track.artist, track.album, track.thumbnailUrl) }
 }
 
-/**
- * The player's row of songs on the live player; a selector card shows the playing song, still.
- */
+// the player's row of songs on the live player, a selector card shows the playing song still
 @Composable
 internal fun rememberStyleCarousel(preview: Boolean): com.mochyy.mochymusic.ui.player.SongCarousel? =
     if (preview) null else com.mochyy.mochymusic.ui.player.LocalSongCarousel.current
@@ -111,12 +111,7 @@ internal class StyleLyrics(val mediaId: String?, val lines: List<LyricsEntry>)
 /** what a style shows for one song in the row: its details, and its lyrics once it has played */
 internal class StyleSong(val track: StyleTrack, val lines: List<LyricsEntry>)
 
-/**
- * [content] once per song on screen, riding the row: the playing song, and the one coming in or
- * going out while a swipe or a skip slides them. Each song keeps the lyrics it had while it played,
- * so the one leaving goes with its own words, and a song only takes lyrics that are its own.
- * Without a row (a selector card) it's the playing song alone.
- */
+// content once per song on screen riding the row, each song keeps the lyrics it had while it played so the one leaving goes with its own words
 @Composable
 internal fun StyleSongs(
     carousel: com.mochyy.mochymusic.ui.player.SongCarousel?,
@@ -244,12 +239,7 @@ private val PillsHeight = 42.dp
 /** the menu's chevron, the Turntable's size */
 private val PosterChevron = 43.dp
 
-/**
- * The cover cut into a great circle swung in from the top-left corner, over the flagship's own
- * background, and beneath it the song's words performed big ([ExpressiveLyrics]) with the artist
- * and title set small under them. A song with no synced lyrics shouts its title instead. Turned
- * sideways, the circle swings in from the left.
- */
+// the cover cut into a great circle swung in from the top left corner over the flagship's background, with the song's words performed big and the artist and title small under them, turned sideways the circle swings in from the left
 @Composable
 private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview: Boolean) {
     val tones = rememberStyleTones()
@@ -264,9 +254,10 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
         com.mochyy.mochymusic.constants.PlayerBackgroundStyle.COVER_GRADIENT,
     )
     val (visualizer) = com.mochyy.mochymusic.utils.rememberPreference(com.mochyy.mochymusic.constants.PosterVisualizerKey, defaultValue = false)
+    // a tv has no finger to tap them with; the remote's own control strip plays, skips and likes instead
+    val onTv = com.mochyy.mochymusic.ui.utils.isTvLayout()
     val ring = rememberCoverRingState()
-    // The live player, not a selector card, whether open or not. Tied to the player being open, the
-    // ring jumped to a fixed spot and lost its bars the moment a close began.
+    // the live player not a selector card, whether open or not, tied to the player being open the ring jumped to a fixed spot and lost its bars as a close began
     val live = !preview
     val density = LocalDensity.current
     // the pills' column, and the room the words keep from it
@@ -290,6 +281,7 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                             width = w,
                             height = h,
                             animate = false,
+                            warp = !preview,
                             timeProvider = backgroundClock,
                             modifier = Modifier.fillMaxSize(),
                         )
@@ -308,18 +300,21 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
         },
     ) { landscape, menuOpen, setMenuOpen ->
         val insets = styleInsets(landscape)
+        // tablets and open foldables are close to square, there the circle shrinks to leave the words room; phones keep it as it is
+        val tablet = androidx.compose.ui.platform.LocalConfiguration.current.smallestScreenWidthDp >= 600
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val w = maxWidth
             val h = maxHeight
             if (!landscape) {
                 // circle from the top-left: through the right edge at 0.8 W, the left edge at 1.19 W
+                val posterW = if (tablet) minOf(w, h * 0.48f) else w
                 CircleCover(
                     carousel = carousel,
                     url = track.artwork,
                     center = Offset(0.13f, 0.06f),
                     radius = 1.14f,
-                    unit = w,
-                    modifier = Modifier.fillMaxWidth().height(w * 1.22f),
+                    unit = posterW,
+                    modifier = Modifier.fillMaxWidth().height(posterW * 1.22f),
                 )
                 val bottom = insets.bottom + 36.dp
                 Box(
@@ -327,7 +322,7 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                         .fillMaxSize()
                         .padding(
                             // the visualizer's bars stand where the words would start
-                            top = (w * 1.24f).coerceAtMost(h * 0.6f) + (if (visualizer) VisualizerRoom else 0.dp),
+                            top = (posterW * 1.24f).coerceAtMost(h * 0.6f) + (if (visualizer) VisualizerRoom else 0.dp),
                             start = 28.dp,
                             end = 22.dp + pillsWidth + 16.dp,
                             bottom = bottom,
@@ -344,7 +339,7 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                     }
                 }
                 // the seek bar on the cover's rim and the visualizer round it
-                val wPx = with(density) { w.toPx() }
+                val wPx = with(density) { posterW.toPx() }
                 CoverRing(
                     state = ring,
                     circle = RingCircle(Offset(0.13f * wPx, 0.06f * wPx), 1.14f * wPx),
@@ -353,7 +348,7 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                     position = position,
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
+                if (!onTv) Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 22.dp, bottom = bottom),
@@ -364,23 +359,24 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                 StyleMenu(
                     open = menuOpen, onOpenChange = setMenuOpen, tones = tones, actions = actions,
                     atBottom = false, end = 22.dp, edge = insets.top + 16.dp,
-                    buttonSize = PosterChevron, pill = true,
+                    buttonSize = PosterChevron, pill = true, queue = true,
                 )
             } else {
                 // circle from the left edge, the words to its right
+                val posterH = if (tablet) minOf(h, w * 0.45f) else h
                 CircleCover(
                     carousel = carousel,
                     url = track.artwork,
                     center = Offset(0.04f, 0.30f),
                     radius = 0.953f,
-                    unit = h,
-                    modifier = Modifier.fillMaxHeight().width(h * 1.0f),
+                    unit = posterH,
+                    modifier = Modifier.fillMaxHeight().width(posterH * 1.0f),
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
                         .padding(
-                            start = maxOf(h * 1.08f, w * 0.5f) + (if (visualizer) VisualizerRoomSideways else 0.dp),
+                            start = maxOf(posterH * 1.08f, w * (if (tablet) 0.48f else 0.5f)) + (if (visualizer) VisualizerRoomSideways else 0.dp),
                             end = 24.dp + insets.end,
                             top = 18.dp + maxOf(PosterChevron, PillsHeight) + 18.dp,
                             bottom = 20.dp,
@@ -396,7 +392,7 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                         }
                     }
                 }
-                val hPx = with(density) { h.toPx() }
+                val hPx = with(density) { posterH.toPx() }
                 CoverRing(
                     state = ring,
                     circle = RingCircle(Offset(0.04f * hPx, 0.30f * hPx), 0.953f * hPx),
@@ -406,7 +402,7 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                     side = RingSide.Right,
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
+                if (!onTv) Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 18.dp, end = 20.dp + insets.end + PosterChevron + 8.dp),
@@ -416,19 +412,14 @@ private fun PosterPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                 StyleMenu(
                     open = menuOpen, onOpenChange = setMenuOpen, tones = tones, actions = actions,
                     atBottom = false, end = 20.dp + insets.end, edge = 18.dp,
-                    buttonSize = PosterChevron, pill = true,
+                    buttonSize = PosterChevron, pill = true, queue = true,
                 )
             }
         }
     }
 }
 
-/**
- * The poster's words and its credits. With lyrics, the lyrics are performed big and the title sits
- * small under them with the artist; without, the title is the big words. When a song's lyrics are
- * found, its big title slides down and shrinks into its small place at the bottom while the lyrics
- * take the space it leaves - and back up if they go away.
- */
+// the poster's words and credits, with lyrics they're performed big and the title sits small under them, without lyrics the title is the big words, and the big title slides down and shrinks into its small place when lyrics are found
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.PosterText(
     lines: List<LyricsEntry>,
@@ -450,8 +441,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.PosterText(
         )
     }
     val titleShown by remember { androidx.compose.runtime.derivedStateOf { found.value < 0.999f } }
-    // the column, the big title and the small title: where the slide runs from and to, measured
-    // against the column so a turned poster slides along its own axes
+    // the column, the big title and the small title, where the slide runs from and to, measured against the column so a turned poster slides along its own axes
     val places = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(3) }
     val smallTitle = r.sp(0.05f, 17f, 22f)
 
@@ -528,11 +518,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.PosterText(
     )
 }
 
-/**
- * One line of the poster's credits. Too long for the line, it scrolls by every few seconds and
- * fades where it's cut, so the whole name gets read. A right-to-left name starts at its right
- * edge and scrolls the other way.
- */
+// one line of the poster's credits, too long for the line it scrolls by every few seconds and fades where it's cut, and a right to left name starts at its right edge and scrolls the other way
 @Composable
 private fun CreditLine(text: String, color: Color, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
     val rtl = remember(text) { isRtlText(text) }
@@ -581,11 +567,7 @@ private fun CreditLine(text: String, color: Color, style: androidx.compose.ui.te
     }
 }
 
-/**
- * The current song's synced lines, the background vocals left out, with their pronunciation and
- * translation filled in by the same code as the lyrics page when [readings] (the live player, not
- * a selector card). Lyrics without timings show nothing here: a style performs lines in time.
- */
+// the current song's synced lines without background vocals, with pronunciation and translation filled in like the lyrics page when readings is on, lyrics without timings show nothing since a style performs lines in time
 @Composable
 internal fun rememberStyleLyrics(readings: Boolean): StyleLyrics {
     val connection = LocalPlayerConnection.current
@@ -598,8 +580,7 @@ internal fun rememberStyleLyrics(readings: Boolean): StyleLyrics {
     }
     if (readings && connection != null) {
         val metadata by connection.mediaMetadata.collectAsState()
-        // The flagship's bottom card is what asks for a song's lyrics; a style has no card, so it
-        // asks itself. Without this the words only came once the flagship had been shown.
+        // the flagship's bottom card is what asks for a song's lyrics and a style has no card, so it asks itself or the words only came once the flagship had been shown
         val loader: com.mochyy.mochymusic.viewmodels.LyricsScreenViewModel = androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel()
         androidx.compose.runtime.LaunchedEffect(metadata?.id) {
             metadata?.let(loader::ensureLyricsLoaded)
@@ -613,10 +594,7 @@ internal fun rememberStyleLyrics(readings: Boolean): StyleLyrics {
     return remember(lyricsEntity?.id, lines) { StyleLyrics(lyricsEntity?.id, lines) }
 }
 
-/**
- * [url] cropped into a circle of [radius] around [center], both in multiples of [unit], with a
- * soft shadow on the tone beneath and the rim shaded so the disc reads as lifted off the page.
- */
+// the url cropped into a circle around the centre, both in multiples of the unit, with a soft shadow and a shaded rim so the disc reads as lifted off the page
 @Composable
 private fun CircleCover(
     carousel: com.mochyy.mochymusic.ui.player.SongCarousel?,
@@ -687,10 +665,7 @@ private fun CircleCover(
 
 // ---- Timeline ----------------------------------------------------------------------------
 
-/**
- * The song as time: the screen split into what's played and what's left, the line between them
- * the playhead, with the elapsed and total times riding either side of it in huge type.
- */
+// the song as time, the screen split into what's played and what's left with the playhead betwen them and the elapsed and total times riding either side in huge type
 @Composable
 private fun TimelinePlayerStyle(actions: StyleActions, modifier: Modifier, preview: Boolean) {
     val tones = rememberStyleTones()
@@ -750,10 +725,7 @@ private fun TimelinePlayerStyle(actions: StyleActions, modifier: Modifier, previ
 
 // ---- Lyrics ------------------------------------------------------------------------------
 
-/**
- * The words, performed: the current line set huge and sung through letter by letter, over the
- * same played/remaining split and riding times as the timeline.
- */
+// the words performed, the current line set huge and sung through letter by letter over the same played and remaining split and riding times as the timeline
 @Composable
 private fun LyricsPlayerStyle(actions: StyleActions, modifier: Modifier, preview: Boolean) {
     val tones = rememberStyleTones()
@@ -788,7 +760,7 @@ private fun LyricsPlayerStyle(actions: StyleActions, modifier: Modifier, preview
                                 Column {
                                     ExpressiveTitle(text = song.track.title, baseSize = r.sp(0.112f, 32f, 56f), color = tones.ink.copy(alpha = 0.55f))
                                     Spacer(Modifier.height(10.dp))
-                                    Text("No synced lyrics for this song", color = tones.inkSoft, fontSize = r.sp(0.034f, 12f, 15f), fontWeight = FontWeight.Medium)
+                                    Text(androidx.compose.ui.res.stringResource(R.string.ps_style_no_synced_lyrics), color = tones.inkSoft, fontSize = r.sp(0.034f, 12f, 15f), fontWeight = FontWeight.Medium)
                                 }
                             } else {
                                 ExpressiveLyrics(
@@ -848,12 +820,7 @@ private fun BoxScope.StyleControls(
 }
 
 
-/**
- * The played/remaining split with the two times riding on the playhead: upright, the elapsed time
- * sits just above the line and the total just below it, the line running down the screen as the
- * song plays (between [topReserve] under the top and the controls); sideways, the line runs across
- * and the times sit either side of it along the bottom. [content] draws over the split.
- */
+// the played and remaining split with the two times riding on the playhead, upright the elapsed time sits above the line and the total below, sideways the line runs across and the times sit along the bottom
 @Composable
 private fun RidingTimes(
     tones: StyleTones,

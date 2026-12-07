@@ -42,10 +42,10 @@ object VideoLyricsSync {
         val lines = withContext(Dispatchers.Default) { LyricsUtils.parseLyrics(raw) }
         if (lines.size < 4 || LyricsUtils.isUnsynced(lines)) return
 
-        // the album version heard against the video is exact and works however long the intro is; captions only when there's no album version to hear
+        // captions line the video up first without downloading a second audio stream; listening only runs when captions have nothing
         val albumSongId = SongVersions.songVersionId(metadata.title, metadata.artists.joinToString { it.name })
-        val map = albumSongId?.let { matchAudio(it) }
-            ?: captionMap(entity.id, lines)
+        val map = captionMap(entity.id, lines)
+            ?: albumSongId?.let { matchAudio(it) }
         checked.put(key, true)
         android.util.Log.i("VideoLyricsSync", "${entity.id} against ${albumSongId ?: "its captions"}: ${map ?: "no match"}")
         if (map == null || !map.isShifted) return
@@ -127,10 +127,9 @@ object VideoLyricsSync {
     private val LineTag = Regex("""^\[(\d{1,2}):(\d{2})\.(\d{2,3})\]""")
     private val InlineTag = Regex("""<(\d{1,2}):(\d{2})\.(\d{2,3})>""")
 
-    // lyrics that came from this very video, or that someone typed in by hand
     private val VideoTimedProviders = setOf(
-        YouTubeCaptionsLyricsProvider.name,
-        YouTubeSubtitleLyricsProvider.name,
+        "YouTubeCaptions",
+        "YouTubeSubtitle",
         com.mochyy.mochymusic.viewmodels.LyricsMenuViewModel.USER_EDITED,
     )
 
