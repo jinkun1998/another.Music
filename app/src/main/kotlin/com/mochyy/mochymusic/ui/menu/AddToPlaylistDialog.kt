@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,7 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.music.innertube.YouTube
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.db.entities.Playlist
@@ -50,44 +48,149 @@ import com.mochyy.mochymusic.ui.component.DefaultDialog
 import com.mochyy.mochymusic.ui.component.LocalMenuState
 import com.mochyy.mochymusic.ui.component.PlaylistThumbnail
 import com.mochyy.mochymusic.ui.component.PopupSheetHandle
+import com.mochyy.mochymusic.ui.component.RemoteFocus
 import com.mochyy.mochymusic.ui.component.SheetLabel
 import com.mochyy.mochymusic.ui.component.SheetPillButton
 import com.mochyy.mochymusic.ui.component.SheetSearchField
+import com.mochyy.mochymusic.extensions.isUserLoggedIn
+import com.mochyy.mochymusic.importer.PlaylistAddedHere
+import com.mochyy.mochymusic.importer.ServiceSyncEngine
+import com.mochyy.mochymusic.models.toMediaMetadata
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.viewmodels.PlaylistsViewModel
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.backend.completed
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import timber.log.Timber
 import java.text.Collator
 import java.time.LocalDateTime
 import java.util.Locale
-import com.mochyy.mochymusic.ui.component.RemoteFocus
 
 /** How many playlists the "recents" section shows. */
 private const val RecentCount = 4
 
-/**
- * "Add to playlist", as a sheet (the first mock): a search field, the playlists used most
- * recently, all the others, and Create playlist pinned below. Shown through the app's popup
- * system while [isVisible] - over whatever menu opened it, which comes back forward behind it.
- *
- * @param onGetSong the songs to add, given the playlist they are going into.
- * @param topSongId when the songs are being added to a playlist made right here, the first of
- *   them with its [topSongArtworkUrl]: the new playlist's cover takes its colours from it.
- */
+// add to playlist as a sheet, a search field, the playlists used most recently, all the others and create playlist pinned below, shown through the popup system over whatever menu opened it, and the top song gives a playlist made right here its cover colours
 /** The top toast for songs just added to [playlist]: what went in, and Undo (not for a synced playlist, which YouTube has already been told about). */
-internal fun announceAddedToPlaylist(database: com.mochyy.mochymusic.db.MusicDatabase, playlist: Playlist, ids: List<String>) {
+
+/** [context] words the toast in the app language; callers that cannot give one get the English wording. */
+internal fun announceAddedToPlaylist(
+    database: com.mochyy.mochymusic.db.MusicDatabase,
+    playlist: Playlist,
+    ids: List<String>,
+    context: android.content.Context? = null,
+) {
     if (ids.isEmpty()) return
     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
         val first = database.song(ids.first()).firstOrNull()?.song
         val name = playlist.playlist.name
         com.mochyy.mochymusic.ui.component.TopToaster.show(
-            text = if (ids.size == 1) "Added ${first?.title ?: "song"} to $name" else "Added ${ids.size} songs to $name",
+            text =
+                if (context != null) {
+                    if (ids.size == 1) {
+                        context.getString(R.string.pc_added_one, first?.title ?: context.getString(R.string.pc_song_fallback), name)
+                    } else {
+                        context.getString(R.string.pc_added_many, ids.size, name)
+                    }
+                } else if (ids.size == 1) {
+                    "Added ${first?.title ?: "song"} to $name"
+                } else {
+                    "Added ${ids.size} songs to $name"
+                },
             thumbnail = first?.thumbnailUrl,
             iconRes = R.drawable.playlist_add,
-            actionLabel = if (playlist.playlist.browseId == null) "Undo" else null,
+            actionLabel = if (playlist.playlist.browseId == null) (context?.getString(R.string.undo) ?: "Undo") else null,
             onAction = { database.query { removeAddedSongs(playlist.id, ids, playlist.songCount) } },
         )
     }
+}
+
+// a playlist that mirrors youtube keeps unconfirmed local additions pending until youtube confirms them, saves the returned set video id so later removes and moves reach youtube right away, and cleans up the pending state on success
+internal suspend fun addToPlaylistKeepingSync(
+    context: android.content.Context,
+    database: com.mochyy.mochymusic.db.MusicDatabase,
+    playlist: Playlist,
+    ids: List<String>,
+) {
+    if (ids.isEmpty()) return
+    val browseId = playlist.playlist.browseId
+    if (browseId != null) {
+        PlaylistAddedHere.add(context, playlist.id, ids)
+        database.addSongsToPlaylistTop(playlist, ids)
+    } else {
+        database.addSongToPlaylist(playlist, ids)
+    }
+    announceAddedToPlaylist(database, playlist, ids, context)
+
+    // a playlist you collaborate on reads as not editable (only its owner gets youtube's edit header) but takes your songs, and one that refuses them keeps them pending
+    if (browseId == null) {
+        val nonLocal = database.getSongsByIds(ids).filterNot { it.song.isLocal }.map { it.toMediaMetadata() }
+        if (nonLocal.isNotEmpty()) {
+            ServiceSyncEngine.from(context)?.pushPlaylistTracksAddedIfLinked(playlist.id, nonLocal)
+        }
+        return
+    }
+    if (!context.isUserLoggedIn()) return
+
+    // skip device-local files — never send local audio file IDs to YouTube
+    val nonLocalIds = database.getSongsByIds(ids).filterNot { it.song.isLocal }.map { it.id }
+    if (nonLocalIds.isEmpty()) return
+
+    CatalogBackend.addVideosToPlaylistWithSetVideoIds(browseId, nonLocalIds)
+        .onSuccess { addedPairs ->
+            // a refused add comes back as an empty success, so only what youtube handed an entry for counts as there; the rest waits for the next sync
+            PlaylistAddedHere.confirmAdded(context, playlist.id, addedPairs.map { it.first })
+            if (addedPairs.isNotEmpty()) {
+                val queues = addedPairs.groupBy({ it.first }, { it.second }).mapValues { ArrayDeque(it.value) }
+                val maps = database.playlistSongs(playlist.id).first().map { it.map }.sortedBy { it.position }
+                database.withTransaction {
+                    maps.forEach { map ->
+                        if (map.setVideoId == null) {
+                            queues[map.songId]?.removeFirstOrNull()?.let { svid ->
+                                update(map.copy(setVideoId = svid))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onFailure { e ->
+            Timber.w(e, "Failed to push playlist additions to YouTube ($browseId); kept pending for next sync")
+        }
+}
+
+// removes a song from a synced playlist locally and on youtube, if the set video id wasn't stored locally yet its fetched from youtube first, and if offline or failed the removal stays pending for the next sync
+internal suspend fun removeFromPlaylistKeepingSync(
+    context: android.content.Context,
+    database: com.mochyy.mochymusic.db.MusicDatabase,
+    playlistId: String,
+    browseId: String?,
+    songId: String,
+    setVideoId: String?,
+) {
+    if (browseId == null) return
+    PlaylistAddedHere.addRemoval(context, playlistId, listOf(songId))
+    if (!context.isUserLoggedIn()) return
+
+    val resolvedSetVideoId = setVideoId
+        ?: database.getSetVideoId(songId)?.setVideoId
+        ?: CatalogBackend.playlist(browseId).completed().getOrNull()
+            ?.songs?.firstOrNull { it.id == songId && it.setVideoId != null }?.setVideoId
+
+    if (resolvedSetVideoId == null) {
+        Timber.w("removeFromPlaylistKeepingSync: No setVideoId found for song=$songId in playlist=$browseId; kept pending")
+        return
+    }
+
+    CatalogBackend.removeFromPlaylist(browseId, songId, resolvedSetVideoId)
+        .onSuccess {
+            PlaylistAddedHere.confirmRemoved(context, playlistId, listOf(songId))
+        }
+        .onFailure { e ->
+            Timber.w(e, "Failed to remove song=$songId from YouTube playlist=$browseId; kept pending")
+        }
 }
 
 @Composable
@@ -133,17 +236,7 @@ fun AddToPlaylistDialog(
             } else {
                 sheet[0]?.dismiss()
                 currentOnDismiss()
-                val browseId = playlist.playlist.browseId
-                if (browseId != null) {
-                    // a playlist that mirrors youtube keeps what's added here through its syncs, on top
-                    com.mochyy.mochymusic.importer.PlaylistAddedHere.add(context, playlist.id, ids)
-                    database.addSongsToPlaylistTop(playlist, ids)
-                } else {
-                    database.addSongToPlaylist(playlist, ids)
-                }
-                announceAddedToPlaylist(database, playlist, ids)
-
-                browseId?.let { ids.forEach { id -> YouTube.addToPlaylist(it, id) } }
+                addToPlaylistKeepingSync(context, database, playlist, ids)
             }
         }
     }
@@ -153,20 +246,21 @@ fun AddToPlaylistDialog(
             // Each opening starts from a clean pick: songs are asked for again.
             songIds = null
             var closed = false
-            sheet[0] = menuState.showWithHandle(
-                buttonBar = {
-                    SheetPillButton(
-                        text = "Create playlist",
-                        onClick = { showCreate = true },
-                    )
-                },
-                onClosed = {
-                    closed = true
-                    currentOnDismiss()
-                },
-            ) {
-                AddToPlaylistContent(playlists = playlists, onPick = pick)
-            }
+            sheet[0] =
+                menuState.showWithHandle(
+                    buttonBar = {
+                        SheetPillButton(
+                            text = stringResource(R.string.pc_create_playlist),
+                            onClick = { showCreate = true },
+                        )
+                    },
+                    onClosed = {
+                        closed = true
+                        currentOnDismiss()
+                    },
+                ) {
+                    AddToPlaylistContent(playlists = playlists, onPick = pick)
+                }
             onDispose {
                 if (!closed) sheet[0]?.dismiss()
             }
@@ -193,11 +287,9 @@ fun AddToPlaylistDialog(
                         sheet[0]?.dismiss()
                         currentOnDismiss()
                         val keep = songIds!!.filter { !duplicates.contains(it) }
-                        database.transaction {
-                            addSongToPlaylist(selectedPlaylist!!, keep)
-                        }
-                        announceAddedToPlaylist(database, selectedPlaylist!!, keep)
-                    }
+                        val playlist = selectedPlaylist!!
+                        scope.launch(Dispatchers.IO) { addToPlaylistKeepingSync(context, database, playlist, keep) }
+                    },
                 ) {
                     Text(stringResource(R.string.skip_duplicates))
                 }
@@ -207,11 +299,10 @@ fun AddToPlaylistDialog(
                         showDuplicate = false
                         sheet[0]?.dismiss()
                         currentOnDismiss()
-                        database.transaction {
-                            addSongToPlaylist(selectedPlaylist!!, songIds!!)
-                        }
-                        announceAddedToPlaylist(database, selectedPlaylist!!, songIds!!)
-                    }
+                        val ids = songIds!!
+                        val playlist = selectedPlaylist!!
+                        scope.launch(Dispatchers.IO) { addToPlaylistKeepingSync(context, database, playlist, ids) }
+                    },
                 ) {
                     Text(stringResource(R.string.add_anyway))
                 }
@@ -219,23 +310,24 @@ fun AddToPlaylistDialog(
                 TextButton(
                     onClick = {
                         showDuplicate = false
-                    }
+                    },
                 ) {
                     Text(stringResource(android.R.string.cancel))
                 }
             },
             onDismiss = {
                 showDuplicate = false
-            }
+            },
         ) {
             Text(
-                text = if (duplicates.size == 1) {
-                    stringResource(R.string.duplicates_description_single)
-                } else {
-                    stringResource(R.string.duplicates_description_multiple, duplicates.size)
-                },
+                text =
+                    if (duplicates.size == 1) {
+                        stringResource(R.string.duplicates_description_single)
+                    } else {
+                        stringResource(R.string.duplicates_description_multiple, duplicates.size)
+                    },
                 textAlign = TextAlign.Start,
-                modifier = Modifier.align(Alignment.Start)
+                modifier = Modifier.align(Alignment.Start),
             )
         }
     }
@@ -249,40 +341,43 @@ private fun AddToPlaylistContent(
     var query by remember { mutableStateOf("") }
     val all = playlists.value
 
-    // Recents: the playlists touched last. Only worth a section of their own once there are more
-    // playlists than it would show; with few, one list is simpler.
-    val sections = remember(all, query) {
-        val needle = query.trim()
-        if (needle.isNotEmpty()) {
-            val hits = all.filter { it.playlist.name.contains(needle, ignoreCase = true) }
-            Sections(recents = emptyList(), rest = hits, searching = true)
-        } else if (all.size > RecentCount) {
-            val recents = all
-                .sortedByDescending { it.playlist.lastUpdateTime ?: it.playlist.createdAt ?: LocalDateTime.MIN }
-                .take(RecentCount)
-            val collator = Collator.getInstance(Locale.getDefault()).apply { strength = Collator.PRIMARY }
-            val rest = (all - recents.toSet()).sortedWith(compareBy(collator) { it.playlist.name })
-            Sections(recents = recents, rest = rest, searching = false)
-        } else {
-            val collator = Collator.getInstance(Locale.getDefault()).apply { strength = Collator.PRIMARY }
-            Sections(recents = emptyList(), rest = all.sortedWith(compareBy(collator) { it.playlist.name }), searching = false)
+    // recents are the playlists touched last, only worth a section of their own once there are more playlists than it would show, with few one list is simpler
+    val sections =
+        remember(all, query) {
+            val needle = query.trim()
+            if (needle.isNotEmpty()) {
+                val hits = all.filter { it.playlist.name.contains(needle, ignoreCase = true) }
+                Sections(recents = emptyList(), rest = hits, searching = true)
+            } else if (all.size > RecentCount) {
+                val recents =
+                    all
+                        .sortedByDescending { it.playlist.lastUpdateTime ?: it.playlist.createdAt ?: LocalDateTime.MIN }
+                        .take(RecentCount)
+                val collator = Collator.getInstance(Locale.getDefault()).apply { strength = Collator.PRIMARY }
+                val rest = (all - recents.toSet()).sortedWith(compareBy(collator) { it.playlist.name })
+                Sections(recents = recents, rest = rest, searching = false)
+            } else {
+                val collator = Collator.getInstance(Locale.getDefault()).apply { strength = Collator.PRIMARY }
+                Sections(recents = emptyList(), rest = all.sortedWith(compareBy(collator) { it.playlist.name }), searching = false)
+            }
         }
-    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SheetSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = "Search your playlist",
+            placeholder = stringResource(R.string.pc_search_your_playlist),
         )
         Spacer(Modifier.height(16.dp))
 
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp),
+            contentPadding =
+                androidx.compose.foundation.layout
+                    .PaddingValues(bottom = 12.dp),
         ) {
             if (sections.recents.isNotEmpty()) {
-                item(key = "recents-label") { SheetLabel("recents", Modifier.padding(bottom = 6.dp)) }
+                item(key = "recents-label") { SheetLabel(stringResource(R.string.sheet_label_recents), Modifier.padding(bottom = 6.dp)) }
                 items(sections.recents, key = { "recent-${it.id}" }) { playlist ->
                     PlaylistPickRow(playlist = playlist, onClick = { onPick(playlist) })
                 }
@@ -291,7 +386,10 @@ private fun AddToPlaylistContent(
 
             if (sections.rest.isNotEmpty()) {
                 item(key = "all-label") {
-                    SheetLabel(if (sections.searching) "results" else "all", Modifier.padding(bottom = 6.dp))
+                    SheetLabel(
+                        stringResource(if (sections.searching) R.string.sheet_label_results else R.string.sheet_label_all),
+                        Modifier.padding(bottom = 6.dp),
+                    )
                 }
                 items(sections.rest, key = { "all-${it.id}" }) { playlist ->
                     PlaylistPickRow(playlist = playlist, onClick = { onPick(playlist) })
@@ -299,13 +397,14 @@ private fun AddToPlaylistContent(
             } else if (sections.recents.isEmpty()) {
                 item(key = "empty") {
                     Text(
-                        text = if (sections.searching) "No playlists found" else "No playlists yet",
+                        text = stringResource(if (sections.searching) R.string.pc_no_playlists_found else R.string.pc_no_playlists_yet),
                         color = Color.White.copy(alpha = 0.55f),
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
                     )
                 }
             }
@@ -313,27 +412,35 @@ private fun AddToPlaylistContent(
     }
 }
 
-private class Sections(val recents: List<Playlist>, val rest: List<Playlist>, val searching: Boolean)
+private class Sections(
+    val recents: List<Playlist>,
+    val rest: List<Playlist>,
+    val searching: Boolean,
+)
 
 /** A playlist as the mock draws it: a rounded square cover, its name, and under it the song count. */
 @Composable
-private fun PlaylistPickRow(playlist: Playlist, onClick: () -> Unit) {
-    val count = if (playlist.songCount == 0 && playlist.playlist.remoteSongCount != null) {
-        playlist.playlist.remoteSongCount
-    } else {
-        playlist.songCount
-    }
+private fun PlaylistPickRow(
+    playlist: Playlist,
+    onClick: () -> Unit,
+) {
+    val count =
+        if (playlist.songCount == 0 && playlist.playlist.remoteSongCount != null) {
+            playlist.playlist.remoteSongCount
+        } else {
+            playlist.songCount
+        }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = RemoteFocus,
-                onClick = onClick,
-            )
-            .padding(vertical = 6.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = RemoteFocus,
+                    onClick = onClick,
+                ).padding(vertical = 6.dp),
     ) {
         PlaylistThumbnail(
             thumbnails = playlist.thumbnails,

@@ -1,8 +1,4 @@
-// LibraryCachedTab.kt
-//
-// The Library's Cached tab: songs the player kept whole while streaming them, so they play again
-// without a connection. The same cards as Local, counting only what is cached, then Manage cache,
-// then every cached song in one list, most recently played first.
+// the library's cached tab, songs the player kept whole while streaming them so they play again without a connection, the same cards as local counting only what is cached, then manage cache, then every cached song in one list most recently played first
 
 package com.mochyy.mochymusic.ui.screens.library
 
@@ -11,18 +7,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.db.entities.Song
 import com.mochyy.mochymusic.extensions.toMediaItem
 import com.mochyy.mochymusic.ui.component.SongSwipeBox
 import com.mochyy.mochymusic.ui.component.librarySwipeAction
 import com.mochyy.mochymusic.ui.component.queueSwipeAction
 
-/**
- * [nowPlayingId] and [isPlaying] are read inside each row, so a song starting or pausing only
- * redraws the rows, not the whole tab.
- */
+// now playing id and is playing are read inside each row so a song starting or pausing only redraws the rows and not the whole tab
 internal fun LazyListScope.libraryCachedTab(
     data: ShelfTabData,
     nowPlayingId: () -> String?,
@@ -34,7 +29,7 @@ internal fun LazyListScope.libraryCachedTab(
 ) {
     if (data.songs.isEmpty()) {
         item(key = "cached_empty") {
-            LibraryEmptyState(text = "Nothing cached yet. Songs you play show up here.")
+            LibraryEmptyState(text = stringResource(R.string.lib_cached_empty))
         }
     } else {
         libraryShelfCards(data, navController, spaceAbove = 0.dp)
@@ -43,14 +38,14 @@ internal fun LazyListScope.libraryCachedTab(
     // above the list rather than under it: with hundreds of songs cached it would be a long way down
     item(key = "cached_manage") {
         Spacer(modifier = Modifier.height(12.dp))
-        LibraryManagePill(text = "Manage cache", onClick = onManage)
+        LibraryManagePill(text = stringResource(R.string.lib_manage_cache_pill), onClick = onManage)
     }
 
     if (data.songs.isEmpty()) return
 
     item(key = "cached_songs_header") {
         Spacer(modifier = Modifier.height(24.dp))
-        LibraryCapsLabel("All cached music")
+        LibraryCapsLabel(stringResource(R.string.lib_cached_all_music))
         Spacer(modifier = Modifier.height(8.dp))
     }
 

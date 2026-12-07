@@ -17,11 +17,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,13 +37,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.importer.account.AccountService
+import com.mochyy.mochymusic.ui.component.SheetGrabber
+import com.mochyy.mochymusic.ui.component.rememberSheetGrabberBend
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import kotlinx.coroutines.launch
 
 /** one spring for the sheet and the page behind it so the two never drift apart */
@@ -70,6 +75,9 @@ internal fun OnboardingBrowserSheet(
     var url by remember { mutableStateOf("https://") }
     var dragPx by remember { mutableStateOf(0f) }
     var sheetHeightPx by remember { mutableStateOf(1f) }
+    val arrowAfterPx = with(LocalDensity.current) { 8.dp.toPx() }
+    // the bar folds into an arrow while it's pulled down and while the sheet slides away, like every other sheet's
+    val bend = rememberSheetGrabberBend { dragPx > arrowAfterPx || (presence.isRunning && presence.targetValue == 0f) }
 
     Box(
         modifier = Modifier
@@ -113,12 +121,12 @@ internal fun OnboardingBrowserSheet(
                     }
                 },
         ) {
-            Box(Modifier.fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.width(120.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.9f)))
+            Box(Modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.TopCenter) {
+                SheetGrabber(bend = { bend.value }, modifier = Modifier.offset(y = 5.dp), color = Color.White.copy(alpha = 0.9f))
             }
             BrowserSheetBar(
                 icon = { ProviderSquircle(service, size = 38.dp) },
-                title = "Sign in to ${service.label}",
+                title = stringResource(R.string.onb_sign_in_to, service.label),
                 url = url,
                 onClose = onClose,
             )
@@ -168,7 +176,7 @@ internal fun BrowserSheetBar(
                 .clickable(onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(painterResource(R.drawable.close), contentDescription = "Close", tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(painterResource(R.drawable.close), contentDescription = stringResource(R.string.onb_close), tint = Color.White, modifier = Modifier.size(20.dp))
         }
     }
 }

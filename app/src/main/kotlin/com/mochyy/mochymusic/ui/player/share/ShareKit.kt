@@ -1,8 +1,4 @@
-// ShareKit.kt
-//
-// The small pieces every lyrics share sheet uses: the big title with its BETA tag, the picker
-// row's look (shared with the flying line so it lands on exactly that), and the shake for a tap
-// that can't do anything.
+// the small pieces every lyrics share sheet uses, the big title with its beta tag, the picker row's look shared with the flying line so it lands on exactly that, and the shake for a tap that can't do anything
 
 package com.mochyy.mochymusic.ui.player.share
 
@@ -41,13 +37,10 @@ internal val ShareMuted = Color(0xFF9A9AA0)
 internal val ShareRowCorner = 16.dp
 internal val ShareRowPadH = 16.dp
 internal val ShareRowFontSize = 15.sp
-internal val ShareRowTextStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.SemiBold,
-    fontSize = ShareRowFontSize,
-    letterSpacing = (-0.3).sp,
-    color = Color.White,
+private val ShareRowTextStyleCache = com.mochyy.mochymusic.ui.theme.globalTextStyle(
+    TextStyle(fontWeight = FontWeight.SemiBold, fontSize = ShareRowFontSize, letterSpacing = (-0.3).sp, color = Color.White),
 )
+internal val ShareRowTextStyle: TextStyle get() = ShareRowTextStyleCache.current()
 
 /** A picked line's fill: the cover's two strongest colours, side to side across [width]. */
 internal fun pickedBrush(palette: List<Color>, width: Float = Float.POSITIVE_INFINITY): Brush {
@@ -56,10 +49,7 @@ internal fun pickedBrush(palette: List<Color>, width: Float = Float.POSITIVE_INF
     return Brush.horizontalGradient(listOf(a, b), startX = 0f, endX = width)
 }
 
-/**
- * A picker row's surface: grey when free, filled with the cover's colours when picked, and only
- * outlined in them when picked past what a card holds, since only Cinematic can show those.
- */
+// a picker row's surface, grey when free, filled with the cover's colours when picked and only outlined in them wehn picked past what a card holds since only cinematic can show those
 internal fun DrawScope.drawShareRowLook(
     fill: Float,
     outline: Float,

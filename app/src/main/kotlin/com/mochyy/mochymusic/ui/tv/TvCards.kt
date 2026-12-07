@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.runtime.getValue
@@ -36,17 +36,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.music.innertube.models.AlbumItem
-import com.music.innertube.models.ArtistItem
-import com.music.innertube.models.PlaylistItem
-import com.music.innertube.models.SongItem
-import com.music.innertube.models.YTItem
+import com.mochyy.mochymusic.module.catalog.AlbumItem
+import com.mochyy.mochymusic.module.catalog.ArtistItem
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
+import com.mochyy.mochymusic.module.catalog.SongItem
+import com.mochyy.mochymusic.module.catalog.CatalogItem
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.db.entities.Album
 import com.mochyy.mochymusic.db.entities.Artist
 import com.mochyy.mochymusic.db.entities.LocalItem
 import com.mochyy.mochymusic.db.entities.Playlist
 import com.mochyy.mochymusic.db.entities.Song
+import com.mochyy.mochymusic.ui.component.containerTransformSource
 
 internal val TvCardSize = 112.dp
 
@@ -59,6 +60,8 @@ internal fun TvItemCard(
     round: Boolean = false,
     size: Dp = TvCardSize,
     coverModifier: Modifier = Modifier,
+    // the page it opens grows out of this exact cover; only albums and playlists carry one (see tvTransformKey)
+    transformKey: String? = null,
     onFocused: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
@@ -71,6 +74,7 @@ internal fun TvItemCard(
             shape = shape,
             modifier = coverModifier
                 .size(size)
+                .containerTransformSource(transformKey, cornerRadius = 16.dp, coverUrl = thumbnailUrl)
                 .tvClickable(shape = shape, onFocused = onFocused, onLongClick = onLongClick, onClick = onClick),
         )
         Spacer(Modifier.height(8.dp))
@@ -82,7 +86,7 @@ internal fun TvItemCard(
 }
 
 // the line under a youtube card: who made it, or how many songs
-internal fun YTItem.tvSubtitle(): String? = when (this) {
+internal fun CatalogItem.tvSubtitle(): String? = when (this) {
     is SongItem -> artists.joinToString { it.name }
     is AlbumItem -> artists?.joinToString { it.name } ?: year?.toString()
     is PlaylistItem -> author?.name ?: songCountText
@@ -94,12 +98,12 @@ internal fun YTItem.tvSubtitle(): String? = when (this) {
 @Composable
 internal fun TvShelf(
     title: String,
-    items: List<YTItem>,
+    items: List<CatalogItem>,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(start = TvSpace.Start, end = TvSpace.End, top = 10.dp, bottom = 10.dp),
     // how far in the title starts, the page's margin unless the shelf sits inside a padded column
     titleInset: Dp = TvSpace.Start,
-    onFocused: ((YTItem) -> Unit)? = null,
+    onFocused: ((CatalogItem) -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
     val actions = LocalTvActions.current
@@ -110,12 +114,13 @@ internal fun TvShelf(
                 contentPadding = contentPadding,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(items, key = { it.id }, contentType = { it::class.simpleName }) { item ->
+                itemsIndexed(items, key = { index, item -> "${item.id}#$index" }, contentType = { _, item -> item::class.simpleName }) { _, item ->
                     TvItemCard(
                         title = item.title,
                         subtitle = item.tvSubtitle(),
                         thumbnailUrl = item.thumbnail,
                         round = item is ArtistItem,
+                        transformKey = tvTransformKey(item),
                         onFocused = onFocused?.let { { it(item) } },
                         onLongClick = (item as? SongItem)?.let { song -> { actions.openMenu(song.tvRef()) } },
                         onClick = { actions.open(item) },
@@ -132,6 +137,19 @@ internal fun LocalItem.tvSubtitle(): String? = when (this) {
     is Album -> artists.joinToString { it.name }.ifBlank { album.year?.toString() }
     is Artist -> null
     is Playlist -> null
+}
+
+// the key a card's cover grows into its page with, matching the ids the tv graph's routes are opened with, only albums and playlists get one since a song plays instead of opening a page and the artist page doesn't grow out of a cover
+internal fun tvTransformKey(item: LocalItem): String? = when (item) {
+    is Album -> "album-${item.id}"
+    is Playlist -> "playlist-${item.id}"
+    else -> null
+}
+
+internal fun tvTransformKey(item: CatalogItem): String? = when (item) {
+    is AlbumItem -> "album-${item.browseId}"
+    is PlaylistItem -> "playlist-${item.id}"
+    else -> null
 }
 
 @Composable

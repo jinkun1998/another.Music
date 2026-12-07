@@ -37,7 +37,7 @@ import androidx.core.net.toUri
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
-import com.music.innertube.YouTube
+import com.mochyy.mochymusic.backend.CatalogBackend
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.LocalDownloadUtil
 import com.mochyy.mochymusic.LocalPlayerConnection
@@ -122,16 +122,7 @@ fun SelectionSongMenu(
 
     AddToPlaylistDialog(
         isVisible = showChoosePlaylistDialog,
-        onGetSong = { playlist ->
-            coroutineScope.launch(Dispatchers.IO) {
-                songSelection.forEach { song ->
-                    playlist.playlist.browseId?.let { browseId ->
-                        YouTube.addToPlaylist(browseId, song.id)
-                    }
-                }
-            }
-            songSelection.map { it.id }
-        },
+        onGetSong = { songSelection.map { it.id } },
         onDismiss = {
             showChoosePlaylistDialog = false
         },
@@ -207,7 +198,7 @@ fun SelectionSongMenu(
                             onDismiss()
                             playerConnection.playQueue(
                                 ListQueue(
-                                    title = "Selection",
+                                    title = context.getString(R.string.pc_selection),
                                     items = songSelection.map { it.toMediaItem() },
                                 ),
                             )
@@ -267,7 +258,7 @@ fun SelectionSongMenu(
                                     onDismiss()
                                     playerConnection.playQueue(
                                         ListQueue(
-                                            title = "Selection",
+                                            title = context.getString(R.string.pc_selection),
                                             items = songSelection.shuffled().map { it.toMediaItem() },
                                         ),
                                     )
@@ -320,7 +311,7 @@ fun SelectionSongMenu(
                                     coroutineScope.launch {
 
                                         songSelection.forEach { song ->
-                                            YouTube.toggleSongLibrary(song.id, false)
+                                            CatalogBackend.toggleSongLibrary(song.id, false)
                                         }
                                     }
                                 } else {
@@ -334,7 +325,7 @@ fun SelectionSongMenu(
 
                                         songSelection.filter { it.song.inLibrary == null }
                                             .forEach { song ->
-                                                YouTube.toggleSongLibrary(song.id, true)
+                                                CatalogBackend.toggleSongLibrary(song.id, true)
                                             }
                                     }
                                 }
@@ -394,7 +385,8 @@ fun SelectionSongMenu(
                                         )
                                     },
                                     onClick = {
-                                        songSelection.forEach { song ->
+                                        // imported files are already on the phone, with nothing online to download
+                                        songSelection.filterNot { it.song.isLocal }.forEach { song ->
                                             val downloadRequest =
                                                 DownloadRequest
                                                     .Builder(song.id, song.id.toUri())
@@ -457,12 +449,24 @@ fun SelectionSongMenu(
                                 },
                                 onClick = {
                                     onDismiss()
-                                    var i = 0
+                                    val ordered = songPosition.sortedBy { it.position }
+                                    val playlistId = ordered.first().playlistId
                                     database.query {
-                                        songPosition.forEach { cur ->
+                                        var i = 0
+                                        ordered.forEach { cur ->
                                             move(cur.playlistId, cur.position - i, Int.MAX_VALUE)
                                             delete(cur.copy(position = Int.MAX_VALUE))
                                             i++
+                                        }
+                                    }
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        val browseId = database.playlistEntity(playlistId)?.browseId
+                                        if (browseId != null) {
+                                            syncUtils.removeSongsFromSyncedPlaylist(
+                                                playlistId = playlistId,
+                                                browseId = browseId,
+                                                songs = ordered.map { it.songId to it.setVideoId },
+                                            )
                                         }
                                     }
                                     clearAction()

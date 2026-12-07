@@ -23,15 +23,16 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -56,16 +57,22 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.constants.PlayerStyle
 import com.mochyy.mochymusic.ui.player.styles.AlternatePlayerStyle
+import com.mochyy.mochymusic.ui.player.styles.LocalModuleStyle
 import com.mochyy.mochymusic.ui.player.styles.StyleActions
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.LookShapes
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.ui.theme.lookFill
 import com.mochyy.mochymusic.ui.utils.stableStatusBars
 
 // a card a row above the one in view is gone: it fades as it slides up out of the way
@@ -77,9 +84,9 @@ private fun variantFade(column: Int, row: Int, studio: PlayerStudioState, e: Flo
 
 /** the selector's geometry at progress [e] (0 the full player, 1 cards) on a [w] x [h] screen */
 internal class CardGeometry(val e: Float, val w: Float, val h: Float, gapPx: Float) {
-    val scale = 1f + (CardScale - 1f) * e
+    val scale = 1f + (cardScaleFor(w, h) - 1f) * e
     val stride = w * scale + gapPx
-    val centerY = h / 2f + (CardCenterY * h - h / 2f) * e
+    val centerY = h / 2f + (cardCenterYFor(w, h) * h - h / 2f) * e
     val cardW = w * scale
     val cardH = h * scale
     // a column's variants sit one card and a gap apart, top to bottom
@@ -90,11 +97,17 @@ internal class CardGeometry(val e: Float, val w: Float, val h: Float, gapPx: Flo
     fun visibleY(row: Int, rowPosition: Float) = abs(centerY(row, rowPosition) - h / 2f) < h / 2f + cardH / 2f
 }
 
-/**
- * Applies the selector card transform to the live player sheet: the player shrinks into the card
- * of the style it's showing, which follows the selector's scroll. The backgrounds box (the cover
- * editor scrolled down) shrinks it the same way, into a box higher up.
- */
+// caches quantized rounded shapes so swiping at constant corner radius allocates nothing and avoids rebuilding clip paths every frame
+private val SelectorCornerShapes = android.util.SparseArray<CornerBasedShape>()
+
+private fun cachedCornerShape(radiusPx: Float): CornerBasedShape {
+    // a square theme's shape is one shared object anyway, and caching it would keep it after the theme goes
+    if (LookShapes.square) return RoundedCornerShape(0)
+    val key = (radiusPx.coerceAtLeast(0f) * 2f).roundToInt()
+    return SelectorCornerShapes.get(key) ?: RoundedCornerShape(key / 2f).also { SelectorCornerShapes.put(key, it) }
+}
+
+// applies the selector card transform to the live player sheet, the player shrinks into the card of the style it's showing which follows the selector's scroll, and the backgrounds box shrinks it the same way into a box higher up
 fun Modifier.studioSheetLayer(studio: PlayerStudioState): Modifier = graphicsLayer {
     // under the middle part's still, nothing of the live player needs drawing
     if (studio.sheetCovered) {
@@ -136,7 +149,7 @@ fun Modifier.studioSheetLayer(studio: PlayerStudioState): Modifier = graphicsLay
     translationX = tx
     translationY = ty
     // the shape is in the layer's own (unscaled) units
-    shape = RoundedCornerShape(corner.coerceAtLeast(0f) / scale.coerceAtLeast(0.01f))
+    shape = cachedCornerShape(corner / scale.coerceAtLeast(0.01f))
     clip = true
 }
 
@@ -311,11 +324,46 @@ fun PlayerSelectorOverlay(
                     }
                 ),
         ) {
-            // every style, as itself
-            styles.forEachIndexed { index, style ->
-                key(style) {
-                    val column = studio.columnOf(index)
-                    val row = studio.rowOf(index)
+            // only mount cards within a one column lookahead around the viewport and the live card only during a style handoff instead of inflating all 10 plus full screen player styles at once, which removes the opening freeze and swipe stutter
+            val mountedIndices by remember(studio, styles, lastColumn) {
+                derivedStateOf {
+                    val pos = studio.page.value
+                    val minCol = (floor(pos).toInt() - 1).coerceIn(0, lastColumn)
+                    val maxCol = (ceil(pos).toInt() + 1).coerceIn(0, lastColumn)
+                    val focusCol = pos.roundToInt().coerceIn(0, lastColumn)
+                    val live = studio.livePage
+                    val handoff = studio.handoff.value > 0.001f
+                    buildList(6) {
+                        styles.indices.forEach { index ->
+                            val isLive = index == live
+                            if (isLive) {
+                                if (handoff) add(index)
+                                return@forEach
+                            }
+                            val column = studio.columnOf(index)
+                            if (column !in minCol..maxCol) return@forEach
+                            val row = studio.rowOf(index)
+                            val rp = studio.rows(column).value
+                            val inRowWindow = if (column == focusCol) {
+                                row in floor(rp).toInt()..(ceil(rp).toInt() + 1)
+                            } else {
+                                row == rp.roundToInt()
+                            }
+                            if (inRowWindow) add(index)
+                        }
+                    }
+                }
+            }
+            mountedIndices.forEach { index ->
+                val style = styles[index]
+                val column = studio.columnOf(index)
+                val row = studio.rowOf(index)
+                val cardKey: Any = if (style == PlayerStyle.MODULE) {
+                    moduleStyleAt(styles, index)?.key ?: "module:$index"
+                } else {
+                    style
+                }
+                key(cardKey) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -323,30 +371,33 @@ fun PlayerSelectorOverlay(
                                 val g = geometry()
                                 val position = studio.page.value
                                 val rowPosition = studio.rows(column).value
-                                // the live card is the player itself, except while a newly picked
-                                // style is being built behind it: then its card covers it, and
-                                // fades into it as it grows
+                                // the live card is the player itself except while a newly picked style is being built behind it, then its card covers it and fades into it as it grows
                                 val live = index == studio.livePage
                                 val leaving = rowLeaving(row, rowPosition) * variantFade(column, row, studio, g.e)
                                 val visible = g.visible(column, position) && g.visibleY(row, rowPosition) && leaving > 0f &&
                                     (!live || studio.handoff.value > 0.001f)
-                                alpha = if (!visible) 0f else if (live) studio.handoff.value.coerceIn(0f, 1f) * leaving else leaving
+                                if (!visible) {
+                                    alpha = 0f
+                                    return@graphicsLayer
+                                }
+                                alpha = if (live) studio.handoff.value.coerceIn(0f, 1f) * leaving else leaving
                                 scaleX = g.scale
                                 scaleY = g.scale
                                 translationX = g.centerX(column, position) - w / 2f
                                 translationY = g.centerY(row, rowPosition) - h / 2f
                                 // springs settle a hair past their ends: a corner must never go below zero
-                                shape = RoundedCornerShape(CardCorner.toPx() * g.e.coerceIn(0f, 1f) / g.scale.coerceAtLeast(0.01f))
+                                shape = cachedCornerShape(CardCorner.toPx() * g.e.coerceIn(0f, 1f) / g.scale.coerceAtLeast(0.01f))
                                 clip = true
                             }
                             .background(Color.Black),
                     ) {
-                        // every card built, the live one too: picking a style hands over to its
-                        // card, which mustn't be built in the frame it has to cover the player
                         when (style) {
                             PlayerStyle.FLAGSHIP -> FlagshipPreview(flagship = true)
-                            PlayerStyle.CLASSIC -> FlagshipPreview()
                             PlayerStyle.TURNTABLE -> FlagshipPreview(turntable = true)
+                            // each module card draws its own module style, the one at its place among them
+                            PlayerStyle.MODULE -> CompositionLocalProvider(LocalModuleStyle provides moduleStyleAt(styles, index)) {
+                                AlternatePlayerStyle(style = style, actions = previewActions, preview = true, modifier = Modifier.fillMaxSize())
+                            }
                             else -> AlternatePlayerStyle(style = style, actions = previewActions, preview = true, modifier = Modifier.fillMaxSize())
                         }
                     }
@@ -436,12 +487,12 @@ fun PlayerSelectorOverlay(
                         .align(Alignment.CenterStart)
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
+                        .lookFill(Color.White.copy(alpha = 0.12f), CircleShape)
                         .clickable(enabled = active) { studio.back() },
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.arrow_back_ios),
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.back_button_desc),
                         tint = Color.White,
                         modifier = Modifier.size(15.dp).offset(x = 2.dp),
                     )
@@ -450,11 +501,11 @@ fun PlayerSelectorOverlay(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("Styles", color = Color.White, style = studioText(StudioType.Title, FontWeight.Bold))
+                    Text(stringResource(R.string.ps_studio_styles), color = Color.White, style = studioText(StudioType.Title, FontWeight.Bold))
                     AnimatedContent(
-                        // the module style goes by the name its look gives it
+                        // a module style goes by the name its look gives it, and its sub-style's
                         targetState = styles.getOrNull(focused)?.let { style ->
-                            if (style == PlayerStyle.MODULE) com.mochyy.mochymusic.modules.skin.ActiveSkin.current?.player?.name ?: style.selectorName
+                            if (style == PlayerStyle.MODULE) moduleStyleAt(styles, focused)?.title ?: style.selectorName
                             else style.selectorName
                         }.orEmpty(),
                         transitionSpec = {
@@ -503,14 +554,17 @@ fun PlayerSelectorOverlay(
                 val style = styles.getOrNull(focused)
                 Row(
                     modifier = Modifier
+                        // on its side they keep to about the card's width instead of stretching across the screen
+                        .then(if (w > h) Modifier.widthIn(max = 440.dp) else Modifier)
                         .fillMaxWidth()
                         .padding(horizontal = 30.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     // edit stays in its place, only dimmed where there's nothing to edit, so set never moves under the finger
-                    val editable = style?.editable == true
-                    CardButton("Edit", enabled = active && editable, dimmed = !editable, onClick = { onEdit(focused) }, modifier = Modifier.weight(1f))
-                    CardButton("Set", enabled = active, onClick = { currentOnSet(focused, 0f) }, modifier = Modifier.weight(1f))
+                    val editable = style?.editable == true ||
+                        (style == PlayerStyle.MODULE && moduleStyleAt(styles, focused)?.player?.let { it.edit.isNotEmpty() || it.editor != null || it.customise != null } == true)
+                    CardButton(stringResource(R.string.ps_studio_edit), enabled = active && editable, dimmed = !editable, onClick = { onEdit(focused) }, modifier = Modifier.weight(1f))
+                    CardButton(stringResource(R.string.ps_studio_set), enabled = active, onClick = { currentOnSet(focused, 0f) }, modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -529,10 +583,16 @@ private fun CardButton(
         modifier = modifier
             .height(40.dp)
             .clip(RoundedCornerShape(50))
-            .background(Color.White.copy(alpha = if (dimmed) 0.06f else 0.15f))
+            .lookFill(Color.White.copy(alpha = if (dimmed) 0.06f else 0.15f), RoundedCornerShape(50))
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(text = label, color = Color.White.copy(alpha = if (dimmed) 0.35f else 1f), style = studioText(StudioType.Button))
     }
+}
+
+// the module style a card stands for: module cards follow mochy's own, one for each module style in order
+private fun moduleStyleAt(styles: List<PlayerStyle>, index: Int): com.mochyy.mochymusic.modules.skin.ModuleStyle? {
+    val first = styles.indexOf(PlayerStyle.MODULE).takeIf { it >= 0 } ?: return null
+    return com.mochyy.mochymusic.modules.skin.ActiveSkin.styles.getOrNull(index - first)
 }

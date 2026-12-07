@@ -66,7 +66,7 @@ import com.mochyy.mochymusic.ui.menu.SongMenu
 import com.mochyy.mochymusic.utils.listItemShape
 import com.mochyy.mochymusic.viewmodels.LocalFilter
 import com.mochyy.mochymusic.viewmodels.LocalSearchViewModel
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -91,9 +91,10 @@ fun LocalSearchScreen(
 
     val lazyListState = rememberLazyListState()
 
+    // only hide the keyboard when the user actually scrolls, not when search matches arrive and shift the list
     LaunchedEffect(Unit) {
-        snapshotFlow { lazyListState.firstVisibleItemScrollOffset }
-            .drop(1)
+        snapshotFlow { lazyListState.isScrollInProgress }
+            .filter { it }
             .collect {
                 keyboardController?.hide()
             }
@@ -190,7 +191,7 @@ fun LocalSearchScreen(
                         song = item,
                         showInLibraryIcon = true,
                         isActive = item.id == mediaMetadata?.id,
-                        isPlaying = isPlaying,
+                        isPlaying = isPlaying && item.id == mediaMetadata?.id,
                         shape = listItemShape(index, items.size),
                         trailingContent = {
                             IconButton(
@@ -253,7 +254,7 @@ fun LocalSearchScreen(
                     is Album -> AlbumListItem(
                         album = item,
                         isActive = item.id == mediaMetadata?.album?.id,
-                        isPlaying = isPlaying,
+                        isPlaying = isPlaying && item.id == mediaMetadata?.album?.id,
                         modifier = Modifier
                             .clickable {
                                 onDismiss()

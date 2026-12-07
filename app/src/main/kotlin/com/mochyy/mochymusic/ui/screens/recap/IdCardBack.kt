@@ -1,7 +1,4 @@
-// IdCardBack.kt
-//
-// The back of the profile ID card: a real Code 128 barcode (a phone camera reads it), hidden under
-// a silver scratch-off strip, and the green scanner sweep that "reads" it before the recap opens.
+// the back of the profile id card, a real code 128 barcode a phone camera reads hidden under a silver scratch off strip, and the green scanner sweep that reads it before the recap opens
 
 package com.mochyy.mochymusic.ui.screens.recap
 
@@ -46,8 +43,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import com.mochyy.mochymusic.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -158,10 +157,7 @@ internal class ScratchState {
     }
 }
 
-/**
- * The card's back face, upright (the flip that shows it is the caller's). [scratch] null = no
- * coating left. [scan] runs 0..1 for the scanner sweep; [verdict] colours its ending.
- */
+// the card's back face upright, the flip that shows it is the caller's, scratch null means no coating left, scan runs 0 to 1 for the scanner sweep and the verdict colours its ending
 @Composable
 internal fun IdCardBack(
     username: String,
@@ -173,11 +169,14 @@ internal fun IdCardBack(
     scan: () -> Float = { 0f },
     verdict: () -> ScanVerdict? = { null },
     onScratchProgress: (Float) -> Unit = {},
+    marqueeRunning: () -> Boolean = { true },
 ) {
     val name = username.trim().ifEmpty { "{username}" }
     val modules = remember(payload) { Code128.encode(payload) }
     val measurer = rememberTextMeasurer()
     val haptics = LocalHapticFeedback.current
+    val verifiedLabel = stringResource(R.string.recap_stamp_verified)
+    val invalidLabel = stringResource(R.string.recap_stamp_invalid)
 
     BoxWithConstraints(
         modifier = modifier
@@ -207,7 +206,7 @@ internal fun IdCardBack(
                     if (s > 0f) drawScanner(modules, bars, s, v, u)
                     if (v != null && s >= 0.86f) {
                         val p = easeOutBack(((s - 0.86f) / 0.14f).coerceIn(0f, 1f))
-                        val label = if (v == ScanVerdict.Valid) "VERIFIED" else "INVALID"
+                        val label = if (v == ScanVerdict.Valid) verifiedLabel else invalidLabel
                         val color = if (v == ScanVerdict.Valid) ScanGreen else ScanRed
                         val layout = measurer.measure(label, stampStyle.copy(color = color), softWrap = false, maxLines = 1)
                         val center = bars.center
@@ -243,6 +242,7 @@ internal fun IdCardBack(
                     .width(unit * 40f)
                     .fillMaxHeight(),
                 fontSizeSp = unit.value * 17f,
+                running = marqueeRunning,
             )
         }
     }
@@ -399,10 +399,7 @@ private fun DrawScope.drawBarcode(modules: BooleanArray, area: Rect, color: Colo
     }
 }
 
-/**
- * Corner brackets close in, a green laser sweeps the bars twice lighting them up as it passes,
- * then the whole code flashes - green when it's good, red when it isn't.
- */
+// corner brackets close in, a green laser sweeps the bars twice lighting them up as it passes, then the whole code flashes green when it's good and red when it isn't
 private fun DrawScope.drawScanner(modules: BooleanArray, bars: Rect, s: Float, verdict: ScanVerdict?, u: Float) {
     val tint = if (verdict == ScanVerdict.Invalid && s > 0.74f) ScanRed else ScanGreen
     val frame = Rect(bars.left - 10f * u, bars.top - 10f * u, bars.right + 10f * u, bars.bottom + 22f * u)

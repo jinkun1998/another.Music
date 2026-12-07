@@ -1,7 +1,4 @@
-// LibraryEntityListScreen.kt
-//
-// The generic A-Z list behind Songs, Artists, Playlists and each import source's songs. One
-// implementation for all of them: the only real differences are the subtitle and what a tap does.
+// the generic a to z lsit behind songs, artists, playlists and each import source's songs, one implementation for all of them since the only real differences are the subtitle and what a tap does
 
 package com.mochyy.mochymusic.ui.screens.library
 
@@ -16,7 +13,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.TextFieldValue
@@ -26,7 +22,6 @@ import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.ui.component.GlassState
 import com.mochyy.mochymusic.ui.screens.search.rememberCollapseProgress
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 
 /** A flattened row: either a section header or an item. */
 private sealed interface IndexedRow<out T> {
@@ -63,7 +58,7 @@ fun <T> LibraryEntityListScreen(
     val listState = rememberLazyListState()
     val glassState = remember { GlassState() }
     val collapse = rememberCollapseProgress(listState)
-    val scope = rememberCoroutineScope()
+    val glide = rememberIndexGlide(listState)
     val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
 
     val playerConnection = LocalPlayerConnection.current
@@ -72,8 +67,7 @@ fun <T> LibraryEntityListScreen(
     val nowPlaying by metadataFlow.collectAsState()
     val isPlaying by (playerConnection?.isEffectivelyPlaying ?: remember { MutableStateFlow(false) }).collectAsState()
 
-    // Sectioned here rather than trusting the caller: an index rail against an unsorted list is
-    // meaningless, and every caller wants it in index order anyway.
+    // sectioned here rather than trusting the caller since an index rail against an unsorted list is meaningless and every caller wants it in index order anyway
     val sections = remember(items, query.text) {
         val q = query.text.trim()
         val visible = if (q.isBlank()) {
@@ -165,9 +159,7 @@ fun <T> LibraryEntityListScreen(
             LibraryIndexRail(
                 sections = sections.map { it.first },
                 onSectionSelected = { key ->
-                    sectionIndex[key]?.let { index ->
-                        scope.launch { listState.animateScrollToItem(index) }
-                    }
+                    sectionIndex[key]?.let(glide::glideTo)
                 },
                 modifier = Modifier.fillMaxSize(),
             )

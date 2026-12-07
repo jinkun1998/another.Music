@@ -2,6 +2,7 @@
 
 package com.mochyy.mochymusic.ui.menu
 
+import androidx.compose.ui.res.pluralStringResource
 import com.mochyy.mochymusic.ui.component.SheetHeaderGap
 import com.mochyy.mochymusic.ui.component.SheetHeaderButton
 import com.mochyy.mochymusic.ui.component.SheetHeader
@@ -44,7 +45,7 @@ import androidx.core.net.toUri
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
-import com.music.innertube.YouTube
+import com.mochyy.mochymusic.backend.CatalogBackend
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.LocalDownloadUtil
 import com.mochyy.mochymusic.LocalPlayerConnection
@@ -88,8 +89,9 @@ fun PlaylistMenu(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val syncUtils = com.mochyy.mochymusic.LocalSyncUtils.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val dbPlaylist by database.playlist(playlist.id).collectAsState(initial = playlist)
+    val dbPlaylist by remember(database, playlist.id) { database.playlist(playlist.id) }.collectAsState(initial = playlist)
     var songs by remember {
         mutableStateOf(emptyList<Song>())
     }
@@ -112,7 +114,7 @@ fun PlaylistMenu(
 
     val editable: Boolean = playlist.playlist.isEditable == true
 
-    val isPinned by database.speedDialDao.isPinned(playlist.id).collectAsState(initial = false)
+    val isPinned by remember(database, playlist.id) { database.speedDialDao.isPinned(playlist.id) }.collectAsState(initial = false)
     val resync = rememberPlaylistResync(playlist.id, playlist.playlist.browseId, navController, onDismiss)
 
     LaunchedEffect(songs) {
@@ -209,20 +211,10 @@ fun PlaylistMenu(
                         showDeletePlaylistDialog = false
                         onDismiss()
                         database.transaction {
-
-                            if (playlist.playlist.bookmarkedAt != null) {
-
-                                update(playlist.playlist.toggleLike())
-                            }
-
                             delete(playlist.playlist)
                         }
-
-                        coroutineScope.launch(Dispatchers.IO) {
-                            playlist.playlist.browseId?.let { YouTube.deletePlaylist(it) }
-                            // Its generated or picked cover is no use to anyone now.
-                            PlaylistCoverStore.deleteStale(context.applicationContext, playlist.id, null)
-                        }
+                        // runs on SyncUtils' application scope + durable offline queue so closing the menu never cancels deletion on YouTube
+                        syncUtils.deleteSyncedPlaylist(playlist.playlist, deleteLocally = false)
                     }
                 ) {
                     Text(text = stringResource(android.R.string.ok))
@@ -235,7 +227,7 @@ fun PlaylistMenu(
     SheetHeader(
         thumbnailUrl = playlist.thumbnails.firstOrNull(),
         title = playlist.playlist.name,
-        subtitle = if (playlist.songCount == 1) "1 song" else "${playlist.songCount} songs",
+        subtitle = pluralStringResource(R.plurals.pc_detail_songs, playlist.songCount, playlist.songCount),
         trailing = if (playlist.playlist.isEditable != true) {
             {
                 SheetHeaderButton(
@@ -283,7 +275,9 @@ fun PlaylistMenu(
                                     playerConnection.playQueue(
                                         ListQueue(
                                             title = playlist.playlist.name,
-                                            items = songs.map(Song::toMediaItem)
+                                            items = songs.map(Song::toMediaItem),
+                                            playlistId = if (autoPlaylist == false) playlist.id else null,
+                                            disableShuffle = autoPlaylist == false && playlist.playlist.mixItEnabled,
                                         )
                                     )
                                 }
@@ -334,7 +328,7 @@ fun PlaylistMenu(
                                     },
                                     onClick = {
                                         coroutineScope.launch(Dispatchers.IO) {
-                                            YouTube.playlist(browseId).getOrNull()?.playlist?.let { playlistItem ->
+                                            CatalogBackend.playlist(browseId).getOrNull()?.playlist?.let { playlistItem ->
                                                 playlistItem.radioEndpoint?.let { radioEndpoint ->
                                                     withContext(Dispatchers.Main) {
                                                         playerConnection.playQueue(YouTubeQueue(radioEndpoint))
@@ -395,6 +389,25 @@ fun PlaylistMenu(
         item {
             Material3MenuGroup(
                 items = buildList {
+                    if (autoPlaylist != true && navController != null) {
+                        add(
+                            Material3MenuItemData(
+                                title = { Text(text = stringResource(R.string.mixit_title)) },
+                                description = { Text(text = stringResource(R.string.mixit_menu_desc)) },
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_mix_it),
+                                        contentDescription = null,
+                                        tint = Color(0xFFF5D64B),
+                                    )
+                                },
+                                onClick = {
+                                    onDismiss()
+                                    navController.navigate("local_playlist/${playlist.id}?mixIt=true")
+                                }
+                            )
+                        )
+                    }
                     if (editable && autoPlaylist != true) {
                         add(
                             Material3MenuItemData(
@@ -414,6 +427,7 @@ fun PlaylistMenu(
                                         context = context,
                                         topSongId = songs.firstOrNull()?.id,
                                         topSongArtworkUrl = songs.firstOrNull()?.song?.thumbnailUrl,
+                                        syncUtils = syncUtils,
                                     )
                                 }
                             )
@@ -423,7 +437,7 @@ fun PlaylistMenu(
                         Material3MenuItemData(
                             title = {
                                 Text(
-                                    text = if (isPinned) "Unpin from library" else "Pin to library"
+                                    text = stringResource(if (isPinned) R.string.unpin_from_speed_dial else R.string.pin_to_speed_dial)
                                 )
                             },
                             icon = {
@@ -499,7 +513,8 @@ fun PlaylistMenu(
                                             )
                                         },
                                         onClick = {
-                                            songs.forEach { song ->
+                                            // imported files are already on the phone, with nothing online to download
+                                            songs.filterNot { it.song.isLocal }.forEach { song ->
                                                 val downloadRequest =
                                                     DownloadRequest
                                                         .Builder(song.id, song.id.toUri())

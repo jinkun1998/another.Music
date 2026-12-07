@@ -1,8 +1,4 @@
-// SimilarDesign.kt
-//
-// "similar to <artist>" and Home's Artist list share one page: a blurred band from an artist's
-// photo with the title on it, START OF THE LINE, then everything grouped by kind: the artists,
-// the playlists they're on, their songs, their newest records.
+// similar to an artist and home's artist list share one page, a blurred band from an artist's photo with the title on it, then everything grouped by kind, the artists, the playlists they're on, their songs and their newest records
 
 package com.mochyy.mochymusic.ui.screens.artist
 
@@ -38,7 +34,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +46,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,6 +100,7 @@ import com.mochyy.mochymusic.ui.component.detail.TrackSubtitleStyle
 import com.mochyy.mochymusic.ui.component.detail.TrackTitleStyle
 import com.mochyy.mochymusic.ui.component.containerTransformSource
 import com.mochyy.mochymusic.ui.component.glassRoot
+import com.mochyy.mochymusic.ui.component.lookCover
 import com.mochyy.mochymusic.ui.component.navigateToTab
 import com.mochyy.mochymusic.ui.component.rememberRevealSeenState
 import com.mochyy.mochymusic.ui.component.revealOnAppear
@@ -112,42 +109,35 @@ import com.mochyy.mochymusic.ui.menu.YouTubeArtistMenu
 import com.mochyy.mochymusic.ui.menu.YouTubePlaylistMenu
 import com.mochyy.mochymusic.ui.menu.YouTubeSongMenu
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.theme.rememberCoverThemeColor
+import com.mochyy.mochymusic.ui.theme.squarable
 import com.mochyy.mochymusic.ui.utils.SnapLayoutInfoProvider
 import com.mochyy.mochymusic.ui.utils.SoftBlurTransformation
 import com.mochyy.mochymusic.ui.utils.backToMain
 import com.mochyy.mochymusic.ui.utils.resize
 import com.mochyy.mochymusic.utils.rememberPreference
 import com.mochyy.mochymusic.viewmodels.SimilarGroups
-import com.music.innertube.models.AlbumItem
-import com.music.innertube.models.ArtistItem
-import com.music.innertube.models.PlaylistItem
-import com.music.innertube.models.SongItem
-import com.music.innertube.models.WatchEndpoint
-import com.music.innertube.models.YTItem
+import com.mochyy.mochymusic.module.catalog.AlbumItem
+import com.mochyy.mochymusic.module.catalog.ArtistItem
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
+import com.mochyy.mochymusic.module.catalog.SongItem
+import com.mochyy.mochymusic.module.catalog.WatchEndpoint
+import com.mochyy.mochymusic.module.catalog.CatalogItem
 
-private val SmallLineStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Bold,
-    fontSize = 26.sp,
-    lineHeight = 28.sp,
-    letterSpacing = PlaylistTracking,
+private val SmallLineStyleCache = com.mochyy.mochymusic.ui.theme.subheadingTextStyle(
+    TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 28.sp, letterSpacing = PlaylistTracking),
 )
+private val SmallLineStyle: TextStyle get() = SmallLineStyleCache.current()
 
-private val BigLineStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Bold,
-    fontSize = 44.sp,
-    lineHeight = 46.sp,
-    letterSpacing = (-0.07).em,
+private val BigLineStyleCache = com.mochyy.mochymusic.ui.theme.headingTextStyle(
+    TextStyle(fontWeight = FontWeight.Bold, fontSize = 44.sp, lineHeight = 46.sp, letterSpacing = (-0.07).em),
 )
+private val BigLineStyle: TextStyle get() = BigLineStyleCache.current()
 
-private val TallCardShape = RoundedCornerShape(20.dp)
+private val TallCardShape by squarable { RoundedCornerShape(20.dp) }
 
-/**
- * the page both screens are. [groups] is null while the first answer is on its way, and
- * [deepLoading] holds bones where the songs and records will land.
- */
+// the page both screens are, groups is null while the frist answer is on its way and deep loading holds bones where the songs and records will land
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SimilarPage(
@@ -158,9 +148,9 @@ internal fun SimilarPage(
     groups: SimilarGroups?,
     deepLoading: Boolean,
     artistsTitle: String,
-    playlistsTitle: String = "Featured Playlist",
-    songsTitle: String = "Featured songs",
-    albumsTitle: String = "New from them",
+    playlistsTitle: String = stringResource(R.string.supplemental_featured_playlist),
+    songsTitle: String = stringResource(R.string.supplemental_featured_songs),
+    albumsTitle: String = stringResource(R.string.supplemental_artist_new_releases),
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val menuState = LocalMenuState.current
@@ -198,7 +188,7 @@ internal fun SimilarPage(
     }
     val glassState = remember { GlassState() }
 
-    fun open(item: YTItem) {
+    fun open(item: CatalogItem) {
         when (item) {
             is SongItem -> if (item.id == mediaMetadata?.id) {
                 playerConnection.togglePlayPause()
@@ -211,7 +201,7 @@ internal fun SimilarPage(
         }
     }
 
-    fun showMenu(item: YTItem) {
+    fun showMenu(item: CatalogItem) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         menuState.show {
             when (item) {
@@ -346,6 +336,7 @@ internal fun SimilarPage(
                                 modifier = Modifier.revealOnAppear(key = "albums", seenState = revealSeen),
                             ) {
                                 items(groups.albums, key = { it.id }) { album ->
+                                    val active = album.id == mediaMetadata?.album?.id
                                     HomeCoverCard(
                                         title = album.title,
                                         subtitle = listOfNotNull(
@@ -354,8 +345,8 @@ internal fun SimilarPage(
                                         ).joinToString(" · ").ifBlank { null },
                                         thumbnailUrl = album.thumbnail,
                                         sharedElementKey = "album-${album.id}",
-                                        isActive = album.id == mediaMetadata?.album?.id,
-                                        isPlaying = isPlaying,
+                                        isActive = active,
+                                        isPlaying = active && isPlaying,
                                         modifier = Modifier.combinedClickable(
                                             interactionSource = null,
                                             indication = HomeCardHighlight,
@@ -373,7 +364,7 @@ internal fun SimilarPage(
                     ) {
                         item(key = "empty") {
                             Text(
-                                text = "Nothing to show here yet",
+                                text = stringResource(R.string.supplemental_nothing_here),
                                 style = TrackSubtitleStyle.copy(fontSize = 13.sp),
                                 color = Color.White.copy(alpha = 0.6f),
                                 modifier = Modifier.padding(horizontal = PlaylistInset, vertical = 28.dp),
@@ -401,10 +392,7 @@ internal fun SimilarPage(
     }
 }
 
-/**
- * the photo, small and heavily softened (a 64px copy blurred once, so it looks the same on every
- * Android version and costs nothing to draw), fading into the page under the two title lines
- */
+// the photo small and heavily softened, a 64px copy blurred once so it looks the same on every android version and costs nothing to draw, fading into the page under the two title lines
 @Composable
 private fun SimilarTitleBand(
     imageUrl: String?,
@@ -431,7 +419,7 @@ private fun SimilarTitleBand(
                 model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.lookCover().fillMaxSize(),
             )
         }
         Box(
@@ -487,7 +475,7 @@ internal fun StartOfTheLine(modifier: Modifier = Modifier) {
     ) {
         ReceiptLine()
         Text(
-            text = "START OF THE LINE",
+            text = stringResource(R.string.supplemental_start_of_line),
             style = ReceiptCenterStyle,
             color = Color.White.copy(alpha = 0.78f),
             maxLines = 1,
@@ -542,7 +530,7 @@ private fun TallPlaylistCard(
             model = playlist.thumbnail?.resize(544, 544),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.lookCover().fillMaxSize(),
         )
         Box(
             modifier = Modifier
@@ -622,13 +610,14 @@ internal fun PagedSongGrid(
     ) {
         items(items = songs, key = { it.id }) { song ->
             Box(modifier = Modifier.width(columnWidth)) {
+                val active = song.id == activeId
                 HomeTrackRow(
                     thumbnailUrl = song.thumbnail,
                     songId = song.id,
                     title = song.title,
                     subtitle = song.artists.joinToString { it.name },
-                    isActive = song.id == activeId,
-                    isPlaying = isPlaying,
+                    isActive = active,
+                    isPlaying = active && isPlaying,
                     onClick = { onClick(song) },
                     onLongClick = { onMenu(song) },
                     onMoreClick = { onMenu(song) },

@@ -53,10 +53,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.music.innertube.models.AlbumItem
-import com.music.innertube.models.ArtistItem
-import com.music.innertube.models.PlaylistItem
-import com.music.innertube.models.SongItem
+import com.mochyy.mochymusic.module.catalog.AlbumItem
+import com.mochyy.mochymusic.module.catalog.ArtistItem
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
+import com.mochyy.mochymusic.module.catalog.SongItem
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.LocalPlayerAwareWindowInsets
 import com.mochyy.mochymusic.LocalPlayerConnection
@@ -71,7 +71,7 @@ import com.mochyy.mochymusic.utils.getGroupedShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
-import com.music.innertube.utils.YouTubeUrlParser
+import com.mochyy.mochymusic.module.catalog.MediaUrlParser
 import com.mochyy.mochymusic.ui.menu.YouTubeAlbumMenu
 import com.mochyy.mochymusic.ui.menu.YouTubeArtistMenu
 import com.mochyy.mochymusic.ui.menu.YouTubePlaylistMenu
@@ -80,7 +80,7 @@ import com.mochyy.mochymusic.viewmodels.OnlineSearchSuggestionViewModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
@@ -111,9 +111,10 @@ fun OnlineSearchScreen(
 
     val lazyListState = rememberLazyListState()
 
+    // only hide the keyboard when the user actually scrolls, not when suggestions arrive and shift the list
     LaunchedEffect(Unit) {
-        snapshotFlow { lazyListState.firstVisibleItemScrollOffset }
-            .drop(1)
+        snapshotFlow { lazyListState.isScrollInProgress }
+            .filter { it }
             .collect {
                 keyboardController?.hide()
             }
@@ -121,7 +122,7 @@ fun OnlineSearchScreen(
 
     LaunchedEffect(query) {
         snapshotFlow { query }.collectLatest {
-            if (YouTubeUrlParser.isYouTubeUrl(it)) {
+            if (MediaUrlParser.isRecognizedUrl(it)) {
                 viewModel.query.value = it
             } else {
                 kotlinx.coroutines.delay(300L)
@@ -144,7 +145,7 @@ fun OnlineSearchScreen(
                 onOpen = { recent ->
                     when (recent.kind) {
                         RecentSearch.Kind.Song -> playerConnection.playQueue(
-                            YouTubeQueue(com.music.innertube.models.WatchEndpoint(videoId = recent.id)),
+                            YouTubeQueue.radio(recent.id),
                         )
                         RecentSearch.Kind.Album -> navController.navigate("album/${recent.id}")
                         RecentSearch.Kind.Artist -> navController.navigate("artist/${recent.id}")
@@ -248,14 +249,15 @@ fun OnlineSearchScreen(
         }
 
         itemsIndexed(viewState.items, key = { _, it -> "item_${it.id}" }) { index, item ->
+            val active = when (item) {
+                is SongItem -> mediaMetadata?.id == item.id
+                is AlbumItem -> mediaMetadata?.album?.id == item.id
+                else -> false
+            }
             YouTubeListItem(
                 item = item,
-                isActive = when (item) {
-                    is SongItem -> mediaMetadata?.id == item.id
-                    is AlbumItem -> mediaMetadata?.album?.id == item.id
-                    else -> false
-                },
-                isPlaying = isPlaying,
+                isActive = active,
+                isPlaying = active && isPlaying,
                 shape = listItemShape(index, viewState.items.size),
                 trailingContent = {
                     IconButton(

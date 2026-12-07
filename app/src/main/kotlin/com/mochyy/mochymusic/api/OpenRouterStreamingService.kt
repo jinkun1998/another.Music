@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -19,11 +20,17 @@ import kotlinx.serialization.json.*
 import timber.log.Timber
 
 object OpenRouterStreamingService {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val client by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(com.mochyy.mochymusic.utils.AppProxy.dispatcher)
+            .connectionPool(com.mochyy.mochymusic.utils.AppProxy.connectionPool)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
     private val JSON = "application/json; charset=utf-8".toMediaType()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -33,10 +40,17 @@ object OpenRouterStreamingService {
         apiKey: String,
         baseUrl: String,
         model: String,
-        mode: String
+        mode: String,
+        extraInstructions: String = "",
     ): Flow<StreamChunk> = flow {
         if (text.isBlank()) {
             emit(StreamChunk.Error("Input text is empty"))
+            return@flow
+        }
+
+        val resolvedUrl = baseUrl.trim().ifBlank { "https://openrouter.ai/api/v1/chat/completions" }.toHttpUrlOrNull()
+        if (resolvedUrl == null || !TranslationProviders.allowsUrl(resolvedUrl)) {
+            emit(StreamChunk.Error("The API address must use HTTPS (plain http only works for your own computer or home network)"))
             return@flow
         }
 
@@ -57,6 +71,23 @@ CRITICAL RULES:
 6. If uncertain, provide best approximation but maintain line count"""
 
             val userPrompt = when (mode) {
+                "Romanized" -> """Romanize/transliterate the following $lineCount lines into simple Latin script using ONLY basic English letters (a-z, A-Z).
+
+CRITICAL REQUIREMENTS:
+- Use ONLY simple ASCII characters (a-z, A-Z, 0-9, basic punctuation)
+- NO special characters like ā, ī, ū, ñ, ç, etc.
+- NO diacritics or accent marks
+- If text is already in Latin script, return it UNCHANGED
+- For non-Latin scripts (Hindi, Chinese, Japanese, Korean, Cyrillic, etc.), provide simple romanization
+- DO NOT translate meaning, only convert script to simple English letters
+- Keep all punctuation and formatting
+- Preserve line-by-line structure exactly
+
+Input ($lineCount lines):
+$text
+
+Output MUST be a JSON array with EXACTLY $lineCount strings using ONLY simple ASCII characters."""
+
                 "Transcribed" -> """Transcribe/transliterate the following $lineCount lines phonetically into $targetLanguage script.
 
 CRITICAL REQUIREMENTS:
@@ -92,7 +123,7 @@ Output MUST be a JSON array with EXACTLY $lineCount strings."""
                 })
                 put(JSONObject().apply {
                     put("role", "user")
-                    put("content", userPrompt)
+                    put("content", if (extraInstructions.isBlank()) userPrompt else "$userPrompt\n\nExtra wishes from the listener (follow them, but keep the JSON array and line count rules):\n${extraInstructions.trim()}")
                 })
             }
 
@@ -107,7 +138,7 @@ Output MUST be a JSON array with EXACTLY $lineCount strings."""
             }
 
             val request = Request.Builder()
-                .url(baseUrl.ifBlank { "https://openrouter.ai/api/v1/chat/completions" })
+                .url(resolvedUrl)
                 .apply {
                     if (apiKey.isNotBlank()) {
                         addHeader("Authorization", "Bearer ${apiKey.trim()}")

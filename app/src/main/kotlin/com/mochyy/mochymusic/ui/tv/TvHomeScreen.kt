@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,7 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.music.innertube.models.YTItem
+import com.mochyy.mochymusic.module.catalog.CatalogItem
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
@@ -90,6 +91,7 @@ import com.mochyy.mochymusic.viewmodels.HomeViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import java.time.LocalDate
 
 // one card in home's header: the month's recap, or one of the phone's own hero picks
@@ -113,7 +115,7 @@ private sealed interface TvHomeRow {
     val key: String
     val title: String
 
-    data class Online(override val key: String, override val title: String, val items: List<YTItem>) : TvHomeRow
+    data class Online(override val key: String, override val title: String, val items: List<CatalogItem>) : TvHomeRow
     data class Library(override val key: String, override val title: String, val items: List<LocalItem>) : TvHomeRow
 }
 
@@ -128,7 +130,8 @@ internal fun TvHomeScreen(profile: TvProfile, viewModel: HomeViewModel = hiltVie
     LaunchedEffect(player) { player?.let(viewModel::attachPlayer) }
 
     val playing by remember(player) { player?.mediaMetadata ?: MutableStateFlow<MediaMetadata?>(null) }.collectAsState()
-    val isPlaying by remember(player) { player?.isPlaying ?: MutableStateFlow(false) }.collectAsState()
+    // read by the hero's words only, so play and pause don't recompose all of home
+    val isPlaying = remember(player) { player?.isPlaying ?: MutableStateFlow(false) }.collectAsState()
     val lastPlayed by viewModel.lastPlayedSong.collectAsState()
     val keepListening by viewModel.keepListening.collectAsState()
     val dailyDiscover by viewModel.dailyDiscover.collectAsState()
@@ -166,14 +169,16 @@ internal fun TvHomeScreen(profile: TvProfile, viewModel: HomeViewModel = hiltVie
         }
     }
 
-    // a focused card's picture takes the backdrop after a short pause, so racing along a row doesn't load every one
+    // a focused card's picture takes the backdrop after a short pause, so racing along a row doesn't load every one; a flow, so each press doesn't recompose home
     var focusedArt by remember { mutableStateOf<String?>(null) }
-    var pendingArt by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(pendingArt) {
-        delay(350)
-        focusedArt = pendingArt
+    val pendingArt = remember { MutableStateFlow<String?>(null) }
+    LaunchedEffect(Unit) {
+        pendingArt.collectLatest {
+            delay(350)
+            focusedArt = it
+        }
     }
-    val backdrop = focusedArt ?: hero?.art ?: rows.firstNotNullOfOrNull { row ->
+    val restingArt = hero?.art ?: rows.firstNotNullOfOrNull { row ->
         when (row) {
             is TvHomeRow.Online -> row.items.firstOrNull()?.thumbnail
             is TvHomeRow.Library -> row.items.firstOrNull()?.thumbnailUrl
@@ -191,8 +196,9 @@ internal fun TvHomeScreen(profile: TvProfile, viewModel: HomeViewModel = hiltVie
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val heroHeight = maxHeight * 0.66f
-        TvHomeBackdrop(
-            url = backdrop,
+        TvFocusedBackdrop(
+            focused = { focusedArt },
+            resting = restingArt,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(heroHeight + 70.dp)
@@ -210,10 +216,10 @@ internal fun TvHomeScreen(profile: TvProfile, viewModel: HomeViewModel = hiltVie
                         TvHeroText(
                             card = hero,
                             profileName = profile.name,
-                            isPlaying = isPlaying && hero is TvHeroCard.Pick && hero.item.mediaId != null && hero.item.mediaId == playing?.id,
+                            isPlaying = { isPlaying.value && hero is TvHeroCard.Pick && hero.item.mediaId != null && hero.item.mediaId == playing?.id },
                             focus = heroFocus,
                             onFocused = {
-                                pendingArt = null
+                                pendingArt.value = null
                                 scope.launch { listState.animateScrollToItem(0) }
                             },
                             onTurn = { step ->
@@ -239,8 +245,8 @@ internal fun TvHomeScreen(profile: TvProfile, viewModel: HomeViewModel = hiltVie
                 items(rows, key = { it.key }, contentType = { it::class.simpleName }) { row ->
                     Box(Modifier.padding(top = 14.dp).tvReveal(row.key, seen)) {
                         when (row) {
-                            is TvHomeRow.Online -> TvShelf(title = row.title, items = row.items, onFocused = { pendingArt = it.thumbnail })
-                            is TvHomeRow.Library -> TvLocalShelf(row.title, row.items, onFocused = { pendingArt = it.thumbnailUrl })
+                            is TvHomeRow.Online -> TvShelf(title = row.title, items = row.items, onFocused = { pendingArt.value = it.thumbnail })
+                            is TvHomeRow.Library -> TvLocalShelf(row.title, row.items, onFocused = { pendingArt.value = it.thumbnailUrl })
                         }
                     }
                 }
@@ -254,7 +260,7 @@ internal fun TvHomeScreen(profile: TvProfile, viewModel: HomeViewModel = hiltVie
 private fun TvHeroText(
     card: TvHeroCard?,
     profileName: String,
-    isPlaying: Boolean,
+    isPlaying: () -> Boolean,
     focus: FocusRequester,
     onFocused: () -> Unit,
     onTurn: (Int) -> Unit,
@@ -275,9 +281,9 @@ private fun TvHeroText(
                 when (shown) {
                     is TvHeroCard.Recap -> Text(stringResource(R.string.tv_recap_headline), style = TvText.Hero)
                     is TvHeroCard.Pick -> {
-                        val label = shown.item.label(isPlaying)
+                        val label = shown.item.label(isPlaying())
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label.text, style = TvText.Sub.copy(color = Color(0xFFD0D0D0), fontSize = 12.sp))
+                            Text(if (label.textRes != 0) stringResource(label.textRes) else label.text, style = TvText.Sub.copy(color = Color(0xFFD0D0D0), fontSize = 12.sp))
                             label.subject?.let { subject ->
                                 Spacer(Modifier.width(6.dp))
                                 label.coverUrl?.let {
@@ -374,6 +380,7 @@ private fun rememberHomeRows(viewModel: HomeViewModel, keepListening: List<Local
         HomeCategory.Kind.MoreLikeArtist to stringResource(R.string.home_more_like),
         HomeCategory.Kind.YourGenre to stringResource(R.string.home_because_you_listen_to),
         HomeCategory.Kind.NewGenre to stringResource(R.string.home_try_something_new),
+        HomeCategory.Kind.SpotifyForYou to stringResource(R.string.home_spotify_for_you),
     )
     val newFromArtists = stringResource(R.string.home_new_from_your_artists)
 
@@ -383,15 +390,15 @@ private fun rememberHomeRows(viewModel: HomeViewModel, keepListening: List<Local
             fun addCategories(count: Int = 1) = repeat(count) {
                 val category = pending.removeFirstOrNull() ?: return@repeat
                 val title = when (category.kind) {
-                    HomeCategory.Kind.NewFromArtists -> newFromArtists
-                    else -> labels[category.kind]?.let { "$it · ${category.title}" } ?: category.title
+                    HomeCategory.Kind.NewFromArtists -> category.label?.let { "$it · $newFromArtists" } ?: newFromArtists
+                    else -> (category.label ?: labels[category.kind])?.let { "$it · ${category.title}" } ?: category.title
                 }
                 if (category.items.isNotEmpty()) add(TvHomeRow.Online("category_${category.id}", title, category.items))
             }
             fun addLocal(key: String, title: String, items: List<LocalItem>?) {
                 if (!items.isNullOrEmpty()) add(TvHomeRow.Library(key, title, items))
             }
-            fun addOnline(key: String, title: String, items: List<YTItem>?) {
+            fun addOnline(key: String, title: String, items: List<CatalogItem>?) {
                 if (!items.isNullOrEmpty()) add(TvHomeRow.Online(key, title, items))
             }
 
@@ -414,6 +421,12 @@ private fun rememberHomeRows(viewModel: HomeViewModel, keepListening: List<Local
             sections.drop(1).forEachIndexed { index, section -> addOnline("home_${index + 1}_${section.title}", section.title, section.items) }
         }.distinctBy { it.key }
     }
+}
+
+// reads the focused card's picture itself, so a card settling recomposes the backdrop alone and not all of home
+@Composable
+private fun TvFocusedBackdrop(focused: () -> String?, resting: String?, modifier: Modifier = Modifier) {
+    TvHomeBackdrop(url = focused() ?: resting, modifier = modifier)
 }
 
 // the big picture behind home's and the artist page's header: anchored right, its own left and bottom edges melting away so no line ever shows where it starts
@@ -467,12 +480,13 @@ internal fun TvLocalShelf(title: String, items: List<LocalItem>, onFocused: ((Lo
                 contentPadding = PaddingValues(start = TvSpace.Start, end = TvSpace.End, top = 10.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(items, key = { it.id }, contentType = { it::class.simpleName }) { item ->
+                itemsIndexed(items, key = { index, item -> "${item.id}#$index" }, contentType = { _, item -> item::class.simpleName }) { _, item ->
                     TvItemCard(
                         title = item.title,
                         subtitle = item.tvSubtitle(),
                         thumbnailUrl = item.thumbnailUrl,
                         round = item is Artist,
+                        transformKey = tvTransformKey(item),
                         onFocused = onFocused?.let { { it(item) } },
                         onLongClick = (item as? Song)?.let { song -> { actions.openMenu(song.tvRef()) } },
                         onClick = { actions.open(item) },

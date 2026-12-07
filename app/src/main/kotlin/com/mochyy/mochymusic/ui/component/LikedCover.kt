@@ -1,9 +1,4 @@
-// LikedCover.kt
-//
-// Liked songs' cover, the same everywhere it shows (Home, the Library, playlist lists, the Liked
-// page itself): the colours of the four songs liked last, blended softly corner to corner, with a
-// white heart on top. it's drawn rather than a picture, so it's a handful of gradients at any size
-// and doesn't need blur, which older phones can't do.
+// liked songs' cover the same everywhere it shows, the colours of the four songs liked last blended softly corner to corner with a white heart on top, drawn instead of a picture so it's a handful of gradients at any size and needs no blur which older phones cant do, and the image version saves the same drawing for places that only take an image link
 
 package com.mochyy.mochymusic.ui.component
 
@@ -85,12 +80,12 @@ object LikedCoverColors {
                     .data(url)
                     .size(112, 112)
                     .allowHardware(false)
+                    .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
                     .build()
                 val bitmap = context.imageLoader.execute(request).image?.toBitmap() ?: return@withContext null
                 val argb = withContext(Dispatchers.Default) {
                     val palette = Palette.from(bitmap).maximumColorCount(12).generate()
-                    // the colour the cover is mostly made of, leaning towards ones with some colour in
-                    // them and away from near-black and near-white backgrounds
+                    // the colour the cover is mostly made of, leaning towards ones with some colour in them and away from near black and near white backgrounds
                     palette.swatches.maxByOrNull { swatch ->
                         val (_, saturation, lightness) = swatch.hsl
                         swatch.population * (0.35f + saturation) * (1.15f - abs(lightness - 0.45f) * 1.6f).coerceAtLeast(0.1f)
@@ -106,8 +101,7 @@ object LikedCoverColors {
         }
     }
 
-    // keeps the hue and evens out the rest, so no one cover shouts over the others and the heart
-    // always reads. a grey cover stays grey: lifting its saturation would turn it red (hue 0)
+    // keeps the hue and evens out the rest so no one cover shouts over the others and the heart always reads, a grey cover stays grey since lifting its saturation would turn it red
     private fun tone(argb: Int): Int {
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(argb, hsl)
@@ -140,10 +134,7 @@ fun rememberLikedCoverColors(): List<Color> {
 // where each colour sits: just inside its corner, so the four run into each other
 private val Anchors = listOf(Offset(0.1f, 0.08f), Offset(0.94f, 0.14f), Offset(0.06f, 0.9f), Offset(0.92f, 0.94f))
 
-/**
- * the cover itself; it fills [modifier]'s size and is clipped by the caller. [heartSize] is the
- * heart's width against the cover's.
- */
+// the cover itself, it fills the modifier's size and is clipped by the caller, heart size is the heart's width against the cover's
 @Composable
 fun LikedCover(
     modifier: Modifier = Modifier,
@@ -159,45 +150,9 @@ fun LikedCover(
     Box(
         contentAlignment = heartAlignment,
         modifier = modifier.drawWithCache {
-            val corners = listOf(c0, c1, c2, c3)
-            // the four averaged, under everything, so no corner of it is ever left bare
-            val base = corners.fold(0 to Color.Transparent) { (n, acc), c ->
-                (n + 1) to Color(ColorUtils.blendARGB(acc.toArgb(), c.toArgb(), 1f / (n + 1)))
-            }.second
-            val radius = size.maxDimension * 0.9f
-            // dithered: a soft blend this wide bands on 8-bit screens otherwise
-            val paints = corners.mapIndexed { i, c ->
-                android.graphics.Paint().apply {
-                    isDither = true
-                    shader = RadialGradient(
-                        size.width * Anchors[i].x,
-                        size.height * Anchors[i].y,
-                        radius,
-                        intArrayOf(c.toArgb(), c.copy(alpha = 0.72f).toArgb(), c.copy(alpha = 0f).toArgb()),
-                        floatArrayOf(0f, 0.36f, 1f),
-                        Shader.TileMode.CLAMP,
-                    )
-                }
-            }
-            // a little darker towards the edges, which gives it depth and keeps the heart on top
-            val shade = android.graphics.Paint().apply {
-                isDither = true
-                shader = RadialGradient(
-                    size.width / 2f,
-                    size.height / 2f,
-                    size.maxDimension * 0.78f,
-                    intArrayOf(0, 0, Color.Black.copy(alpha = 0.22f).toArgb()),
-                    floatArrayOf(0f, 0.4f, 1f),
-                    Shader.TileMode.CLAMP,
-                )
-            }
+            val paints = LikedCoverPaints(listOf(c0, c1, c2, c3), size.width, size.height)
             onDrawBehind {
-                drawRect(base)
-                drawIntoCanvas { canvas ->
-                    val native = canvas.nativeCanvas
-                    paints.forEach { native.drawRect(0f, 0f, size.width, size.height, it) }
-                    native.drawRect(0f, 0f, size.width, size.height, shade)
-                }
+                drawIntoCanvas { canvas -> paints.draw(canvas.nativeCanvas, size.width, size.height) }
             }
         },
     ) {
@@ -209,5 +164,98 @@ fun LikedCover(
                 .fillMaxWidth(heartSize)
                 .aspectRatio(1f),
         )
+    }
+}
+
+// the cover's gradients for one size and set of colours, so the live cover and its saved picture are drawn the same
+private class LikedCoverPaints(corners: List<Color>, width: Float, height: Float) {
+    // the four averaged, under everything, so no corner of it is ever left bare
+    private val base = android.graphics.Paint().apply {
+        color = corners.fold(0 to Color.Transparent) { (n, acc), c ->
+            (n + 1) to Color(ColorUtils.blendARGB(acc.toArgb(), c.toArgb(), 1f / (n + 1)))
+        }.second.toArgb()
+    }
+
+    // dithered: a soft blend this wide bands on 8-bit screens otherwise
+    private val corners = corners.mapIndexed { i, c ->
+        android.graphics.Paint().apply {
+            isDither = true
+            shader = RadialGradient(
+                width * Anchors[i].x,
+                height * Anchors[i].y,
+                maxOf(width, height) * 0.9f,
+                intArrayOf(c.toArgb(), c.copy(alpha = 0.72f).toArgb(), c.copy(alpha = 0f).toArgb()),
+                floatArrayOf(0f, 0.36f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+    }
+
+    // a little darker towards the edges, which gives it depth and keeps the heart on top
+    private val shade = android.graphics.Paint().apply {
+        isDither = true
+        shader = RadialGradient(
+            width / 2f,
+            height / 2f,
+            maxOf(width, height) * 0.78f,
+            intArrayOf(0, 0, Color.Black.copy(alpha = 0.22f).toArgb()),
+            floatArrayOf(0f, 0.4f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+
+    fun draw(canvas: android.graphics.Canvas, width: Float, height: Float) {
+        // a rect, not drawColor: that fills the whole clip, and on the liked page nothing clips the cover, so it greyed the screen under the songs
+        canvas.drawRect(0f, 0f, width, height, base)
+        corners.forEach { canvas.drawRect(0f, 0f, width, height, it) }
+        canvas.drawRect(0f, 0f, width, height, shade)
+    }
+}
+
+// liked songs' cover saved as a picture, for the places that only take an image link (home's cards, their colours, lists)
+object LikedCoverImage {
+    private const val Folder = "liked_cover"
+    private const val Size = 512
+    private const val HeartShare = 0.4f
+
+    // the picture for the songs liked last, drawn once per set of colours and reused; null if it couldn't be written
+    suspend fun url(context: Context, likedCovers: List<String>): String? {
+        val colors = LikedCoverColors.of(context, likedCovers)
+        val key = colors.joinToString("-") { Integer.toHexString(it.toArgb()) }
+        return withContext(Dispatchers.IO) {
+            val folder = java.io.File(context.filesDir, Folder).apply { mkdirs() }
+            val file = java.io.File(folder, "liked.$key.webp")
+            if (!file.exists()) {
+                val written = runCatching { write(context, colors, file) }.isSuccess
+                if (!written) return@withContext null
+                // the colours moved on, so the older pictures are no use
+                folder.listFiles()?.forEach { if (it != file) it.delete() }
+            }
+            android.net.Uri.fromFile(file).toString()
+        }
+    }
+
+    private fun write(context: Context, colors: List<Color>, file: java.io.File) {
+        val bitmap = android.graphics.Bitmap.createBitmap(Size, Size, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        LikedCoverPaints(colors, Size.toFloat(), Size.toFloat()).draw(canvas, Size.toFloat(), Size.toFloat())
+        androidx.core.content.ContextCompat.getDrawable(context, R.drawable.favorite_border)?.mutate()?.let { heart ->
+            val side = (Size * HeartShare).toInt()
+            val start = (Size - side) / 2
+            heart.setBounds(start, start, start + side, start + side)
+            heart.setTint(android.graphics.Color.WHITE)
+            heart.draw(canvas)
+        }
+        @Suppress("DEPRECATION")
+        val format = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            android.graphics.Bitmap.CompressFormat.WEBP
+        }
+        // written beside it first, so a cut-short write never leaves a broken picture in its place
+        val partial = java.io.File(file.parentFile, file.name + ".part")
+        partial.outputStream().buffered().use { bitmap.compress(format, 92, it) }
+        bitmap.recycle()
+        check(partial.renameTo(file)) { "couldn't put the liked cover in place" }
     }
 }

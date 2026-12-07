@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,7 +78,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
@@ -101,6 +104,7 @@ import com.mochyy.mochymusic.constants.AiProviderKey
 import com.mochyy.mochymusic.constants.DeeplApiKey
 import com.mochyy.mochymusic.constants.DeeplFormalityKey
 import com.mochyy.mochymusic.constants.LyricsHighBloomKey
+import com.mochyy.mochymusic.constants.LyricsSoftLightKey
 import com.mochyy.mochymusic.constants.OpenRouterApiKey
 import com.mochyy.mochymusic.constants.OpenRouterBaseUrlKey
 import com.mochyy.mochymusic.constants.OpenRouterModelKey
@@ -137,17 +141,10 @@ import com.mochyy.mochymusic.ui.utils.stableStatusBarsPadding
 
 private const val ActiveLineViewportFraction = 0.055f
 
-/**
- * Floor under [ActiveLineViewportFraction], and in practice the value that wins: the active line
- * rests exactly one lyric row from the top, leaving the just-finished line — and only that line —
- * above it. One row is a 40sp line plus 16dp of vertical padding on each side.
- */
+// the lowest the active line viewport goes and the value that wins in practice, the line rests one lyric row from the top leaving only the just finished line above
 private val MinPastLineVisibleHeight = 72.dp
 
-/**
- * The list's top and bottom padding, worked out from its height while it is measured. The height
- * is written by the box around the list, so the immersive toggle relayouts instead of recomposing.
- */
+// the list's top and bottom padding worked out from its height while measured, so the immersive toggle relayouts instead of recomposing
 private class LyricsListPadding : PaddingValues {
     var heightPx = 0
     var density = 1f
@@ -173,10 +170,7 @@ internal const val LyricsRecenterDurationMs = RecenterDurationMs
 /** Style 2's recenter curve (the original). */
 internal val LyricsRecenterEasing = CubicBezierEasing(0.5f, 0.45f, 0f, 1f)
 
-/**
- * Style 1's recenter curve: eases in instead of starting at speed, so the list never gets a kick
- * at the start of a line change.
- */
+// style 1's recenter curve eases in instead of starting at speed, so the list never kicks at the start of a line change
 internal val LyricsSmoothRecenterEasing = CubicBezierEasing(0.42f, 0f, 0.16f, 1f)
 
 internal fun recenterEasingFor(style: com.mochyy.mochymusic.constants.LyricsMotionStyle) =
@@ -188,11 +182,7 @@ private const val IdleRecenterDelayMs = 3_500L
 
 private const val TopFadeFraction = 0.10f
 
-/**
- * Where a start-aligned line's text begins inside its row, and the middle of its first line: the
- * point the card's lyric grows from. (The row's padding and tap inset put the text at the artwork's
- * left edge, 16dp down; a lyric line is 40sp tall.)
- */
+// where a start aligned line's text begins inside its row and the middle of its first line, the point the card's lyric grows from
 private val LineAnchorX = LyricsHeaderArtX
 private val LineAnchorY = 16.dp + 20.dp
 
@@ -218,10 +208,7 @@ fun LyricsScreen(
 
     isMorphing: Boolean = false,
 
-    /**
-     * How far the page has grown out of the bottom card (unclamped); 1 when it isn't growing from
-     * it. Drives the rows rising into place and the card's line flying to its own.
-     */
+    // how far the page has grown out of the bottom card, 1 when it isn't growing from it, drives the rows rising and the card's line flying
     enterProgressProvider: () -> Float = { 1f },
 
     morph: CardMorphState? = null,
@@ -232,20 +219,33 @@ fun LyricsScreen(
     // off where the lyrics sit in a panel beside the cover, with no header of their own (the landscape flagship)
     showHeader: Boolean = true,
 
+    // the page sits right on a cover-coloured background, so resting lines can soft-light onto it
+    onCoverBackdrop: Boolean = false,
+
     modifier: Modifier = Modifier,
 ) {
+    if (com.mochyy.mochymusic.ui.theme.LookTheme.terminalLyrics) {
+        TerminalLyricsScreen(
+            onClose = onClose,
+            contentBottomInset = contentBottomInset,
+            onSwitchSource = onSwitchSource,
+            modifier = modifier,
+        )
+        return
+    }
     val playerConnection = LocalPlayerConnection.current ?: return
     val viewModel: LyricsScreenViewModel = hiltViewModel()
     val density = LocalDensity.current
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
     val lyricsEntity by playerConnection.currentLyrics.collectAsState(initial = null)
-    val progress by playerConnection.progressState.collectAsState()
-    val lyricsOffsetMs by playerConnection.lyricsOffsetMs.collectAsState()
+    // kept as state rather than read here, so 15 hz position ticks only recalculate the derived line indices
+    val progress = playerConnection.progressState.collectAsState()
+    val lyricsOffsetMs = playerConnection.lyricsOffsetMs.collectAsState()
 
     // frame-accurate, so the sweep, the gap dots and backing vocals glide at the display's rate instead of stepping with the 66ms poller
     val positionProvider = remember(playerConnection) {
-        PlaybackClock({ playerConnection.player }, { playerConnection.lyricsOffsetMs.value.toLong() })
+        PlaybackClock(playerConnection) { playerConnection.lyricsOffsetMs.value.toLong() }
     }
     val sheetDragging by rememberUpdatedState(isSheetDragging)
 
@@ -266,6 +266,7 @@ fun LyricsScreen(
                     .data(thumbnailUrl)
                     .size(100, 100)
                     .allowHardware(false)
+                    .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
                     .build()
                 val bitmap = context.imageLoader.execute(request).image?.toBitmap()
                 if (bitmap != null) {
@@ -286,9 +287,7 @@ fun LyricsScreen(
         }
     }
 
-    // Lyrics with no timing (plain text, or LRC with every line on [00:00.00]) are shown as a
-    // static sheet: every line readable, nothing blurred, no follow-playback scrolling. Played as
-    // synced, all lines counted as "already sung" a few seconds in and the whole page sat blurred.
+    // lyrics with no timing are shown as a static sheet, played as synced every line counted as already sung a few seconds in and the page sat blurred
     val parsedLyrics = remember(lyricsEntity?.lyrics) {
         val raw = lyricsEntity?.lyrics
         if (raw.isNullOrBlank() || raw == LYRICS_NOT_FOUND) {
@@ -309,17 +308,22 @@ fun LyricsScreen(
     LyricsReadings(lines, mediaMetadata?.id, viewModel.database, lyricsEntity)
 
     val currentIndex by remember(lines, unsynced) {
-        derivedStateOf { if (unsynced) -1 else LyricsUtils.findCurrentLineIndex(lines, progress.position + lyricsOffsetMs) }
+        derivedStateOf { if (unsynced) -1 else LyricsUtils.findCurrentLineIndex(lines, progress.value.position + lyricsOffsetMs.value) }
     }
 
     val anchorIndex by remember(lines, unsynced) {
-        derivedStateOf { if (unsynced) -1 else lyricAnchorIndex(lines, progress.position + lyricsOffsetMs) }
+        derivedStateOf { if (unsynced) -1 else lyricAnchorIndex(lines, progress.value.position + lyricsOffsetMs.value) }
     }
 
-    // Every instrumental gap in the song, as its own list row. Building these up front — rather
-    // than conditionally rendering dots inside the next line's item, as before — is what stops the
-    // list jumping. A gap's row grows in when the gap starts and collapses, in step with the
-    // recenter scroll, when the next line takes over (see the recenter effect below).
+    // pre-warm line wraps off the main thread once the list has measured, so scrolling past the first screenful hits the cache instead of measuring on the ui thread
+    LaunchedEffect(lines) {
+        if (lines.isNotEmpty()) {
+            delay(120)
+            withContext(Dispatchers.Default) { SteadyWraps.warmLines(lines) }
+        }
+    }
+
+    // every instrumental gap as its own list row, built up front so the list stops jumping, a gap grows in when it starts and collapses with the recenter scroll
     val rows = remember(lines) { buildLyricRows(lines) }
 
     /** Lyric line index -> its row in [rows]. Gap rows sit between lines, so the two differ. */
@@ -335,9 +339,7 @@ fun LyricsScreen(
     )
     val cascade = motionStyle.risesWords
 
-    // Opens already on the playing line. Starting at the top and scrolling down to it fought the
-    // open transition - the line the card grows into would still be moving.
-    // read once without subscribing: a read here recomposed the whole page on every line change
+    // opens already on the playing line since scrolling down to it fought the open transition, read once without subscribing or the whole page recomposed every line change
     val initialRow = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
         rowOfLine.getOrNull(anchorIndex.coerceIn(0, (lines.size - 1).coerceAtLeast(0))) ?: 0
     }
@@ -345,7 +347,7 @@ fun LyricsScreen(
     var followPlayback by remember { mutableStateOf(true) }
 
     // What the card is showing: the page's copy of it (a line, or the dots of a gap) is what the card grows into.
-    val cardSlot by remember(lines) { derivedStateOf { tickerSlot(lines, progress.position + lyricsOffsetMs) } }
+    val cardSlot by remember(lines) { derivedStateOf { tickerSlot(lines, progress.value.position + lyricsOffsetMs.value) } }
     val cardLine by remember { derivedStateOf { if (cardSlot.kind == TickerSlot.LINE) cardSlot.index else -1 } }
     val cardGap by remember { derivedStateOf { if (cardSlot.kind == TickerSlot.GAP) cardSlot.index else NoCardGap } }
     // its row, read only inside layers so the card moving on doesn't recompose every row
@@ -362,31 +364,44 @@ fun LyricsScreen(
     val stagger = remember(rows) { LyricsStagger(rows.size + 1) }
     LaunchedEffect(stagger) { stagger.run() }
 
-    var isAutoScrolling by remember { mutableStateOf(false) }
+    // reference counted instead of one boolean, so collectlatest cancelling an older auto scroll never clears the flag for the newer one
+    var autoScrollCount by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val isDraggedState = listState.interactionSource.collectIsDraggedAsState()
+    val userScrollingState = remember {
+        derivedStateOf { isDraggedState.value || (listState.isScrollInProgress && autoScrollCount == 0) }
+    }
+    val currentMorphing by rememberUpdatedState(isMorphing)
+    val suppressEffectsProvider = remember {
+        { userScrollingState.value || sheetDragging || currentMorphing }
+    }
+    // sharp from the first scroll until the page follows the song again: the blur used to snap back on every lift, and far lines went blank and flickered
+    val holdSharpProvider = remember { { !followPlayback } }
 
-    val userScrolling by remember {
-        derivedStateOf { listState.isScrollInProgress && !isAutoScrolling }
+    LaunchedEffect(listState) {
+        snapshotFlow { userScrollingState.value }.collect { scrolling ->
+            if (scrolling) followPlayback = false
+        }
     }
 
-    val suppressEffects = userScrolling || isSheetDragging || isMorphing
-
-    LaunchedEffect(userScrolling) {
-        if (userScrolling) followPlayback = false
-    }
-
-    LaunchedEffect(userScrolling, followPlayback) {
-        if (!followPlayback && !userScrolling) {
-            delay(IdleRecenterDelayMs)
-            followPlayback = true
+    LaunchedEffect(followPlayback, listState) {
+        if (followPlayback) return@LaunchedEffect
+        snapshotFlow { userScrollingState.value }.collectLatest { scrolling ->
+            if (!scrolling) {
+                delay(IdleRecenterDelayMs)
+                followPlayback = true
+            }
         }
     }
 
     var immersive by remember { mutableStateOf(false) }
 
-    LaunchedEffect(userScrolling, immersive) {
-        if (!userScrolling && !immersive) {
-            delay(ImmersiveDelayMs)
-            immersive = true
+    LaunchedEffect(immersive, listState) {
+        if (immersive) return@LaunchedEffect
+        snapshotFlow { userScrollingState.value }.collectLatest { scrolling ->
+            if (!scrolling) {
+                delay(ImmersiveDelayMs)
+                immersive = true
+            }
         }
     }
 
@@ -398,7 +413,7 @@ fun LyricsScreen(
         }.collect { now ->
             val last = previous
             previous = now
-            if (last < 0L || isAutoScrolling) return@collect
+            if (last < 0L || autoScrollCount > 0) return@collect
             val delta = now - last
             if (delta > ScrollDirectionThresholdPx) immersive = true
             else if (delta < -ScrollDirectionThresholdPx) immersive = false
@@ -408,7 +423,8 @@ fun LyricsScreen(
     DisposableEffect(Unit) { onDispose { onImmersiveChange(false) } }
     LaunchedEffect(immersive) { onImmersiveChange(immersive) }
 
-    val immersion by animateFloatAsState(
+    // kept as State so the 420ms hide/show only relayouts the list inset instead of recomposing LyricsScreen every frame
+    val immersion = animateFloatAsState(
         targetValue = if (immersive) 1f else 0f,
         animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)),
         label = "lyricsImmersion",
@@ -427,28 +443,22 @@ fun LyricsScreen(
         val minOffsetPx = with(density) { MinPastLineVisibleHeight.toPx() }
         val restingOffset = maxOf(viewportHeight * ActiveLineViewportFraction, minOffsetPx).roundToInt()
 
+        autoScrollCount++
         try {
-        isAutoScrolling = true
 
-        // The sheet itself on the move - the page reopening with the player, the list just built
-        // and still at its top: put the line straight where it rests. Animating it there stacked
-        // a long scroll, composing every row it passed, on top of the sheet's own open.
+        // the sheet itself is on the move, so put the line straight where it rests, animating it stacked a long scroll on top of the sheet's own open
         if (sheetDragging) {
             listState.scrollToItem(targetRow, 0)
             return@collectLatest
         }
 
-        // Compared by ROW index. This used to compare the line index against the list's item
-        // index, and every gap row before the target shifted the two apart - after the first
-        // instrumental break it measured the wrong item and scrolled to the wrong place.
+        // compared by row index, comparing the line index to the list's item index broke after the first instrumental gap and scrolled to the wrong place
         val layoutInfo = listState.layoutInfo
         val visible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetRow }
         if (visible != null) {
 
             val current = visible.offset - layoutInfo.viewportStartOffset
-            // A gap row above the target that's on its way out collapses during this same scroll
-            // (same duration and easing), and that collapse alone lifts the target by its height.
-            // Scroll only the rest, or the line would overshoot its resting place.
+            // a gap row above the target collapses during this same scroll and lifts the target by its height, so scroll only the rest or the line overshoots
             val collapsing = layoutInfo.visibleItemsInfo
                 .filter { it.index < targetRow && rows.getOrNull(it.index) is LyricRow.Interlude }
                 .sumOf { it.size }
@@ -473,28 +483,27 @@ fun LyricsScreen(
                 }
             }
         } else {
-
+            // avoid composing dozens of heavy rows along a long animated jump, jump near the target first then glide over the last few rows
+            val firstVisible = listState.firstVisibleItemIndex
+            if (kotlin.math.abs(targetRow - firstVisible) > 8) {
+                val stagingRow = (targetRow + if (targetRow > firstVisible) -4 else 4)
+                    .coerceIn(0, (rows.size - 1).coerceAtLeast(0))
+                listState.scrollToItem(stagingRow, 0)
+            }
             listState.animateScrollToItem(targetRow, 0)
         }
         } finally {
-            isAutoScrolling = false
+            autoScrollCount = (autoScrollCount - 1).coerceAtLeast(0)
         }
         }
     }
 
     /** Which gap, if any, is happening right now. [NoInterlude] when a line is being sung. */
     val activeInterlude by remember(lines, rows) {
-        derivedStateOf { activeInterludeOf(rows, progress.position + lyricsOffsetMs) }
+        derivedStateOf { activeInterludeOf(rows, progress.value.position + lyricsOffsetMs.value) }
     }
 
-    // Only honour {agent:v1}/{agent:v2} when the song actually has more than one voice. A solo
-    // track whose provider tagged every line as v2 would otherwise render entirely right-aligned.
-    //
-    // Untagged lines count as the lead voice rather than being ignored. Counting only non-null
-    // agents meant a song that tags just its answering lines — some TTML leaves the primary
-    // singer implicit — saw a single distinct agent and fell back to all-left, which is exactly
-    // the case where left/right matters most. Background vocals are excluded because they are
-    // centred regardless and would otherwise fake a second voice on a solo track.
+    // only honour the agent tags when the song has more than one voice, untagged lines count as the lead voice and background vocals are left out so a solo track doesn't fake a second voice
     val useAgentAlignment = remember(lines) { usesAgentAlignment(lines) }
     val mirrored = rememberLyricsMirrored(lines)
 
@@ -503,17 +512,27 @@ fun LyricsScreen(
     // the lines' blur by their distance from the sung one is an element blur, the glass blur switch doesn't touch it
     val (lineBlurAllowed) = rememberPreference(com.mochyy.mochymusic.constants.ElementBlurKey, defaultValue = true)
     val (lyricsHighBloom) = rememberPreference(LyricsHighBloomKey, defaultValue = true)
+    val (softLightLyrics) = rememberPreference(LyricsSoftLightKey, defaultValue = true)
+    val currentEnterProgress by rememberUpdatedState(enterProgressProvider)
+    val blend = remember(onCoverBackdrop, softLightLyrics, listState, stagger) {
+        if (onCoverBackdrop && softLightLyrics && SoftLightSupported) {
+            LyricsBackdropBlend(TopFadeFraction, BottomFadeStart) {
+                listState.layoutInfo
+                stagger.observe()
+                currentEnterProgress()
+            }
+        } else {
+            null
+        }
+    }
 
-    // Drives the per-line loading dots and lifts the readings out of the way. The button that
-    // starts a translation lives in the translation sheet, not here.
+    // drives the per line loading dots and lifts the readings out of the way, the translation button lives in the translation sheet
     val translationStatus by LyricsTranslationHelper.status.collectAsState()
     val isTranslating = translationStatus is LyricsTranslationHelper.TranslationStatus.Translating
 
     val accent = accentColor ?: MaterialTheme.colorScheme.primary
 
-    // Holding a line opens the lyrics share with that line picked. Each line's place is kept (a
-    // reference, no work) so the share can lift the line out of exactly where it sits, and fly it
-    // back there when the share closes.
+    // holding a line opens the lyrics share with it picked, each line's place is kept so the share can lift the line from where it sits and fly it back
     var shareSession by remember { mutableStateOf<LyricsShareSession?>(null) }
     val lineCoords = remember(lines) { HashMap<Int, LayoutCoordinates>() }
     val haptic = LocalHapticFeedback.current
@@ -554,8 +573,7 @@ fun LyricsScreen(
                 .fillMaxWidth()
                 .stableStatusBarsPadding()
                 .padding(horizontal = LyricsHeaderArtX)
-                // Matches where the morph layer actually draws the cover, so the hitbox sits on
-                // the artwork and the menu centres against it.
+                // matches where the morph layer draws the cover, so the hitbox sits on the artwork and the menu centres against it
                 .padding(top = LyricsHeaderArtTopFromStatusBar, bottom = 10.dp)
         ) {
 
@@ -569,21 +587,21 @@ fun LyricsScreen(
 
             Spacer(modifier = Modifier.width(18.dp))
 
-            // No menu button up here: on the lyrics page the options button takes the chevron's
-            // slot next to the seek bar (BottomSheetPlayer), within reach of the thumb.
+            // no menu button up here, on the lyrics page the options button takes the chevron's slot next to the seek bar within reach of the thumb
         }
 
         val listPadding = remember { LyricsListPadding() }
         Box(
             modifier = Modifier
                 .weight(1f)
-                // Ends at the top of the seek bar (contentBottomInset). It used to reach 28dp past
-                // its bottom, so lines scrolled behind the bar and the timestamps.
-                // Read in layout, so the immersive toggle doesn't recompose the whole page.
+                // without it the box shrinks to the no-lyrics text and parks it on the left edge
+                .fillMaxWidth()
+                // ends at the top of the seek bar and is read in layout, it used to reach 28dp past it so lines scrolled behind the bar, and the immersive toggle no longer recomposes the page
                 .layout { measurable, constraints ->
-                    val inset = (contentBottomInset * (1f - immersion)).coerceAtLeast(0.dp).roundToPx()
+                    val inset = (contentBottomInset * (1f - immersion.value)).coerceAtLeast(0.dp).roundToPx()
                     val inner = constraints.offset(vertical = -inset)
-                    listPadding.heightPx = inner.maxHeight
+                    // keep the list padding derived from the stable container height instead of changing contentpadding every frame of the immersion animation
+                    listPadding.heightPx = constraints.maxHeight
                     listPadding.density = this.density
                     val placeable = measurable.measure(inner)
                     layout(
@@ -598,10 +616,13 @@ fun LyricsScreen(
                     LyricsLoadingDots(modifier = Modifier.align(Alignment.Center))
                 } else {
                     Text(
-                        text = "No lyrics found",
+                        text = stringResource(R.string.lyrics_not_found),
                         style = MaterialTheme.typography.bodyLarge,
                         color = Color.White.copy(alpha = 0.5f),
-                        modifier = Modifier.align(Alignment.Center)
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = LyricsHeaderArtX)
                     )
                 }
             } else {
@@ -612,21 +633,27 @@ fun LyricsScreen(
                     userScrollEnabled = true,
                     modifier = Modifier
                         .fillMaxSize()
-
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-
-                        .drawWithCache {
-                            val fade = Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                TopFadeFraction to Color.Black,
-                                BottomFadeStart to Color.Black,
-                                1f to Color.Transparent,
-                            )
-                            onDrawWithContent {
-                                drawContent()
-                                drawRect(brush = fade, blendMode = BlendMode.DstIn)
+                        .then(
+                            if (blend != null) {
+                                // no buffer of its own here, it would cut the soft-lit lines off from the background; the rows fade themselves
+                                Modifier.onPlaced { blend.list = it }
+                            } else {
+                                Modifier
+                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                    .drawWithCache {
+                                        val fade = Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            TopFadeFraction to Color.Black,
+                                            BottomFadeStart to Color.Black,
+                                            1f to Color.Transparent,
+                                        )
+                                        onDrawWithContent {
+                                            drawContent()
+                                            drawRect(brush = fade, blendMode = BlendMode.DstIn)
+                                        }
+                                    }
                             }
-                        },
+                        ),
                 ) {
                     itemsIndexed(
                         items = rows,
@@ -669,7 +696,8 @@ fun LyricsScreen(
                                                 cardToPage = CardToPageLyricScale,
                                             )
                                             if (!flew) applyPageRowEnter(e, listIndex - cardLineRow.coerceAtLeast(0))
-                                        },
+                                        }
+                                        .lyricsEdgeFade(blend),
                                     onDotsStart = if (growsFromCard) {
                                         { at -> dotsStart[0] = at.x; dotsStart[1] = at.y }
                                     } else {
@@ -677,14 +705,13 @@ fun LyricsScreen(
                                     },
                                     startMs = row.startMs,
                                     endMs = row.endMs,
-                                    // A provider, not the position itself: passing the value would
-                                    // recompose this row on every playback tick.
+                                    // a provider not the position itself, passing the value would recompose this row on every playback tick
                                     positionProvider = positionProvider,
-                                    accentColor = accent,
+                                    bloom = lyricsWaveAnimation,
+                                    highBloom = lyricsHighBloom,
                                     visible = activeInterlude == row.afterIndex,
                                     collapseEasing = recenterEasingFor(motionStyle),
-                                    // The gap belongs to whoever sings next, so it waits on that
-                                    // singer's side rather than always sitting down the middle.
+                                    // the gap belongs to whoever sings next, so it waits on that singer's side instead of always sitting in the middle
                                     alignment = lines.getOrNull(row.afterIndex + 1)
                                         ?.let { alignmentFor(it, useAgentAlignment, mirrored) }
                                         ?: LyricsAlignment.CENTER,
@@ -702,11 +729,9 @@ fun LyricsScreen(
                                     }
                                 }
                                 val state = look.state
-                                val blurStage = if (suppressEffects || !lineBlurAllowed) 0 else look.blurStage
+                                val blurStage = if (!lineBlurAllowed) 0 else look.blurStage
 
-                                val romanized by entry.romanizedTextFlow.collectAsState()
-                                val ruby by entry.rubyFlow.collectAsState()
-                                val translated by entry.translatedTextFlow.collectAsState()
+                                val shown = rememberShownLyric(entry)
                                 val rowIndex = rowOfLine[index]
                                 val lineAlignment = alignmentFor(entry, useAgentAlignment, mirrored)
                                 // any alignment grows from the card: a centred or right-aligned line measures where its words start
@@ -724,8 +749,7 @@ fun LyricsScreen(
                                         .then(
                                             if (growsFromCard) {
                                                 Modifier.onGloballyPositioned { coords ->
-                                                    // Before this row's own layer, so the flight
-                                                    // below doesn't move the point it flies to.
+                                                    // before this row's own layer so the flight below doesn't move the point it flies to
                                                     val origin = coords.positionInRoot()
                                                     val startX = textStart[0].takeUnless { it.isNaN() } ?: LineAnchorX.toPx(density)
                                                     morph!!.pageLyricAnchor = androidx.compose.ui.geometry.Offset(
@@ -756,34 +780,32 @@ fun LyricsScreen(
                                             if (!flew) applyPageRowEnter(e, rowIndex - cardLineRow.coerceAtLeast(0))
                                             // the line held for sharing is out flying; no copy stays behind
                                             shareSession?.let { alpha *= it.lyricsLineAlpha(index) }
+                                            // a buffer here would cut the soft light off from the background while the row fades in
+                                            if (blend != null) compositingStrategy = CompositingStrategy.ModulateAlpha
                                         }
                                         .onPlaced { lineCoords[index] = it },
-                                    entry = entry,
+                                    entry = shown.entry,
                                     state = state,
                                     blurStage = blurStage,
-                                    suppressEffects = suppressEffects,
+                                    suppressEffectsProvider = suppressEffectsProvider,
+                                    holdSharpProvider = holdSharpProvider,
                                     positionProvider = positionProvider,
                                     accentColor = accent,
-                                    subLine = romanized,
-                                    ruby = ruby,
-                                    // Readings sit under the line normally. With a translation on
-                                    // screen they move above it, so the line keeps one thing on
-                                    // each side instead of two stacked underneath.
-                                    //
-                                    // Keyed on "translation requested", not "translation arrived",
-                                    // so the layout settles once when you press the button rather
-                                    // than shifting a second time when the text lands.
-                                    rubyPlacement = if (isTranslating || !translated.isNullOrBlank()) {
+                                    subLine = shown.subLine,
+                                    ruby = shown.ruby,
+                                    // readings sit under the line, with a translation on screen they move above it, keyed on translation requested so the layout settles once when you press the button
+                                    rubyPlacement = if (isTranslating || shown.translation != null) {
                                         RubyPlacement.ABOVE
                                     } else {
                                         RubyPlacement.BELOW
                                     },
-                                    translationLoading = isTranslating && translated.isNullOrBlank(),
-                                    translation = translated,
+                                    translationLoading = isTranslating && shown.translation == null,
+                                    translation = shown.translation,
                                     alignment = lineAlignment,
-                                    waveEnabled = lyricsWaveAnimation && !suppressEffects,
+                                    waveEnabled = lyricsWaveAnimation,
                                     motionStyle = motionStyle,
                                     highBloom = lyricsHighBloom,
+                                    blend = blend,
                                     onClick = {
                                         // Untimed lines have nowhere to seek to.
                                         if (!unsynced) {
@@ -797,8 +819,7 @@ fun LyricsScreen(
                         }
                     }
 
-                    // Where the lyrics came from, after the last line. "Unknown" and "no
-                    // connection" aren't sources, so there's nothing to credit for them.
+                    // where the lyrics came from after the last line, unknown and no connection aren't sources so they get no credit
                     val provider = lyricsEntity?.provider
                     if (provider != null && provider != "Unknown" &&
                         provider != com.mochyy.mochymusic.lyrics.LyricsHelper.NoConnectionProvider
@@ -807,11 +828,13 @@ fun LyricsScreen(
                             LyricsSourceFooter(
                                 provider = provider,
                                 onSwitchSource = onSwitchSource,
+                                rawLyrics = lyricsEntity?.lyrics,
                                 modifier = Modifier
                                     .graphicsLayer {
                                         translationY = stagger.lagOf(rows.size)
                                         applyPageRowEnter(enterProgressProvider(), rows.size - cardLineRow.coerceAtLeast(0))
                                     }
+                                    .lyricsEdgeFade(blend)
                                     .padding(horizontal = LyricsHeaderArtX)
                                     .padding(top = 36.dp),
                             )
@@ -820,8 +843,7 @@ fun LyricsScreen(
                 }
             }
 
-            // Repeat and like used to float here at the top right; they now sit under the playback
-            // timestamps in BottomSheetPlayer, where the song info row's own pair lives.
+            // repeat and like now sit under the playback timestamps in the bottom sheet player, next to the song info row's own pair
         }
 
     }
@@ -838,8 +860,7 @@ internal const val NoInterlude = Int.MIN_VALUE
 // the line the list rests on: the sung one, or an earlier one whose words are still running into it
 internal fun lyricAnchorIndex(lines: List<LyricsEntry>, positionMs: Long): Int {
     var i = LyricsUtils.findCurrentLineIndex(lines, positionMs)
-    // findCurrentLineIndex returns lines.size once playback is past the final line. Don't
-    // walk back from there looking for an anchor — there is no active line to anchor.
+    // the line finder returns the lien count once playback is past the final line, so don't walk back from there, there's no active line to anchor
     if (i <= 0 || i >= lines.size) return i
     while (i > 0) {
         val previous = i - 1
@@ -894,11 +915,7 @@ internal fun lineLook(index: Int, current: Int, anchor: Int, unsynced: Boolean, 
     return LineLook(state, blurStage)
 }
 
-/**
- * One row of the lyrics list. Instrumental gaps are rows in their own right rather than something
- * a lyric line grows when the playhead reaches it — see the comment at the [buildLyricRows] call
- * site for why that matters to scrolling.
- */
+// one row of the lyrics list, instrumental gaps are rows of their own instead of something a line grows when the playhead reaches it
 internal sealed interface LyricRow {
     /** Stable across the life of the song, so LazyColumn never re-creates a row. */
     val key: Long
@@ -907,9 +924,7 @@ internal sealed interface LyricRow {
         override val key get() = index.toLong()
     }
 
-    /**
-     * @param afterIndex the line this gap follows, or -1 for the intro before the first line.
-     */
+    // the line this gap follows, or -1 for the intro before the first lien
     data class Interlude(val afterIndex: Int, val startMs: Long, val endMs: Long) : LyricRow {
         // Offset into a range no line index can reach, so lines and interludes never collide.
         override val key get() = -1_000_000L - afterIndex
@@ -920,8 +935,7 @@ internal fun buildLyricRows(lines: List<LyricsEntry>): List<LyricRow> {
     if (lines.isEmpty()) return emptyList()
     val rows = ArrayList<LyricRow>(lines.size + 4)
 
-    // A long instrumental intro gets dots too. The old code could not show this: it keyed the dots
-    // off "the item for currentIndex + 1", and before the first line currentIndex is -1.
+    // a long instrumental intro gets dots too, the old code keyed the dots off the next item and before the frist line the current index is -1
     if (lines.first().time >= MinInterludeGapMs) {
         rows.add(LyricRow.Interlude(afterIndex = -1, startMs = 0L, endMs = lines.first().time))
     }
@@ -937,11 +951,7 @@ internal fun buildLyricRows(lines: List<LyricsEntry>): List<LyricRow> {
     return rows
 }
 
-/**
- * Maps a line's `{agent:…}` tag onto a side of the screen. `v1` leads on the left, `v2` answers on
- * the right, `v1000` is a group/chorus line and sits centred; background vocals centre as well.
- * [mirrored] swaps the sides, for lyrics written the other way round from the app (see [rememberLyricsMirrored]).
- */
+// maps a line's agent tag onto a side of the screen, v1 leads left, v2 answers right, v1000 is a chorus and centred like background vocals, mirrored swaps the sides
 internal fun alignmentFor(entry: LyricsEntry, useAgentAlignment: Boolean, mirrored: Boolean = false): LyricsAlignment {
     val side = when {
         !useAgentAlignment -> LyricsAlignment.START

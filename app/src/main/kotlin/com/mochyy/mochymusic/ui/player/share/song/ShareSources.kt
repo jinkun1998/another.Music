@@ -12,21 +12,21 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.transformations
 import coil3.toBitmap
-import com.mochyy.mochymusic.applecanvas.AppleMusicCanvasProvider
-import com.mochyy.mochymusic.canvas.MonochromeApiCanvas
 import com.mochyy.mochymusic.db.MusicDatabase
 import com.mochyy.mochymusic.db.entities.LyricsEntity
 import com.mochyy.mochymusic.lyrics.LyricsHelper
 import com.mochyy.mochymusic.lyrics.LyricsUtils
 import com.mochyy.mochymusic.playback.MusicService
 import com.mochyy.mochymusic.ui.player.CanvasArtworkPlaybackCache
+import com.mochyy.mochymusic.ui.player.findCanvas
 import com.mochyy.mochymusic.ui.player.lookUpVideo
 import com.mochyy.mochymusic.ui.player.normalizeCanvasArtistName
 import com.mochyy.mochymusic.ui.player.normalizeCanvasSongTitle
 import com.mochyy.mochymusic.ui.player.share.coverPalette
 import com.mochyy.mochymusic.ui.utils.SoftBlurTransformation
 import com.mochyy.mochymusic.ui.utils.resize
-import com.mochyy.mochymusic.utils.YTPlayerUtils
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.utils.toVideoStreams
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -71,12 +71,12 @@ private suspend fun loadBitmap(context: Context, data: Any?, size: Int, blur: So
 // the song's lyrics from the library, or fetched and kept there the same way the lyrics page does
 internal suspend fun loadShareLyrics(session: SongShareSession, database: MusicDatabase, lyricsHelper: LyricsHelper?) {
     val id = session.song.id
-    val stored = withContext(Dispatchers.IO) { database.lyrics(id).first() }
+    val stored = withContext(Dispatchers.IO) { database.lyrics(id).first() }?.takeIf { it.stillStands() }
     val raw = stored?.lyrics ?: lyricsHelper?.let { helper ->
         val fetched = runCatching { helper.getLyrics(session.song) }.getOrNull()
         if (fetched != null && fetched.provider != LyricsHelper.NoConnectionProvider) {
             withContext(Dispatchers.IO) {
-                database.query { upsert(LyricsEntity(id = id, lyrics = fetched.lyrics, provider = fetched.provider)) }
+                database.query { upsert(LyricsEntity.fromLookup(id, fetched.lyrics, fetched.provider)) }
             }
         }
         fetched?.lyrics
@@ -97,7 +97,7 @@ internal suspend fun loadLyricsOffset(session: SongShareSession, database: Music
 }
 
 // the album's looping cover from the same places the player finds it
-internal suspend fun loadAnimatedCover(session: SongShareSession) {
+internal suspend fun loadAnimatedCover(context: android.content.Context, session: SongShareSession) {
     val song = session.song
     CanvasArtworkPlaybackCache.get(song.id)?.preferredAnimationUrl?.takeIf { it.isNotBlank() }?.let {
         session.animatedCover = Fetched.Found(it)
@@ -110,14 +110,7 @@ internal suspend fun loadAnimatedCover(session: SongShareSession) {
         return
     }
     val duration = song.duration.takeIf { it > 0 }
-    val found = withContext(Dispatchers.IO) {
-        runCatching {
-            MonochromeApiCanvas.getBySongArtist(title, artist, null, duration)
-                ?.takeIf { !it.preferredAnimationUrl.isNullOrBlank() }
-                ?: AppleMusicCanvasProvider.getBySongArtist(title, artist, null, "us", duration)
-                    ?.takeIf { !it.preferredAnimationUrl.isNullOrBlank() }
-        }.getOrNull()
-    }
+    val found = runCatching { findCanvas(context, title, artist, durationSec = duration) }.getOrNull()
     if (found != null) CanvasArtworkPlaybackCache.put(song.id, found)
     session.animatedCover = found?.preferredAnimationUrl?.let { Fetched.Found(it) } ?: Fetched.Missing
 }
@@ -142,9 +135,43 @@ internal suspend fun matchMusicVideo(session: SongShareSession, service: MusicSe
     session.musicVideo = Fetched.Found(ShareMusicVideo(found.videoId, found.streams) { songMs -> map.videoMsAt(songMs) })
 }
 
+// resolves streams for a YouTube video picked from search inside Song Share; returns false if no playable video stream was found
+internal suspend fun loadPickedYouTubeVideo(session: SongShareSession, videoId: String, title: String): Boolean {
+    val streams = CatalogBackend.resolveVideoStreams(videoId).getOrNull()?.toVideoStreams() ?: return false
+    if (streams.tracks.isEmpty()) return false
+    session.pickedYouTubeTitle = title
+    session.pickedYouTubeVideo = Fetched.Found(ShareMusicVideo(videoId, streams) { it })
+    return true
+}
+
+// aligns a picked YouTube video with the song if its audio matches; unrelated videos stay on their fallback position
+internal suspend fun matchPickedYouTubeVideo(session: SongShareSession, videoId: String, service: MusicService?) {
+    if (videoId == session.song.id || service == null) return
+    val map = withTimeoutOrNull(VideoMatchTimeoutMs) { runCatching { service.matchSongToVideo(session.song.id, videoId) }.getOrNull() }
+        ?: return
+    val current = session.pickedYouTubeVideo.found?.takeIf { it.videoId == videoId } ?: return
+    session.pickedYouTubeVideo = Fetched.Found(ShareMusicVideo(current.videoId, current.streams) { songMs -> map.videoMsAt(songMs) })
+}
+
+// keeps a YouTube clip window inside the video's real duration so short loops and arbitrary videos never clip past EOF
+internal fun youtubeClipWindow(video: ShareMusicVideo, songStartMs: Long, windowLengthMs: Long): Pair<Long, Long> {
+    val safeWindow = windowLengthMs.coerceAtLeast(1L)
+    val rawStart = video.videoMsAt(songStartMs).coerceAtLeast(0L)
+    val duration = video.streams.durationMs
+    if (duration <= 0L) return rawStart to safeWindow
+    val clipLength = safeWindow.coerceAtMost(duration).coerceAtLeast(1L)
+    val maxStart = (duration - clipLength).coerceAtLeast(0L)
+    val start = when {
+        rawStart <= maxStart -> rawStart
+        maxStart == 0L -> 0L
+        else -> rawStart % maxStart
+    }
+    return start to clipLength
+}
+
 // links run out after a few hours; an export fetches fresh ones first if they have
 internal suspend fun freshMusicVideo(video: ShareMusicVideo): ShareMusicVideo {
     if (!video.streams.isExpired) return video
-    val streams = YTPlayerUtils.resolveVideoStreams(video.videoId).getOrNull() ?: return video
+    val streams = CatalogBackend.resolveVideoStreams(video.videoId).getOrNull()?.toVideoStreams() ?: return video
     return ShareMusicVideo(video.videoId, streams, video.videoMsAt)
 }

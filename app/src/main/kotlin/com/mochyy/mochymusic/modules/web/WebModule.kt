@@ -29,6 +29,8 @@ import com.mochyy.mochymusic.module.TrackMatcher
 import com.mochyy.mochymusic.module.TrackMetadata
 import com.mochyy.mochymusic.module.TrackQuery
 import com.mochyy.mochymusic.modules.DeviceDecoders
+import com.mochyy.mochymusic.modules.security.ModuleNetworkAccess
+import com.mochyy.mochymusic.modules.security.ModuleUrlGuard
 import com.mochyy.mochymusic.modules.skin.ModuleSkin
 import com.mochyy.mochymusic.modules.skin.SkinGlass
 import com.mochyy.mochymusic.modules.skin.SkinParser
@@ -52,7 +54,7 @@ internal class WebModule(
     private val resources: Resources,
     // the pictures and fonts a zip brought, when it came as one
     files: File? = null,
-) : SourceModule, LyricsModule, LookModule, MetadataModule, ModuleArt, ModuleFields, SkinSource {
+) : SourceModule, LyricsModule, LookModule, MetadataModule, ModuleArt, ModuleFields, SkinSource, FieldRanges {
 
     private val siteName = runCatching { URI(base).host }.getOrNull().orEmpty()
 
@@ -64,7 +66,12 @@ internal class WebModule(
         author = manifest.author,
     )
 
-    override val skin: ModuleSkin? = SkinParser.parse(info.id, info.name, manifest.player, manifest.font, manifest.pages, files, base, manifest.actions, manifest.glass)
+    override val skin: ModuleSkin? = SkinParser.parse(
+        info.id, info.name, manifest.player, manifest.font, manifest.pages, files, base,
+        manifest.actions, manifest.glass, manifest.players, manifest.bar, manifest.mini,
+        floating = manifest.floating, background = manifest.background, appBackground = manifest.appBackground,
+        sheet = manifest.sheet, menu = manifest.menu, sheets = manifest.sheets, theme = manifest.theme,
+    )
 
     override val icon: String? = resolveModuleArt(manifest.icon, files, base)
 
@@ -81,6 +88,8 @@ internal class WebModule(
     private val settings = ManifestSettings(manifest, skip = if (manifest.playsSongs) setOf(QualityKey, AtmosKey) else emptySet())
 
     override val fields: List<ModuleField> get() = settings.fields
+
+    override val ranges: Map<String, FieldRange> get() = settings.ranges
 
     override fun onFields(values: Map<String, String>) {
         settings.values = values
@@ -130,12 +139,21 @@ internal class WebModule(
     }
 
     override fun accountState(): AccountState {
+        if (httpOff) return AccountState.Expired(resources.getString(R.string.module_http_off))
         val reason = host.storage.get("unreachable") ?: return AccountState.SignedIn(NO_ACCOUNT_LABEL)
         val markedAt = host.storage.get("unreachable_at")?.toLongOrNull() ?: 0L
-        return if (System.currentTimeMillis() - markedAt < UnreachableRetryMs) AccountState.Expired(reason) else AccountState.SignedIn(NO_ACCOUNT_LABEL)
+        // a server on this phone is usually just asleep (termux in the background), so it's tried again much sooner
+        val retryMs = if (ModuleNetworkAccess.isOnThisPhone(info.id)) PhoneRetryMs else UnreachableRetryMs
+        return if (System.currentTimeMillis() - markedAt < retryMs) AccountState.Expired(reason) else AccountState.SignedIn(NO_ACCOUNT_LABEL)
     }
 
+    // a module on this phone, or one on the home network over plain http, while allow http is off in security & privacy
+    private val httpOff: Boolean
+        get() = !ModuleNetworkAccess.httpAllowed &&
+            (ModuleNetworkAccess.isOnThisPhone(info.id) || (ModuleNetworkAccess.allows(info.id) && base.startsWith("http://", ignoreCase = true)))
+
     override suspend fun verifyAccount(): AccountState {
+        if (httpOff) return AccountState.Expired(resources.getString(R.string.module_http_off))
         val response = runCatching { host.http(HttpRequest("$base/manifest.json", headers = headers)) }.getOrNull()
         return if (response?.ok == true) {
             host.storage.set("unreachable", null)
@@ -158,6 +176,10 @@ internal class WebModule(
 
     override suspend fun diagnose(track: TrackQuery, picks: Map<String, String>, report: (DiagnosticStep) -> Unit): ResolveResult {
         if (ModuleFeature.AudioSource !in adds) return ResolveResult.Unavailable("${info.name} doesn't play songs")
+        if (httpOff) {
+            report(DiagnosticStep("Find the song", false, resources.getString(R.string.module_http_off)))
+            return ResolveResult.Unavailable(resources.getString(R.string.module_http_off))
+        }
         val tier = picks[ChoiceQuality]?.takeIf { it in TidalNames } ?: OptionLossless
         // the atmos mix only when this phone can decode it, otherwise the stereo one plays instead of silence
         val atmos = picks[ChoiceMix] == OptionAtmos && DeviceDecoders.canPlay(AtmosCodec)
@@ -295,9 +317,8 @@ internal class WebModule(
         val response = runCatching { host.http(HttpRequest("$base/stream/${enc(track.id)}?${paramsFor(tier, atmos)}", headers = headers)) }.getOrNull()
         if (response == null || !response.ok) return null
         val answer = runCatching { json.parseToJsonElement(response.text) as? JsonObject }.getOrNull() ?: return null
-        // a locked stream would need keys mochy doesn't have
         if ((answer["encrypted"] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.contentOrNull !in setOf(null, "", "false", "none")) } == true) return null
-        val url = answer.string("url")?.takeIf { it.startsWith("http") } ?: return null
+        val url = answer.string("url")?.takeIf { ModuleUrlGuard.isSafeRemoteUrl(it, reach = ModuleNetworkAccess.reachOf(info.id)) } ?: return null
         return streamOf(url, answer, rowIsAtmos)
     }
 
@@ -378,7 +399,7 @@ internal class WebModule(
             producers = o.list("producers"),
             label = o.string("label"),
             about = o.string("about") ?: o.string("description"),
-            coverUrl = (o.string("coverUrl") ?: o.string("cover") ?: o.string("artwork"))?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+            coverUrl = (o.string("coverUrl") ?: o.string("cover") ?: o.string("artwork"))?.takeIf { ModuleUrlGuard.isSafeRemoteUrl(it, reach = ModuleNetworkAccess.reachOf(info.id)) },
             isrc = o.string("isrc"),
         )
         // an answer with nothing in it is the same as not knowing the song
@@ -414,6 +435,7 @@ internal class WebModule(
     private companion object {
         const val MissMemoryMs = 30L * 60 * 1000
         const val UnreachableRetryMs = 10L * 60 * 1000
+        const val PhoneRetryMs = 15_000L
         val headers = mapOf("Accept" to "application/json", "User-Agent" to "Mochy")
 
         // the id the audio quality page looks for to list a module's qualities

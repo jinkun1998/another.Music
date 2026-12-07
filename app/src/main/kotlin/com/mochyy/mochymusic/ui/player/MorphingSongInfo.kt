@@ -38,6 +38,12 @@ private val HeaderEndMargin = LyricsHeaderArtX
 /** A title too long for the header fades out over this much of its right end. */
 private val TitleEndFade = 20.dp
 
+// the queue page's heart chip and a gap before it, kept clear of the title (its 34dp, 10dp of gap, from its own edge margin to the title's)
+private val ChipRoom = 34.dp + 10.dp + com.mochyy.mochymusic.constants.PlayerHorizontalPadding - LyricsHeaderArtX
+
+// with the chip there the fade runs longer, so the title has faded out well before it
+private val ChipEndFade = 32.dp
+
 // the player row's own edge fade, so the flying title lands looking exactly like the one it hands over to
 private val RowEndFade = 10.dp
 
@@ -55,20 +61,12 @@ fun MorphingSongInfo(
     modifier: Modifier = Modifier,
     // the sheet's progress, only to skip composing this while collapsed; the player content around it does the fading
     sheetProgressProvider: () -> Float = { 1f },
-    /**
-     * The player's own title hides the moment this starts and this takes its place, drawn exactly
-     * like it, so it reads as that same title moving up into the header. Off (the Turntable, whose
-     * title is set differently) it fades in over the other one instead.
-     */
+    // the player's own title hides the moment this starts and this takes its place drawn exactly like it so it reads as the same title moving up into the header, off like the turntable whose title is set differently it fades in over the other one instead
     handOff: Boolean = true,
+    // how much the header's trailing chip (the queue page's heart) is there, 0 to 1; read while drawing
+    endRoom: () -> Float = { 0f },
 ) {
-    // Whether it can be seen at all. Decided in a derived state so the providers aren't read here:
-    // the source rect moves with every frame of a sheet slide, and reading it in composition
-    // recomposed this on every one of those frames.
-    //
-    // It no longer waits for the player's title to have been measured. That rect is only taken on
-    // the fully open player, and it can be clipped flat (when the controls slide away under the
-    // lyrics), so the header sometimes showed the cover with no title next to it.
+    // whether it can be seen at all, decided in a derived state so the providers aren't read here since the source rect moves every frame of a sheet slide, and it no longer waits for the player's title to be measured since that rect is only taken on the fully open player and can be clipped flat
     val shown by remember {
         derivedStateOf { lyricsProgressProvider() > 0f && sheetFade(sheetProgressProvider()) > 0f }
     }
@@ -78,15 +76,12 @@ fun MorphingSongInfo(
     val targetXPx = with(density) { TargetX.toPx() }
     val targetYPx = with(density) { targetY.toPx() }
 
-    // The lines keep the player's sizes and shrink by drawing smaller, not by laying their text out
-    // again at a new size on every frame of the move. Laid out wide enough that, at the header's
-    // size, they still reach its end.
+    // the lines keep the player's sizes and shrink by drawing smaller instead of laying their text out again every frame of the move, laid out wide enough that at the header's size they still reach its end
     val titleStyle = MaterialTheme.typography.titleLarge
     val artistStyle = MaterialTheme.typography.titleMedium
     val titleEndScale = CollapsedTitleSize.value / titleStyle.fontSize.value
     val artistEndScale = CollapsedArtistSize.value / artistStyle.fontSize.value
-    // From the title's start to the cover's margin on the right, whatever the player's own title
-    // measured.
+    // from the title's start to the cover's margin on the right, whatever the player's own title measured
     val headerWidth = (screenWidth - TargetX - HeaderEndMargin).coerceAtLeast(0.dp)
     val headerWidthPx = with(density) { headerWidth.toPx() }
     val layoutWidth = maxOf(headerWidth / minOf(titleEndScale, artistEndScale), screenWidth)
@@ -110,13 +105,15 @@ fun MorphingSongInfo(
                 .fillMaxWidth()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
-                    // what shows of the lines: as wide as the player's title at the start, the
-                    // header's width at the end, fading out over its last few dp
+                    // what shows of the lines, as wide as the player's title at the strat and the header's width at the end, fading out over its last few dp
                     val progress = lyricsProgressProvider().coerceIn(0f, 1f)
                     val sourceWidth = sourceRectProvider()?.width?.takeIf { it > 1f } ?: headerWidthPx
-                    val shownWidth = androidx.compose.ui.util.lerp(sourceWidth, headerWidthPx, progress)
+                    val chip = endRoom().coerceIn(0f, 1f)
+                    val headerEnd = headerWidthPx - ChipRoom.toPx() * chip
+                    val shownWidth = androidx.compose.ui.util.lerp(sourceWidth, headerEnd, progress)
                     clipRect(right = shownWidth) { this@drawWithContent.drawContent() }
-                    val fadePx = androidx.compose.ui.util.lerp(RowEndFade.toPx(), TitleEndFade.toPx(), progress)
+                    val headerFade = androidx.compose.ui.util.lerp(TitleEndFade.toPx(), ChipEndFade.toPx(), chip)
+                    val fadePx = androidx.compose.ui.util.lerp(RowEndFade.toPx(), headerFade, progress)
                     drawRect(
                         brush = window.fadeAt(shownWidth, fadePx),
                         size = size.copy(width = shownWidth),

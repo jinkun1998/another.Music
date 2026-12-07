@@ -33,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.constants.HideExplicitKey
 import com.mochyy.mochymusic.constants.HideVideoSongsKey
@@ -56,7 +58,7 @@ import com.mochyy.mochymusic.ui.component.SheetSearchField
 import com.mochyy.mochymusic.ui.component.TopToaster
 import com.mochyy.mochymusic.utils.dataStore
 import com.mochyy.mochymusic.utils.get
-import com.music.innertube.models.SongItem
+import com.mochyy.mochymusic.module.catalog.SongItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
@@ -66,13 +68,7 @@ import timber.log.Timber
 
 private enum class AddMusicTab { Suggested, Library }
 
-/**
- * Pushes the "Add music" sheet for a playlist, as in the mock: a search over every song (your
- * library and YouTube), chips for suggestions and your library, and Done pinned below. It goes on
- * the sheet stack, so back closes only this sheet and you land on whatever was showing before.
- *
- * @param startInLibrary open on "In library": an empty playlist has nothing to base suggestions on.
- */
+// pushes the add music sheet for a playlist as in the mock, a search over every song in your library and youtube, chips for suggestions and your library and done pinned below, it goes on the sheet stack so back closes only this sheet, and an empty playlist opens on in library since it has nothing to base suggestions on
 fun PopupSheetState.showAddMusicSheet(playlistId: String, startInLibrary: Boolean) {
     var sheet: PopupSheetHandle? = null
     val picks = AddMusicPicks()
@@ -81,13 +77,13 @@ fun PopupSheetState.showAddMusicSheet(playlistId: String, startInLibrary: Boolea
         buttonBar = {
             val database = LocalDatabase.current
             val scope = rememberCoroutineScope()
+            val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
             val count = picks.songs.size
             SheetPillButton(
                 text = when {
-                    picks.saving -> "Adding…"
-                    count == 0 -> "Done"
-                    count == 1 -> "Add 1 song"
-                    else -> "Add $count songs"
+                    picks.saving -> stringResource(R.string.supplemental_adding)
+                    count == 0 -> stringResource(R.string.done)
+                    else -> androidx.compose.ui.res.pluralStringResource(R.plurals.supplemental_add_song_count, count, count)
                 },
                 enabled = !picks.saving,
                 onClick = {
@@ -101,13 +97,13 @@ fun PopupSheetState.showAddMusicSheet(playlistId: String, startInLibrary: Boolea
                     val chosen = picks.songs.toList()
                     scope.launch(Dispatchers.IO) {
                         try {
-                            addPicksToPlaylist(database, playlistId, chosen)
+                            addPicksToPlaylist(database, playlistId, chosen, appContext)
                             withContext(Dispatchers.Main) { sheet?.dismiss() }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             Timber.tag("AddMusicSheet").e(e, "Adding songs to the playlist failed")
-                            TopToaster.error("Couldn't add those songs. Try again.")
+                            TopToaster.error(appContext.getString(R.string.supplemental_add_songs_failed))
                             picks.saving = false
                             sheet?.setLocked(false)
                         }
@@ -120,10 +116,7 @@ fun PopupSheetState.showAddMusicSheet(playlistId: String, startInLibrary: Boolea
     }
 }
 
-/**
- * The songs ticked so far. It lives as long as the sheet does, not as long as a list does, so
- * searching or switching chips never drops a pick.
- */
+// the songs ticked so far, it lives as long as the sheet does and not as long as a list does so searching or switching chips never drops a pick
 @Stable
 internal class AddMusicPicks {
     /** In the order they were ticked, which is the order they go into the playlist. */
@@ -164,8 +157,7 @@ private fun AddMusicContent(playlistId: String, startInLibrary: Boolean, picks: 
     }
     val search = rememberSongSearch(needle, library)
 
-    // While searching, back clears the search and shows the chips' lists again; the next back
-    // closes the sheet.
+    // while searching back clears the search and shows the chips' lists agian, the next back closes the sheet
     BackHandler(enabled = query.isNotEmpty()) { query = "" }
 
     val listState = rememberLazyListState()
@@ -186,7 +178,7 @@ private fun AddMusicContent(playlistId: String, startInLibrary: Boolean, picks: 
             .fillMaxHeight(),
     ) {
         Text(
-            text = "Add music",
+            text = stringResource(R.string.add_music),
             color = Color.White,
             fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
@@ -199,7 +191,7 @@ private fun AddMusicContent(playlistId: String, startInLibrary: Boolean, picks: 
         SheetSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = "Search all songs",
+            placeholder = stringResource(R.string.supplemental_search_all_songs),
         )
 
         Spacer(Modifier.height(12.dp))
@@ -212,7 +204,7 @@ private fun AddMusicContent(playlistId: String, startInLibrary: Boolean, picks: 
                 .horizontalScroll(rememberScrollState()),
         ) {
             AddMusicChip(
-                text = "Recommended for this playlist",
+                text = stringResource(R.string.supplemental_playlist_recommended),
                 selected = needle.isEmpty() && tab == AddMusicTab.Suggested,
                 onClick = {
                     query = ""
@@ -220,7 +212,7 @@ private fun AddMusicContent(playlistId: String, startInLibrary: Boolean, picks: 
                 },
             )
             AddMusicChip(
-                text = "In library",
+                text = stringResource(R.string.supplemental_in_library),
                 selected = needle.isEmpty() && tab == AddMusicTab.Library,
                 onClick = {
                     query = ""
@@ -257,7 +249,7 @@ private fun LazyListScope.searchResults(
     }
 
     if (results.library.isNotEmpty()) {
-        item(key = "library-label") { SheetLabel("in your library", Modifier.padding(bottom = 6.dp)) }
+        item(key = "library-label") { SheetLabel(stringResource(R.string.your_library), Modifier.padding(bottom = 6.dp)) }
         librarySongRows("library-hit", results.library, added, picks)
         item(key = "library-gap") { Spacer(Modifier.height(14.dp)) }
     }
@@ -265,18 +257,18 @@ private fun LazyListScope.searchResults(
     val online = results.online
     when {
         online == null -> {
-            item(key = "online-label") { SheetLabel("all songs", Modifier.padding(bottom = 6.dp)) }
+            item(key = "online-label") { SheetLabel(stringResource(R.string.songs), Modifier.padding(bottom = 6.dp)) }
             item(key = "online-bones") { PickRowBones(rows = 4) }
         }
         online.isNotEmpty() -> {
-            item(key = "online-label") { SheetLabel("all songs", Modifier.padding(bottom = 6.dp)) }
+            item(key = "online-label") { SheetLabel(stringResource(R.string.songs), Modifier.padding(bottom = 6.dp)) }
             onlineSongRows("online", online, added, picks)
         }
         results.onlineFailed -> item(key = "online-failed") {
-            SheetNote("Couldn't search online. Check your connection and try again.")
+            SheetNote(stringResource(R.string.supplemental_online_search_failed))
         }
         results.library.isEmpty() -> item(key = "nothing") {
-            SheetNote("Nothing found for “${results.query}”.")
+            SheetNote(stringResource(R.string.supplemental_search_nothing, results.query))
         }
     }
 }
@@ -290,10 +282,10 @@ private fun LazyListScope.suggestedSongs(
         suggestions == null -> item(key = "suggested-bones") { PickRowBones() }
         suggestions.isNotEmpty() -> onlineSongRows("suggested", suggestions, inPlaylist.orEmpty(), picks)
         inPlaylist?.isEmpty() == true -> item(key = "suggested-empty") {
-            SheetNote("Add a few songs first and we'll suggest more that fit.")
+            SheetNote(stringResource(R.string.supplemental_playlist_suggestions_empty))
         }
         else -> item(key = "suggested-failed") {
-            SheetNote("No suggestions right now. Check your connection, or search for a song above.")
+            SheetNote(stringResource(R.string.supplemental_playlist_suggestions_failed))
         }
     }
 }
@@ -302,7 +294,7 @@ private fun LazyListScope.librarySongs(library: List<Song>?, added: Set<String>,
     when {
         library == null -> item(key = "library-bones") { PickRowBones() }
         library.isEmpty() -> item(key = "library-empty") {
-            SheetNote("Your library is empty. Search above to find any song.")
+            SheetNote(stringResource(R.string.supplemental_library_search_empty))
         }
         else -> librarySongRows("library", library, added, picks)
     }

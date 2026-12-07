@@ -25,10 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
@@ -67,10 +65,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.mochyy.mochymusic.ui.component.pressBounce
 import com.mochyy.mochymusic.ui.screens.audiolab.LabColors
+import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.ui.theme.squarable
 
 // how far the customize page's cards sit in from the screen's sides, the same as every other settings page
 internal val CustomisePageMargin = 20.dp
@@ -81,8 +82,8 @@ internal const val MaxCoverRadius = 45f
 // how round covers are until someone changes it, and where the reset puts them back
 internal const val DefaultCoverRadius = 25f
 
-internal val CardShape = RoundedCornerShape(22.dp)
-internal val SliderCardShape = RoundedCornerShape(20.dp)
+internal val CardShape by squarable { RoundedCornerShape(22.dp) }
+internal val SliderCardShape by squarable { RoundedCornerShape(20.dp) }
 private val RoundingCardHeight = 186.dp
 internal val StyleCardHeight = 187.dp
 internal val CardTextInset = 22.dp
@@ -99,36 +100,25 @@ private val ArcTail = 12.dp
 // the outline round the style that's in use
 private val HighlightColor = Color.White.copy(alpha = 0.9f)
 
-internal val CardLabelStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.SemiBold,
-    fontSize = 15.sp,
-    lineHeight = 14.sp,
-    letterSpacing = (-0.03).em,
+private val CardLabelStyleCache = com.mochyy.mochymusic.ui.theme.subheadingTextStyle(
+    TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 14.sp, letterSpacing = (-0.03).em),
 )
+internal val CardLabelStyle: TextStyle get() = CardLabelStyleCache.current()
 
-internal val CardValueStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Bold,
-    fontSize = 32.sp,
-    lineHeight = 34.sp,
-    letterSpacing = (-0.045).em,
-    color = Color.White,
+private val CardValueStyleCache = com.mochyy.mochymusic.ui.theme.headingTextStyle(
+    TextStyle(fontWeight = FontWeight.Bold, fontSize = 32.sp, lineHeight = 34.sp, letterSpacing = (-0.045).em, color = Color.White),
 )
+internal val CardValueStyle: TextStyle get() = CardValueStyleCache.current()
 
-internal val SmallLabelStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Medium,
-    fontSize = 9.sp,
-    letterSpacing = (-0.01).em,
+private val SmallLabelStyleCache = com.mochyy.mochymusic.ui.theme.globalTextStyle(
+    TextStyle(fontWeight = FontWeight.Medium, fontSize = 9.sp, letterSpacing = (-0.01).em),
 )
+internal val SmallLabelStyle: TextStyle get() = SmallLabelStyleCache.current()
 
-internal val CaptionStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Medium,
-    fontSize = 10.sp,
-    letterSpacing = (-0.01).em,
+private val CaptionStyleCache = com.mochyy.mochymusic.ui.theme.globalTextStyle(
+    TextStyle(fontWeight = FontWeight.Medium, fontSize = 10.sp, letterSpacing = (-0.01).em),
 )
+internal val CaptionStyle: TextStyle get() = CaptionStyleCache.current()
 
 // the card and slider that set how round covers are across the app
 @Composable
@@ -246,12 +236,10 @@ internal fun CustomiseSliderCard(
     }
 }
 
-private val SliderTitleStyle = TextStyle(
-    fontFamily = InterFontFamily,
-    fontWeight = FontWeight.Bold,
-    fontSize = 13.sp,
-    letterSpacing = (-0.03).em,
+private val SliderTitleStyleCache = com.mochyy.mochymusic.ui.theme.subheadingTextStyle(
+    TextStyle(fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = (-0.03).em),
 )
+private val SliderTitleStyle: TextStyle get() = SliderTitleStyleCache.current()
 
 // the big cover corner tucked into the card's top right, with the white arc hugging its bend
 @Composable

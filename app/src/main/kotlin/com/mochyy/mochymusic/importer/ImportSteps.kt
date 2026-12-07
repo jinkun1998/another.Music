@@ -14,8 +14,8 @@ import com.mochyy.mochymusic.extensions.isUserLoggedIn
 import com.mochyy.mochymusic.models.toMediaMetadata
 import com.mochyy.mochymusic.utils.dataStore
 import com.mochyy.mochymusic.utils.get
-import com.music.innertube.YouTube
-import com.music.innertube.models.SongItem
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.module.catalog.SongItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -95,7 +95,7 @@ internal class ImportSteps(
             val pushed = mutableListOf<String>()
             newlyLiked.forEach { id ->
                 coroutineContext.ensureActive()
-                if (YouTube.likeVideo(id, true).isSuccess) pushed += id
+                if (CatalogBackend.likeVideo(id, true).isSuccess) pushed += id
                 delay(LIKE_DELAY_MS)
             }
             PendingYouTubeLikes.remove(context, pushed)
@@ -173,6 +173,9 @@ internal class ImportSteps(
                     importedAt = LocalDateTime.now(),
                     remoteId = origin?.remoteId,
                     remoteUrl = origin?.remoteUrl,
+                    authorName = origin?.author?.name,
+                    authorAvatarUrl = origin?.author?.avatarUrl,
+                    authorUrl = origin?.author?.profileUrl,
                 ),
             )
             matched.distinctBy { it.id }.forEach { insert(it.toMediaMetadata()) }
@@ -218,11 +221,25 @@ internal class ImportSteps(
         }
         if (intoLibrary) fileIntoLibrary(songIds)
 
-        // already linked to youtube: keep both sides in step
+        // already linked to youtube: keep both sides in step and record setVideoIds for later deletes/reorders
         val browseId = playlist.browseId
         if (browseId != null && signedIn && added.isNotEmpty()) {
             progress.update { it.copy(currentLabel = "Adding to \"${playlist.name}\" on YouTube") }
-            YouTube.addVideosToPlaylist(browseId, added).onFailure {
+            PlaylistAddedHere.add(context, playlist.id, added)
+            CatalogBackend.addVideosToPlaylistWithSetVideoIds(browseId, added).onSuccess { pairs ->
+                PlaylistAddedHere.confirmAdded(context, playlist.id, pairs.map { it.first })
+                if (pairs.isNotEmpty()) {
+                    val queues = pairs.groupBy({ it.first }, { it.second }).mapValues { ArrayDeque(it.value) }
+                    val maps = database.playlistSongs(playlist.id).first().map { it.map }.sortedBy { it.position }
+                    database.withTransaction {
+                        maps.forEach { map ->
+                            if (map.setVideoId == null) {
+                                queues[map.songId]?.removeFirstOrNull()?.let { svid -> update(map.copy(setVideoId = svid)) }
+                            }
+                        }
+                    }
+                }
+            }.onFailure {
                 progress.update { p -> p.copy(youtubeFailures = p.youtubeFailures + playlist.name) }
             }
         }

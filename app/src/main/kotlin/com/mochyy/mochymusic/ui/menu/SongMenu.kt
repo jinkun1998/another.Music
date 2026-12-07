@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -34,7 +33,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,9 +44,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,7 +54,7 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
-import com.music.innertube.YouTube
+import com.mochyy.mochymusic.backend.CatalogBackend
 import com.mochyy.mochymusic.LocalDatabase
 import com.mochyy.mochymusic.importer.ImportedVersions
 import com.mochyy.mochymusic.importer.TrackMatch
@@ -93,7 +89,8 @@ import com.mochyy.mochymusic.ui.component.SheetHeaderGap
 import com.mochyy.mochymusic.ui.component.SheetHeader
 import com.mochyy.mochymusic.ui.component.SheetHeaderButton
 import com.mochyy.mochymusic.ui.component.SongListItem
-import com.mochyy.mochymusic.ui.component.TextFieldDialog
+import com.mochyy.mochymusic.ui.menu.songedit.SongEditSheet
+import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.utils.listItemShape
 import com.mochyy.mochymusic.ui.utils.ShowMediaInfo
 import com.mochyy.mochymusic.viewmodels.CachePlaylistViewModel
@@ -115,7 +112,7 @@ fun SongMenu(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val songState = database.song(originalSong.id).collectAsState(initial = originalSong)
+    val songState = remember(database, originalSong.id) { database.song(originalSong.id) }.collectAsState(initial = originalSong)
     val song = songState.value ?: originalSong
     val downloadUtil = LocalDownloadUtil.current
 
@@ -135,10 +132,9 @@ fun SongMenu(
         label = "",
     )
 
-    val isPinned by database.speedDialDao.isPinned(song.id).collectAsState(initial = false)
+    val isPinned by remember(database, song.id) { database.speedDialDao.isPinned(song.id) }.collectAsState(initial = false)
 
-    // the track an import brought this song in as: offers "Choose different version", and makes
-    // Refetch search for that track again rather than only refresh this song's details
+    // the track an import brought this song in as, offers choose different version and makes refetch search for that track agian rather than only refresh this song's details
     val importMatch by produceState<TrackMatch?>(initialValue = null, song.id) {
         value = ImportedVersions.trackFor(context, database, song.id)
     }
@@ -158,57 +154,9 @@ fun SongMenu(
         mutableStateOf(false)
     }
 
-    val TextFieldValueSaver: Saver<TextFieldValue, *> = Saver(
-        save = { it.text },
-        restore = { text -> TextFieldValue(text, TextRange(text.length)) }
-    )
-
-    var titleField by rememberSaveable(stateSaver = TextFieldValueSaver) {
-        mutableStateOf(TextFieldValue(song.song.title))
-    }
-
-    var artistField by rememberSaveable(stateSaver = TextFieldValueSaver) {
-        mutableStateOf(TextFieldValue(song.artists.firstOrNull()?.name.orEmpty()))
-    }
-
+    // the full song edit sheet: cover, name, lyrics, offset, speed, eq, artists, album and its video
     if (showEditDialog) {
-        TextFieldDialog(
-            icon = {
-                Icon(
-                    painter = painterResource(R.drawable.edit),
-                    contentDescription = null
-                )
-            },
-            title = {
-                Text(text = stringResource(R.string.edit_song))
-            },
-            textFields = listOf(
-                stringResource(R.string.song_title) to titleField,
-                stringResource(R.string.artist_name) to artistField
-            ),
-            onTextFieldsChange = { index, newValue ->
-                if (index == 0) titleField = newValue
-                else artistField = newValue
-            },
-            onDoneMultiple = { values ->
-                val newTitle = values[0]
-                val newArtist = values[1]
-
-                coroutineScope.launch {
-                    database.query {
-                        update(song.song.copy(title = newTitle))
-                        val artist = song.artists.firstOrNull()
-                        if (artist != null) {
-                            update(artist.copy(name = newArtist))
-                        }
-                    }
-
-                    showEditDialog = false
-                    onDismiss()
-                }
-            },
-            onDismiss = { showEditDialog = false }
-        )
+        SongEditSheet(metadata = song.toMediaMetadata(), onDismiss = { showEditDialog = false })
     }
 
     var showChoosePlaylistDialog by rememberSaveable {
@@ -221,14 +169,7 @@ fun SongMenu(
 
     AddToPlaylistDialog(
         isVisible = showChoosePlaylistDialog,
-        onGetSong = { playlist ->
-            coroutineScope.launch(Dispatchers.IO) {
-                playlist.playlist.browseId?.let { browseId ->
-                    YouTube.addToPlaylist(browseId, song.id)
-                }
-            }
-            listOf(song.id)
-        },
+        onGetSong = { listOf(song.id) },
         onDismiss = {
             showChoosePlaylistDialog = false
         },
@@ -348,11 +289,10 @@ fun SongMenu(
         ),
     ) {
         item {
-            // Download and Play next are what people open a song's menu for, so they get the two
-            // big cards. Then the song-menu mock's four rows - add to playlist, share, album,
-            // artist - and the rest.
+            // download and play next are what people open a song's menu for so they get the two big cards, then the song menu mock's four rows, add to playlist, share, album and artist, and the rest
             SheetActionCardRow {
-                SheetDownloadCard(
+                // a song imported from the phone is already a file here; downloading it only looked it up online by name
+                if (!song.song.isLocal) SheetDownloadCard(
                     downloadState = download?.state,
                     onDownload = {
                         val downloadRequest = DownloadRequest
@@ -478,12 +418,16 @@ fun SongMenu(
                         },
                         onClick = {
                             onDismiss()
-                            playerConnection.playQueue(
-                                ListQueue(
-                                    title = song.song.title,
-                                    items = listOf(song.toMediaItem()),
+                            if (song.song.isLocal) {
+                                playerConnection.playQueue(
+                                    ListQueue(
+                                        title = song.song.title,
+                                        items = listOf(song.toMediaItem()),
+                                    )
                                 )
-                            )
+                            } else {
+                                playerConnection.playQueue(YouTubeQueue.radio(song.toMediaMetadata()))
+                            }
                         }
                     ),
                 )
@@ -508,7 +452,11 @@ fun SongMenu(
                             },
                             onClick = {
                                 onDismiss()
-                                playerConnection.playQueue(YouTubeQueue.radio(song.toMediaMetadata()))
+                                if (song.id == playerConnection.mediaMetadata.value?.id) {
+                                    playerConnection.startRadioSeamlessly()
+                                } else {
+                                    playerConnection.playQueue(YouTubeQueue.radio(song.toMediaMetadata()))
+                                }
                             }
                         )
                     } else null,
@@ -541,7 +489,7 @@ fun SongMenu(
                         Material3MenuItemData(
                             title = {
                                 Text(
-                                    text = if (isPinned) "Unpin from library" else "Pin to library"
+                                    text = stringResource(if (isPinned) R.string.unpin_from_speed_dial else R.string.pin_to_speed_dial)
                                 )
                             },
                             icon = {
@@ -599,7 +547,7 @@ fun SongMenu(
 
                                 token?.let {
                                     coroutineScope.launch {
-                                        YouTube.feedback(listOf(it))
+                                        CatalogBackend.feedback(listOf(it))
                                     }
                                 }
 
@@ -639,24 +587,24 @@ fun SongMenu(
                                     )
                                 },
                                 onClick = {
+                                    val appContext = context.applicationContext
                                     database.transaction {
-                                        coroutineScope.launch {
-                                            playlistBrowseId?.let { playlistId ->
-                                                if (playlistSong.map.setVideoId != null) {
-                                                    YouTube.removeFromPlaylist(
-                                                        playlistId,
-                                                        playlistSong.map.songId,
-                                                        playlistSong.map.setVideoId
-                                                    )
-                                                }
-                                            }
-                                        }
                                         move(
                                             playlistSong.map.playlistId,
                                             playlistSong.map.position,
                                             Int.MAX_VALUE
                                         )
                                         delete(playlistSong.map.copy(position = Int.MAX_VALUE))
+                                    }
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        removeFromPlaylistKeepingSync(
+                                            context = appContext,
+                                            database = database,
+                                            playlistId = playlistSong.map.playlistId,
+                                            browseId = playlistBrowseId,
+                                            songId = playlistSong.map.songId,
+                                            setVideoId = playlistSong.map.setVideoId,
+                                        )
                                     }
                                     onDismiss()
                                 }
@@ -692,8 +640,8 @@ fun SongMenu(
                     importMatch?.let { match ->
                         add(
                             Material3MenuItemData(
-                                title = { Text(text = "Choose different version") },
-                                description = { Text(text = "Wrong recording? Pick the right one from a list") },
+                                title = { Text(text = stringResource(R.string.menu_choose_version)) },
+                                description = { Text(text = stringResource(R.string.menu_choose_version_desc)) },
                                 icon = {
                                     Icon(
                                         painter = painterResource(R.drawable.tune),
@@ -711,7 +659,7 @@ fun SongMenu(
                             title = { Text(text = stringResource(R.string.refetch)) },
                             description = {
                                 Text(
-                                    text = if (importMatch != null) "Search again for the right version of this song"
+                                    text = if (importMatch != null) stringResource(R.string.pc_refetch_import_desc)
                                     else stringResource(R.string.refetch_desc)
                                 )
                             },
@@ -729,7 +677,7 @@ fun SongMenu(
                                     refetchImported(context, database, match)
                                 } else {
                                     scope.launch(Dispatchers.IO) {
-                                        YouTube.queue(listOf(song.id)).onSuccess {
+                                        CatalogBackend.queue(listOf(song.id)).onSuccess {
                                             val newSong = it.firstOrNull()
                                             if (newSong != null) {
                                                 database.transaction {
@@ -766,19 +714,15 @@ fun SongMenu(
     }
 }
 
-/**
- * Refetch on an imported song: searches for the track it was imported as again, and says what came
- * of it. It used to only refresh this song's own details, so a wrong version stayed wrong and the
- * button looked like it did nothing.
- */
+// refetch on an imported song searches for the track it was imported as again and says what came of it, it used to only refresh the song's own details so a wrong version stayed wrong and the button looked like it did nothing
 private fun refetchImported(context: android.content.Context, database: com.mochyy.mochymusic.db.MusicDatabase, match: TrackMatch) {
     ImportedVersions.scope.launch {
         val switched = ImportedVersions.refetch(context.applicationContext, database, match)
         if (switched != null) {
-            TopToaster.show(text = "Found a closer match: ${switched.title}", thumbnail = switched.thumbnail, iconRes = R.drawable.sync)
+            TopToaster.show(text = context.getString(R.string.pc_closer_match, switched.title), thumbnail = switched.thumbnail, iconRes = R.drawable.sync)
         } else {
             TopToaster.show(
-                text = "This is already the closest match we can find. Try Choose different version.",
+                text = context.getString(R.string.pc_closest_match),
                 iconRes = R.drawable.sync,
                 durationMs = 4000L,
             )

@@ -1,10 +1,4 @@
-// GeneratedPlaylistKit.kt
-//
-// The pages the app puts together itself (Recently played, Most played, History, My Top, the
-// cache, Home's section pages). They have no cover of their own, so they're the playlist page with
-// the cover taken out: the title block sits at the top, the theme colour from the first song sinks
-// into black down the screen, the collapsed pill is a full capsule with a round cover, and search
-// is the Library's capsule under the buttons instead of a toolbar.
+// the pages the app puts together itself like recently played, most played, history, my top, the cache and home's section pages, they have no cover of their own so they're the playlist page with the cover taken out, the theme colour from the first song sinks into black down the screen, the collapsed pill is a full capsule with a round cover, and search is the library's capsule under the buttons
 
 package com.mochyy.mochymusic.ui.screens.playlist
 
@@ -23,8 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,15 +26,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -60,11 +57,11 @@ import com.mochyy.mochymusic.ui.component.detail.SectionTitleStyle
 import com.mochyy.mochymusic.ui.component.detail.playlistCompactHeaderHeight
 import com.mochyy.mochymusic.ui.screens.search.SearchFieldHeight
 import com.mochyy.mochymusic.ui.component.RemoteFocus
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import kotlinx.coroutines.launch
 
-/**
- * the frame every generated page sits in. [rows] fills the list under the header; the header,
- * with its search capsule, stays put while you type so the field never loses focus.
- */
+// the frame every generated page sits in, rows fills the list under the header and the header with its search capsule stays put while you type so the field never loses focus
 @Composable
 fun GeneratedPlaylistPage(
     title: String,
@@ -88,6 +85,9 @@ fun GeneratedPlaylistPage(
     overlay: @Composable BoxScope.() -> Unit = {},
     rows: LazyListScope.() -> Unit,
 ) {
+    // the round search button beside shuffle jumps to the capsule under the buttons and opens the keyboard
+    val searchFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
     PlaylistDetailScaffold(
         sharedElementKey = null,
         coverUrl = coverUrl,
@@ -113,11 +113,18 @@ fun GeneratedPlaylistPage(
                 onShuffleClick = onShuffleClick,
                 sortControl = sortControl,
                 compact = true,
+                onSearchClick = {
+                    scope.launch {
+                        lazyListState.animateScrollToItem(0)
+                        runCatching { searchFocus.requestFocus() }
+                    }
+                },
                 below = {
                     GeneratedSearchCapsule(
                         query = query,
                         onQueryChange = onQueryChange,
                         placeholder = searchPlaceholder,
+                        focusRequester = searchFocus,
                     )
                 },
             )
@@ -126,16 +133,14 @@ fun GeneratedPlaylistPage(
     }
 }
 
-/**
- * the Library's search capsule: 48dp, ends fully round. it's frosted white instead of the
- * Library's near-black, because these pages sit on a colour rather than on black.
- */
+// the library's search capsule, 48dp with fully round ends, frosted white instead of the library's near black since these pages sit on a colour rather than on black
 @Composable
 fun GeneratedSearchCapsule(
     query: TextFieldValue,
     onQueryChange: (TextFieldValue) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester = remember { FocusRequester() },
 ) {
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
@@ -169,6 +174,7 @@ fun GeneratedSearchCapsule(
                 keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .focusRequester(focusRequester)
                     .onFocusChanged { focused = it.isFocused },
             )
         }
@@ -186,7 +192,7 @@ fun GeneratedSearchCapsule(
             ) {
                 Icon(
                     painter = painterResource(R.drawable.close),
-                    contentDescription = "Clear",
+                    contentDescription = stringResource(R.string.clear),
                     tint = Color.White,
                     modifier = Modifier.size(14.dp),
                 )
@@ -211,7 +217,7 @@ fun GeneratedGroupHeader(text: String, modifier: Modifier = Modifier) {
 @Composable
 fun GeneratedNoResults(query: String, modifier: Modifier = Modifier) {
     Text(
-        text = "Nothing here matches \"$query\"",
+        text = stringResource(R.string.platform_generated_empty, query),
         style = PlaylistStatsStyle.copy(fontSize = 13.sp),
         color = Color.White.copy(alpha = 0.6f),
         modifier = modifier.padding(horizontal = PlaylistInset, vertical = 24.dp),
@@ -219,13 +225,25 @@ fun GeneratedNoResults(query: String, modifier: Modifier = Modifier) {
 }
 
 /** "21 songs · 1h 23m" */
+@Composable
 fun generatedStats(songCount: Int, totalSeconds: Int): String {
-    val count = "$songCount ${if (songCount == 1) "song" else "songs"}"
+    val count = pluralStringResource(R.plurals.pc_detail_songs, songCount, songCount)
     if (totalSeconds <= 0) return count
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
-    return "$count · ${if (hours > 0) "${hours}h ${minutes}m" else "${minutes}m"}"
+    val duration = if (hours > 0) {
+        stringResource(R.string.platform_duration_hours_minutes, hours, minutes)
+    } else {
+        stringResource(R.string.platform_duration_minutes, minutes)
+    }
+    return stringResource(R.string.platform_stats_pair, count, duration)
 }
+
+private val OnTheirWay = setOf(
+    androidx.media3.exoplayer.offline.Download.STATE_QUEUED,
+    androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING,
+    androidx.media3.exoplayer.offline.Download.STATE_COMPLETED,
+)
 
 /** all downloaded, some on their way, or neither, for the ••• menu's download line */
 @Composable
@@ -234,18 +252,15 @@ fun rememberSongsDownloadState(songIds: List<String>): Int {
     var state by remember { mutableStateOf(androidx.media3.exoplayer.offline.Download.STATE_STOPPED) }
     androidx.compose.runtime.LaunchedEffect(songIds) {
         if (songIds.isEmpty()) return@LaunchedEffect
+        // walked off the main thread: liked songs can run to thousands and the map changes with every song that finishes
         downloadUtil.downloads.collect { downloads ->
-            state = when {
-                songIds.all { downloads[it]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED } ->
-                    androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
-                songIds.all {
-                    downloads[it]?.state in setOf(
-                        androidx.media3.exoplayer.offline.Download.STATE_QUEUED,
-                        androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING,
-                        androidx.media3.exoplayer.offline.Download.STATE_COMPLETED,
-                    )
-                } -> androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING
-                else -> androidx.media3.exoplayer.offline.Download.STATE_STOPPED
+            state = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                when {
+                    songIds.all { downloads[it]?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED } ->
+                        androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
+                    songIds.all { downloads[it]?.state in OnTheirWay } -> androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING
+                    else -> androidx.media3.exoplayer.offline.Download.STATE_STOPPED
+                }
             }
         }
     }

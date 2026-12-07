@@ -1,6 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import com.android.build.api.dsl.ApplicationExtension
 import java.util.Properties
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.net.URL
 
@@ -18,17 +19,23 @@ plugins {
     alias(libs.plugins.protobufPlugin)
 }
 
+// the release key's passwords sit in local.properties on this mac and in env vars on ci, without them release falls back to the debug key
+fun releaseSecret(name: String): String? = localProperties.getProperty(name) ?: System.getenv(name)
+val releaseKeystore = file("keystore/release.keystore")
+val hasReleaseSigning = releaseKeystore.exists() && listOf("STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD").all { releaseSecret(it) != null }
+
 extensions.configure<ApplicationExtension> {
     namespace = "com.mochyy.mochymusic"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = "com.mochyy.mochymusic"
+        // a new id since 10.0.0's own key, so it installs next to the old debug-key mochy and people can still back that one up
+        applicationId = "com.mochy.mochymusic"
         minSdk = 24
-        targetSdk = 36
-        versionCode = 75
-        versionName = "8.4.1-1"
+        targetSdk = 37
+        versionCode = 78
+        versionName = "10.0.0 build#1318"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -40,9 +47,74 @@ extensions.configure<ApplicationExtension> {
         buildConfigField("String", "LASTFM_API_KEY", "\"$lastFmKey\"")
         buildConfigField("String", "LASTFM_SECRET", "\"$lastFmSecret\"")
 
-        // Libre.fm the same way. It takes any 32-character key and never checks the secret, so a
-        // build without its own (a fork, a CI run with no secrets) gets one made from the app id
-        // instead of losing Libre.fm
+        // the module store key stays out of BuildConfig/DEX and goes straight into a generated native C++ header with a per-build mask
+        val storeKey = localProperties.getProperty("MODULE_STORE_KEY") ?: System.getenv("MODULE_STORE_KEY") ?: ""
+        val expectedCertBytes: ByteArray = when {
+            hasReleaseSigning -> runCatching {
+                val ks = KeyStore.getInstance(KeyStore.getDefaultType())
+                releaseKeystore.inputStream().use { ks.load(it, releaseSecret("STORE_PASSWORD")!!.toCharArray()) }
+                val cert = ks.getCertificate(releaseSecret("KEY_ALIAS"))
+                MessageDigest.getInstance("SHA-256").digest(cert.encoded)
+            }.getOrDefault(ByteArray(0))
+            else -> (localProperties.getProperty("OFFICIAL_SIGNING_CERT_SHA256") ?: System.getenv("OFFICIAL_SIGNING_CERT_SHA256") ?: "")
+                .trim().replace(":", "").lowercase()
+                .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+                ?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray() ?: ByteArray(0)
+        }
+        val storeKeyBytes = storeKey.toByteArray(Charsets.UTF_8)
+        val storeGuardDir = layout.buildDirectory.dir("generated/store_guard").get().asFile
+        storeGuardDir.mkdirs()
+        fun deriveMask(seed: String, length: Int): ByteArray {
+            if (length <= 0) return ByteArray(0)
+            val out = ByteArray(length)
+            val sha = MessageDigest.getInstance("SHA-256")
+            var offset = 0
+            var block = 0
+            while (offset < length) {
+                val digest = sha.digest("$seed#$block".toByteArray(Charsets.UTF_8))
+                val take = minOf(digest.size, length - offset)
+                System.arraycopy(digest, 0, out, offset, take)
+                offset += take
+                block++
+            }
+            return out
+        }
+        fun toCArray(bytes: ByteArray): String =
+            if (bytes.isEmpty()) "0" else bytes.joinToString(", ") { "0x%02xu".format(it.toInt() and 0xff) }
+        val keyMask = deriveMask("store-key:${storeKey.length}:${storeKey.hashCode()}", storeKeyBytes.size)
+        val maskedKey = ByteArray(storeKeyBytes.size) { i ->
+            ((storeKeyBytes[i].toInt() xor keyMask[i].toInt() xor (i * 0x5A + 0xA5)) and 0xff).toByte()
+        }
+        val certMask = deriveMask("store-cert:${expectedCertBytes.contentHashCode()}", 32)
+        val maskedCert = ByteArray(32) { i ->
+            val raw = if (i < expectedCertBytes.size) expectedCertBytes[i].toInt() else 0
+            ((raw xor certMask[i].toInt() xor (i * 0x3D + 0x71)) and 0xff).toByte()
+        }
+        val headerContent = buildString {
+            appendLine("#pragma once")
+            appendLine("#include <cstddef>")
+            appendLine("#include <cstdint>")
+            appendLine("namespace {")
+            appendLine("constexpr size_t kStoreKeyLen = ${storeKeyBytes.size}u;")
+            appendLine("constexpr uint8_t kStoreMask[${maxOf(1, keyMask.size)}] = { ${toCArray(keyMask)} };")
+            appendLine("constexpr uint8_t kStoreData[${maxOf(1, maskedKey.size)}] = { ${toCArray(maskedKey)} };")
+            appendLine("constexpr int kRequireReleasePackage = ${if (hasReleaseSigning) 1 else 0};")
+            appendLine("constexpr int kHasExpectedCert = ${if (expectedCertBytes.size == 32) 1 else 0};")
+            appendLine("constexpr uint8_t kExpectedCertMask[32] = { ${toCArray(certMask)} };")
+            appendLine("constexpr uint8_t kExpectedCertData[32] = { ${toCArray(maskedCert)} };")
+            appendLine("}")
+        }
+        val headerFile = File(storeGuardDir, "store_guard_data.h")
+        if (!headerFile.exists() || headerFile.readText() != headerContent) {
+            headerFile.writeText(headerContent)
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += "-DSTORE_GUARD_DIR=${storeGuardDir.absolutePath}"
+            }
+        }
+
+        // libre.fm the same way, it takes any 32 character key and never checks the secret, so a build without its own like a fork or a ci run with no secrets gets one made from the app id instead of losing libre.fm
         fun libreFmStandIn(name: String) = MessageDigest.getInstance("MD5")
             .digest("$applicationId.librefm.$name".toByteArray()).joinToString("") { "%02x".format(it) }
         val libreFmKey = localProperties.getProperty("LIBREFM_API_KEY")
@@ -52,21 +124,24 @@ extensions.configure<ApplicationExtension> {
         buildConfigField("String", "LIBREFM_API_KEY", "\"$libreFmKey\"")
         buildConfigField("String", "LIBREFM_SECRET", "\"$libreFmSecret\"")
 
-        // The Discord app Mochy signs in through (Developer Portal → your app → Application ID).
-        // Discord sends the login back to discord-<id>:/authorize/callback, so the manifest needs it too.
-        // Without one, the Discord page says so instead of opening a login that can't come back.
+        // the discord app mochy signs in throught, discord sends the login back to the discord callback so the manifest needs the id too, and without one the discord page says so instead of opening a login that can't come back
         val discordClientId = localProperties.getProperty("DISCORD_CLIENT_ID")
             ?: System.getenv("DISCORD_CLIENT_ID") ?: ""
         buildConfigField("String", "DISCORD_CLIENT_ID", "\"$discordClientId\"")
         manifestPlaceholders["discordRedirectScheme"] =
             if (discordClientId.isNotBlank()) "discord-$discordClientId" else "mochy-discord-unset"
 
+        // the dropbox and microsoft apps cloud backups sign in through (setup in docs/notes/backup.md), a blank one shows "not set up"
+        val dropboxAppKey = localProperties.getProperty("DROPBOX_APP_KEY") ?: System.getenv("DROPBOX_APP_KEY") ?: ""
+        val oneDriveClientId = localProperties.getProperty("ONEDRIVE_CLIENT_ID") ?: System.getenv("ONEDRIVE_CLIENT_ID") ?: ""
+        buildConfigField("String", "DROPBOX_APP_KEY", "\"$dropboxAppKey\"")
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
+
 //add nightly build label support
         val isNightly = project.hasProperty("nightly") && project.property("nightly") == "true"
         buildConfigField("Boolean", "IS_NIGHTLY", isNightly.toString())
 
-        // When this build's code was made (its commit, not the wall clock, so it only changes with the
-        // code). The Developer space counts issues, commits and releases since then.
+        // when this build's code was made, its commit and not the wall clock so it only changes with the code, the developer space counts issues, commits and releases since then
         val buildTimeMillis = runCatching {
             providers.exec {
                 commandLine("git", "log", "-1", "--format=%ct")
@@ -132,15 +207,6 @@ extensions.configure<ApplicationExtension> {
         }
     }
 
-    // Release signing only works when the CI secrets are present. Locally they are not, which
-    // used to make `assembleRelease` unbuildable and left debug as the only variant anyone ever
-    // ran — and a debug Compose build is several times slower per frame than release, so all
-    // local performance impressions were being formed against the wrong binary.
-    val hasReleaseSigning = System.getenv("STORE_PASSWORD") != null &&
-        System.getenv("KEY_ALIAS") != null &&
-        System.getenv("KEY_PASSWORD") != null &&
-        file("keystore/release.keystore").exists()
-
     signingConfigs {
         create("persistentDebug") {
             storeFile = file("persistent-debug.keystore")
@@ -150,10 +216,10 @@ extensions.configure<ApplicationExtension> {
         }
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file("keystore/release.keystore")
-                storePassword = System.getenv("STORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storeFile = releaseKeystore
+                storePassword = releaseSecret("STORE_PASSWORD")
+                keyAlias = releaseSecret("KEY_ALIAS")
+                keyPassword = releaseSecret("KEY_PASSWORD")
             }
         }
         getByName("debug") {
@@ -168,19 +234,20 @@ extensions.configure<ApplicationExtension> {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            isCrunchPngs = false
+            isCrunchPngs = true
             isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Fall back to the debug keystore locally so a release-quality build is always
-            // runnable on a dev machine. CI still signs with the real key when secrets exist.
+            // a fork or a ci run without the key still gets a release build, signed with the debug key
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
             }
+            // only this build type carries the release key, so only its store guard insists on the release id and certificate
+            externalNativeBuild { cmake { arguments += "-DSTORE_GUARD_SIGNED=ON" } }
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -188,22 +255,15 @@ extensions.configure<ApplicationExtension> {
             signingConfig = signingConfigs.getByName("debug")
         }
 
-        // Release-identical performance with the profiler still attachable.
-        //
-        // `isDebuggable = false` is what makes release fast (ART will not JIT-deopt, R8 output
-        // runs as shipped), but it also locks out Studio's profiler and Perfetto's app-level
-        // tracks. `isProfileable` re-opens exactly those without turning debuggability back on,
-        // so frame timings measured here are the ones users actually get.
-        //
-        // Installs alongside debug and release under its own applicationId, so all three can sit
-        // on the device at once.
+        // release identical performance with the profiler still attachable, not debuggable is what makes release fast but it locks out studio's profiler and perfetto's app level tracks, so profileable re-opens exactly those and frame timings measured here are the ones users really get, and it installs alongside debug and release under its own application id
         create("profileable") {
             initWith(getByName("release"))
             applicationIdSuffix = ".profileable"
             isProfileable = true
             signingConfig = signingConfigs.getByName("debug")
-            // The provider modules only publish debug/release variants; without this, resolving
-            // a "profileable" variant of :providers:* fails.
+            // signed with the debug key, so the release-only store guard check would lock it out of the module store
+            externalNativeBuild { cmake { arguments -= "-DSTORE_GUARD_SIGNED=ON" } }
+            // the provider modules only publish debug and release variants, without this resolving a profileable variant of the providers fails
             matchingFallbacks += listOf("release")
             proguardFiles("proguard-profileable.pro")
         }
@@ -246,6 +306,8 @@ extensions.configure<ApplicationExtension> {
     buildFeatures {
         compose = true
         buildConfig = true
+        // the pack sandbox talks to mochy over aidl
+        aidl = true
     }
 
     dependenciesInfo {
@@ -273,12 +335,22 @@ extensions.configure<ApplicationExtension> {
             )
         }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            excludes += "META-INF/NOTICE.md"
+            merges += "/META-INF/{AL2.0,LGPL2.1}"
+            merges += "META-INF/NOTICE.md"
+            merges += "META-INF/LICENSE.md"
             excludes += "META-INF/CONTRIBUTORS.md"
-            excludes += "META-INF/LICENSE.md"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/io.netty.versions.properties"
+            excludes += "META-INF/*.version"
+            excludes += "META-INF/CHANGES"
+            excludes += "META-INF/README.md"
+            excludes += "META-INF/proguard/**"
+            excludes += "META-INF/maven/**"
+            excludes += "META-INF/com.android.tools/**"
+            excludes += "DebugProbesKt.bin"
+            excludes += "google/protobuf/**"
+            excludes += "src/google/protobuf/**"
+            excludes += "**/*.proto"
         }
     }
 }
@@ -301,26 +373,9 @@ protobuf {
     }
 }
 
-// Compose compiler tuning.
-//
-// includeSourceInformation is what makes every composable group emit source-position metadata
-// and sourceInformationMarkerStart/End calls. That is required for the layout inspector and is
-// on by default, but in a shipping build it is pure per-composition overhead. Keeping it on for
-// debug preserves tooling; turning it off for release removes the cost where it matters.
-//
-// The metrics/reports destinations are opt-in via -PcomposeMetrics so normal builds are
-// unaffected. Run with:
-//   ./gradlew assembleUniversalFossRelease -PcomposeMetrics
-// then read build/compose-reports/*-composables.txt to see which composables are non-skippable
-// and which parameters are inferred unstable.
+// compose compiler tuning, source information is what makes every composable group emit source position metadata for the layout inspector and in a shipping build it's pure per composition overhead, so keep it on for debug and turn it off for release, and the metrics and reports destinations are opt in with the compose metrics flag then read the compose reports folder for the non skippable composables and unstable parameters
 composeCompiler {
-    // Computed eagerly at configuration time rather than in a provider: reading
-    // gradle.startParameter during task execution is a configuration-cache violation, and this
-    // project enables the configuration cache. The cache entry is keyed by task names anyway, so
-    // an eager read re-evaluates correctly when the requested tasks change.
-    //
-    // Both release and profileable must strip source info — profileable exists precisely to
-    // measure release performance, so it has to be compiled identically.
+    // computed eagerly at configuration time rather than in a provider since reading the start parameter during task execution breaks the configuration cache this project enables, and both release and profileable must strip source info since profileable exists to measure release performance
     val buildingReleaseLike = gradle.startParameter.taskNames.any { name ->
         name.contains("Release", ignoreCase = true) ||
             name.contains("Profileable", ignoreCase = true) ||
@@ -333,10 +388,7 @@ composeCompiler {
         reportsDestination.set(layout.buildDirectory.dir("compose-reports"))
     }
 
-    // Treat these as @Immutable/@Stable without annotating them at every declaration site.
-    // Compose otherwise infers List/ImmutableCollection-typed parameters as unstable, which
-    // under strong skipping downgrades those composables to instance-equality comparison and
-    // makes them re-run whenever a caller rebuilds the list.
+    // treat these as immutable or stable without annotating them at every declaration site, compose otherwise infers list typed parameters as unstable which under strong skipping downgrades those composables to instance equality and makes them re-run whenever a caller rebuilds the list
     stabilityConfigurationFiles.add(
         rootProject.layout.projectDirectory.file("compose_compiler_config.conf")
     )
@@ -371,9 +423,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.util)
-    // Tooling must not ship in release: it pulls in ui-tooling-data and the inspector, which
-    // keep composition inspection tables reachable. Nothing in main/ imports it and there are
-    // no @Preview functions, so debug-only costs us nothing.
+    // tooling must not ship in release since it pulls in the inspector which keeps composition inspection tables reachable, nothing in main imports it and there are no previews so debug only costs us nothing
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.compose.animation)
     implementation(libs.compose.reorderable)
@@ -383,9 +433,6 @@ dependencies {
     implementation(libs.lifecycle.process)
 
     implementation(libs.material3)
-    implementation(libs.androidx.adaptive)
-    implementation(libs.androidx.adaptive.layout)
-    implementation(libs.androidx.adaptive.navigation)
     implementation(libs.palette)
     implementation(libs.materialKolor)
 
@@ -395,12 +442,13 @@ dependencies {
     implementation(libs.coil.svg)
     implementation(libs.coil.network.okhttp)
 
-    implementation(libs.ucrop)
-
     implementation(libs.shimmer)
 
     implementation(libs.media3)
     implementation(libs.media3.session)
+    implementation(libs.car.app)
+    implementation(libs.car.app.projected)
+    implementation(libs.androidx.media)
     implementation(libs.media3.hls)
     implementation(libs.media3.dash)
     implementation(libs.media3.ui)
@@ -422,30 +470,14 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.room.ktx)
 
-    implementation(libs.apache.lang3)
-
     implementation(libs.hilt)
     implementation(libs.jsoup)
     ksp(libs.hilt.compiler)
 
-    implementation(project(":providers:innertube"))
-    implementation(project(":providers:kugou"))
-    implementation(project(":providers:lrclib"))
     implementation(project(":providers:lastfm"))
-    implementation(project(":providers:betterlyrics"))
-    implementation(project(":providers:simpmusic"))
-    implementation(project(":providers:youlyplus"))
-    implementation(project(":providers:canvas"))
     implementation(project(":providers:shazamkit"))
-    implementation(project(":providers:artistvideo"))
-    implementation(project(":providers:applecanvas"))
-    implementation(project(":providers:paxsenixlyrics"))
-    implementation(project(":providers:directlyrics"))
-    implementation(project(":providers:musixmatch"))
-    implementation(project(":providers:genius"))
-    implementation(project(":providers:wikipedia"))
     implementation(project(":modules:api"))
-    implementation(project(":modules:applemusic"))
+    implementation(project(":modules:pack"))
     implementation(project(":modules:monochrome"))
     implementation(project(":modules:jiosaavn"))
     implementation(project(":modules:bridge"))
@@ -463,11 +495,13 @@ dependencies {
     coreLibraryDesugaring(libs.desugaring)
     implementation(libs.timber)
     implementation(libs.smoothCorner)
-    implementation(libs.lottie.compose)
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation(libs.work.runtime.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.webkit)
 
     testImplementation(libs.junit)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

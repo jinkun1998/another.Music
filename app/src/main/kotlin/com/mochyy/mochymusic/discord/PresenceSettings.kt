@@ -14,9 +14,11 @@ import com.mochyy.mochymusic.constants.DiscordButton2TargetKey
 import com.mochyy.mochymusic.constants.DiscordButton2TextKey
 import com.mochyy.mochymusic.constants.DiscordClearOnPauseKey
 import com.mochyy.mochymusic.constants.DiscordDetailsKey
+import com.mochyy.mochymusic.constants.DiscordLargeCustomImageKey
 import com.mochyy.mochymusic.constants.DiscordLargeImageKey
 import com.mochyy.mochymusic.constants.DiscordLargeTextKey
 import com.mochyy.mochymusic.constants.DiscordRefreshSecondsKey
+import com.mochyy.mochymusic.constants.DiscordSmallCustomImageKey
 import com.mochyy.mochymusic.constants.DiscordSmallImageKey
 import com.mochyy.mochymusic.constants.DiscordSmallTextKey
 import com.mochyy.mochymusic.constants.DiscordSpinFpsKey
@@ -39,10 +41,21 @@ enum class PresenceImage(val label: String, val forLargeImage: Boolean) {
     APP_LOGO("Mochy logo", true),
     SPINNING_ARTIST("Rotating artist artwork", false),
     SPINNING_ARTWORK("Rotating music artwork", false),
+    // a picture from the phone, put on a free host for discord like the rotating ones
+    CUSTOM("Your own picture", true),
+    // the song spotify canvas as a looping gif, needs the token from the spotify canvas page
+    SPOTIFY_CANVAS("Spotify Canvas", true),
+    // the animated cover from apple music, a stream that gets converted first
+    APPLE_COVER("Apple Music Animated Cover", true),
+    // spotify canvas when the song has one, otherwise the apple music animated cover
+    CANVAS_OR_APPLE("Spotify Canvas or Apple Music Animated Cover", true),
     ;
 
     /** a looping GIF of the artwork turning, made and uploaded by SpinningArtwork */
     val isRotating: Boolean get() = this == SPINNING_ARTIST || this == SPINNING_ARTWORK
+
+    /** spotify canvas or the apple music animated cover, CanvasGif makes a GIF of its video */
+    val isCanvas: Boolean get() = this == SPOTIFY_CANVAS || this == APPLE_COVER || this == CANVAS_OR_APPLE
 
     companion object {
         val ForLarge = entries.filter { it.forLargeImage }
@@ -61,10 +74,7 @@ enum class PresenceButtonTarget(val label: String, @DrawableRes val icon: Int) {
 
 data class PresenceButton(val text: String, val target: PresenceButtonTarget)
 
-/**
- * Everything the user set on the Discord page. Text can use the placeholders in [PresenceText];
- * an empty one leaves that line off.
- */
+// everything the user set on the discord page, text can use the placeholders in the presence text and an empty one leaves that line off
 data class PresenceSettings(
     val enabled: Boolean = true,
     val kind: PresenceKind = PresenceKind.LISTENING,
@@ -84,6 +94,12 @@ data class PresenceSettings(
     val spinFps: Int = DefaultSpinFps,
     /** off the profile the moment the music pauses, rather than staying up frozen for a while */
     val clearOnPause: Boolean = false,
+    // the files picked for "your own picture", empty until one is
+    val largeCustomImage: String = "",
+    val smallCustomImage: String = "",
+    // the canvas and apple music animated cover gif: frames per second and pixels, one of CanvasFpsSteps and CanvasSizeSteps
+    val canvasFps: Int = DefaultCanvasFps,
+    val canvasSize: Int = DefaultCanvasSize,
 ) {
     val spin: SpinStyle get() = SpinStyle(spinSeconds, spinFps)
 
@@ -105,6 +121,10 @@ data class PresenceSettings(
         prefs[DiscordSpinSecondsKey] = spinSeconds
         prefs[DiscordSpinFpsKey] = spinFps
         prefs[DiscordClearOnPauseKey] = clearOnPause
+        prefs[DiscordLargeCustomImageKey] = largeCustomImage
+        prefs[DiscordSmallCustomImageKey] = smallCustomImage
+        prefs[com.mochyy.mochymusic.constants.DiscordCanvasFpsKey] = canvasFps
+        prefs[com.mochyy.mochymusic.constants.DiscordCanvasSizeKey] = canvasSize
     }
 
     companion object {
@@ -116,12 +136,15 @@ data class PresenceSettings(
         const val MaxSpinSeconds = 20
         const val DefaultSpinSeconds = 8
 
-        /**
-         * The frame rates a GIF can really play. Its frame times are whole hundredths of a second
-         * (10, 8, 7 ... 2), and viewers slow anything under 2 right down, so 50 is the top.
-         */
+        // the frame rates a gif can realy play, its frame times are whole hundredths of a second and viewers slow anything under 2 right down so 50 is the top
         val SpinFpsSteps = listOf(10, 12, 14, 17, 20, 25, 33, 50)
         const val DefaultSpinFps = 25
+
+        // the canvas gif: what the bars offer, it starts at 30 fps and 128 px
+        val CanvasFpsSteps = listOf(10, 15, 20, 24, 30, 40, 50)
+        const val DefaultCanvasFps = 30
+        val CanvasSizeSteps = listOf(96, 128, 160, 192, 240)
+        const val DefaultCanvasSize = 128
 
         private val Defaults = PresenceSettings()
 
@@ -149,6 +172,10 @@ data class PresenceSettings(
             spinSeconds = (prefs[DiscordSpinSecondsKey] ?: Defaults.spinSeconds).coerceIn(MinSpinSeconds, MaxSpinSeconds),
             spinFps = prefs[DiscordSpinFpsKey]?.takeIf { it in SpinFpsSteps } ?: Defaults.spinFps,
             clearOnPause = prefs[DiscordClearOnPauseKey] ?: Defaults.clearOnPause,
+            largeCustomImage = prefs[DiscordLargeCustomImageKey] ?: Defaults.largeCustomImage,
+            smallCustomImage = prefs[DiscordSmallCustomImageKey] ?: Defaults.smallCustomImage,
+            canvasFps = prefs[com.mochyy.mochymusic.constants.DiscordCanvasFpsKey]?.takeIf { it in CanvasFpsSteps } ?: Defaults.canvasFps,
+            canvasSize = prefs[com.mochyy.mochymusic.constants.DiscordCanvasSizeKey]?.takeIf { it in CanvasSizeSteps } ?: Defaults.canvasSize,
         )
 
         private inline fun <reified T : Enum<T>> enumOf(name: String?, fallback: T): T =

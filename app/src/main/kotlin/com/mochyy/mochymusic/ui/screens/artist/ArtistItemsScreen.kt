@@ -2,6 +2,10 @@
 
 package com.mochyy.mochymusic.ui.screens.artist
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -17,8 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -42,6 +44,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.LocalPlayerAwareWindowInsets
 import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.extensions.toMediaItem
@@ -71,25 +74,32 @@ import com.mochyy.mochymusic.ui.menu.YouTubeArtistMenu
 import com.mochyy.mochymusic.ui.menu.YouTubePlaylistMenu
 import com.mochyy.mochymusic.ui.menu.YouTubeSongMenu
 import com.mochyy.mochymusic.ui.screens.library.LibraryIndexRail
+import com.mochyy.mochymusic.ui.screens.library.indexLandingUnderBar
 import com.mochyy.mochymusic.ui.screens.library.indexSections
+import com.mochyy.mochymusic.ui.screens.library.rememberIndexGlide
+import com.mochyy.mochymusic.ui.theme.CircleShape
+import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
 import com.mochyy.mochymusic.ui.utils.backToMain
 import com.mochyy.mochymusic.utils.ArtistVideos
 import com.mochyy.mochymusic.utils.makeTimeString
 import com.mochyy.mochymusic.viewmodels.ArtistItemsViewModel
-import com.music.innertube.models.AlbumItem
-import com.music.innertube.models.ArtistItem
-import com.music.innertube.models.PlaylistItem
-import com.music.innertube.models.SongItem
-import com.music.innertube.models.WatchEndpoint
-import com.music.innertube.models.YTItem
-import kotlinx.coroutines.launch
+import com.mochyy.mochymusic.module.catalog.AlbumItem
+import com.mochyy.mochymusic.module.catalog.ArtistItem
+import com.mochyy.mochymusic.module.catalog.PlaylistItem
+import com.mochyy.mochymusic.module.catalog.SongItem
+import com.mochyy.mochymusic.module.catalog.WatchEndpoint
+import com.mochyy.mochymusic.module.catalog.CatalogItem
 
 /** what a shelf's page holds, read off its items: YouTube's titles are in the account's language */
-private enum class ItemsKind(val word: String) {
-    Songs("songs"), Albums("albums"), Videos("videos"), Playlists("playlists"), Artists("artists")
+private enum class ItemsKind(val labelRes: Int, val countRes: Int) {
+    Songs(R.string.supplemental_kind_songs, R.string.supplemental_count_songs),
+    Albums(R.string.supplemental_kind_albums, R.string.supplemental_count_albums),
+    Videos(R.string.supplemental_kind_videos, R.string.supplemental_count_videos),
+    Playlists(R.string.supplemental_kind_playlists, R.string.supplemental_count_playlists),
+    Artists(R.string.supplemental_kind_artists, R.string.supplemental_count_artists),
 }
 
-private fun kindOf(items: List<YTItem>): ItemsKind? {
+private fun kindOf(items: List<CatalogItem>): ItemsKind? {
     val first = items.firstOrNull() ?: return null
     return when (first) {
         is SongItem -> {
@@ -134,16 +144,17 @@ fun ArtistItemsScreen(
 
     // "Albums" -> "twenty one pilots albums"; a page titled with the artist's own name says what it holds
     val heading = when {
-        kind == ItemsKind.Songs -> if (artistName.isNotBlank()) "Top $artistName songs" else pageTitle
+        kind == ItemsKind.Songs -> if (artistName.isNotBlank()) stringResource(R.string.supplemental_artist_top_songs, artistName) else pageTitle
         artistName.isBlank() -> pageTitle
-        pageTitle.isBlank() || pageTitle.equals(artistName, ignoreCase = true) -> "$artistName ${kind?.word.orEmpty()}"
-        else -> "$artistName ${pageTitle.replaceFirstChar { it.lowercase() }}"
+        pageTitle.isBlank() || pageTitle.equals(artistName, ignoreCase = true) -> stringResource(R.string.supplemental_artist_category, artistName, kind?.let { stringResource(it.labelRes) }.orEmpty())
+        else -> stringResource(R.string.supplemental_artist_category, artistName, pageTitle.replaceFirstChar { it.lowercase() })
     }
 
     var isGrid by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val gridMode = isGrid ?: (kind == ItemsKind.Albums || kind == ItemsKind.Playlists || kind == ItemsKind.Artists)
 
     val lazyListState = rememberLazyListState()
+    val glide = rememberIndexGlide(lazyListState, landing = indexLandingUnderBar())
     val revealSeen = rememberRevealSeenState()
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
 
@@ -167,7 +178,7 @@ fun ArtistItemsScreen(
         )
     }
 
-    fun showMenu(item: YTItem) {
+    fun showMenu(item: CatalogItem) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         menuState.show {
             when (item) {
@@ -184,7 +195,7 @@ fun ArtistItemsScreen(
         }
     }
 
-    fun open(item: YTItem) {
+    fun open(item: CatalogItem) {
         when (item) {
             is SongItem -> if (item.id == mediaMetadata?.id) {
                 playerConnection.togglePlayPause()
@@ -227,7 +238,7 @@ fun ArtistItemsScreen(
                 LibraryIndexRail(
                     sections = indexed.map { it.first },
                     onSectionSelected = { key ->
-                        sectionStarts[key]?.let { index -> coroutineScope.launch { lazyListState.animateScrollToItem(index) } }
+                        sectionStarts[key]?.let(glide::glideTo)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -253,7 +264,7 @@ fun ArtistItemsScreen(
                             CreatorUi(name = it, avatarUrl = viewModel.artistId?.let { id -> com.mochyy.mochymusic.utils.ArtistPageCache.header(id)?.avatarUrl }, artistId = viewModel.artistId)
                         }
                     ),
-                    stats = "${songs.size} ${if (songs.size == 1) "song" else "songs"}",
+                    stats = pluralStringResource(R.plurals.supplemental_song_count, songs.size, songs.size),
                     isPlaying = isThisQueue && isPlaying,
                     onPlayClick = { if (isThisQueue) playerConnection.togglePlayPause() else playSongs() },
                     onShuffleClick = { playSongs(shuffled = true) },
@@ -262,7 +273,7 @@ fun ArtistItemsScreen(
             } else {
                 ArtistSubpageHeader(
                     title = heading,
-                    subtitle = "${items.size}${if (itemsPage?.continuation != null) "+" else ""} ${kind?.word.orEmpty()}",
+                    subtitle = kind?.let { stringResource(it.countRes, "${items.size}${if (itemsPage?.continuation != null) "+" else ""}") } ?: items.size.toString(),
                     // the artists' page is a grid of faces only
                     isGrid = if (kind == ItemsKind.Artists) null else gridMode,
                     onGridChange = { isGrid = it },
@@ -278,6 +289,7 @@ fun ArtistItemsScreen(
                     library = { librarySwipeAction(song) },
                     queue = { queueSwipeAction { song.toMediaItem() } },
                 ) {
+                    val active = song.id == mediaMetadata?.id
                     PlaylistTrackRow(
                         thumbnailUrl = song.thumbnail,
                         songId = song.id,
@@ -286,8 +298,8 @@ fun ArtistItemsScreen(
                             song.album?.name ?: song.artists.joinToString { it.name },
                             song.duration?.let { makeTimeString(it * 1000L) },
                         ).joinToString(" • "),
-                        isActive = song.id == mediaMetadata?.id,
-                        isPlaying = isPlaying,
+                        isActive = active,
+                        isPlaying = active && isPlaying,
                         modifier = Modifier.revealOnAppear(key = "song_${song.id}", seenState = revealSeen, delayMillis = minOf(position, 8) * 28),
                         onClick = { open(song) },
                         onLongClick = { showMenu(song) },
@@ -299,6 +311,7 @@ fun ArtistItemsScreen(
             kind == ItemsKind.Videos && !gridMode -> items(rows, key = { it.id }, contentType = { "video_card" }) { item ->
                 val video = item as SongItem
                 val tidy = remember(video.id, artistName) { ArtistVideos.homeVideo(video, artistName) }
+                val active = video.id == mediaMetadata?.id
                 HomeVideoCard(
                     title = tidy.title,
                     subtitle = listOfNotNull(
@@ -308,8 +321,8 @@ fun ArtistItemsScreen(
                     videoId = video.id,
                     fallbackThumbnailUrl = video.thumbnail,
                     width = screenWidth - PlaylistInset * 2,
-                    isActive = video.id == mediaMetadata?.id,
-                    isPlaying = isPlaying,
+                    isActive = active,
+                    isPlaying = active && isPlaying,
                     modifier = Modifier
                         .padding(horizontal = PlaylistInset, vertical = 7.dp)
                         .animateItem()
@@ -334,40 +347,45 @@ fun ArtistItemsScreen(
                     when (item) {
                         is SongItem -> {
                             val tidy = remember(item.id, artistName) { ArtistVideos.homeVideo(item, artistName) }
+                            val active = item.id == mediaMetadata?.id
                             SubpageVideoCell(
                                 title = tidy.title,
                                 subtitle = item.duration?.let { makeTimeString(it * 1000L) },
                                 videoId = item.id,
                                 fallbackThumbnailUrl = item.thumbnail,
-                                isActive = item.id == mediaMetadata?.id,
-                                isPlaying = isPlaying,
+                                isActive = active,
+                                isPlaying = active && isPlaying,
                                 onClick = { open(item) },
                                 onLongClick = { showMenu(item) },
                             )
                         }
-                        else -> SubpageSquareCell(
-                            title = item.title,
-                            subtitle = cellSubtitle(item),
-                            thumbnailUrl = item.thumbnail,
-                            round = item is ArtistItem,
-                            sharedElementKey = com.mochyy.mochymusic.ui.component.coverTransitionKey(item),
-                            isActive = item is AlbumItem && item.id == mediaMetadata?.album?.id,
-                            isPlaying = isPlaying,
-                            onClick = { open(item) },
-                            onLongClick = { showMenu(item) },
-                        )
+                        else -> {
+                            val active = item is AlbumItem && item.id == mediaMetadata?.album?.id
+                            SubpageSquareCell(
+                                title = item.title,
+                                subtitle = cellSubtitle(item),
+                                thumbnailUrl = item.thumbnail,
+                                round = item is ArtistItem,
+                                sharedElementKey = com.mochyy.mochymusic.ui.component.coverTransitionKey(item),
+                                isActive = active,
+                                isPlaying = active && isPlaying,
+                                onClick = { open(item) },
+                                onLongClick = { showMenu(item) },
+                            )
+                        }
                     }
                 }
             }
 
             else -> itemsIndexed(rows, key = { _, it -> it.id }, contentType = { _, _ -> "row" }) { position, item ->
+                val active = item is AlbumItem && item.id == mediaMetadata?.album?.id
                 PlaylistTrackRow(
                     thumbnailUrl = item.thumbnail,
                     songId = (item as? SongItem)?.id,
                     title = item.title,
                     subtitle = cellSubtitle(item).orEmpty(),
-                    isActive = item is AlbumItem && item.id == mediaMetadata?.album?.id,
-                    isPlaying = isPlaying,
+                    isActive = active,
+                    isPlaying = active && isPlaying,
                     coverShape = if (item is ArtistItem) CircleShape else com.mochyy.mochymusic.ui.component.detail.TrackShape,
                     coverModifier = Modifier.containerTransformSource(
                         key = com.mochyy.mochymusic.ui.component.coverTransitionKey(item),
@@ -400,7 +418,7 @@ fun ArtistItemsScreen(
     }
 }
 
-private fun cellSubtitle(item: YTItem): String? = when (item) {
+private fun cellSubtitle(item: CatalogItem): String? = when (item) {
     is AlbumItem -> item.year?.toString()
     is PlaylistItem -> listOfNotNull(item.author?.name, item.songCountText).joinToString(" · ").ifBlank { null }
     is SongItem -> item.artists.joinToString { it.name }.ifBlank { null }
@@ -416,7 +434,7 @@ private fun ItemsRetry(onRetry: () -> Unit) {
             .padding(top = 24.dp)
     ) {
         Text(
-            text = "Couldn't load this page. Tap to try again",
+            text = stringResource(R.string.supplemental_items_retry),
             style = PlaylistStatsStyle,
             color = Color.White.copy(alpha = 0.7f),
             modifier = Modifier

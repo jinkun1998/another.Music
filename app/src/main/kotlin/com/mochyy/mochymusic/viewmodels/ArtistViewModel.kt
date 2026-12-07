@@ -6,16 +6,17 @@ import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.music.innertube.YouTube
-import com.music.innertube.models.AlbumItem
-import com.music.innertube.models.SongItem
-import com.music.innertube.models.filterExplicit
-import com.music.innertube.models.filterVideoSongs
-import com.music.innertube.models.filterYoutubeShorts
-import com.music.innertube.pages.ArtistPage
-import com.mochyy.mochymusic.canvas.AppleArtistEditorial
-import com.mochyy.mochymusic.canvas.AppleMusicArtistBackgroundProvider
-import com.mochyy.mochymusic.canvas.appleArtworkUrl
+import com.mochyy.mochymusic.backend.CanvasBackend
+import com.mochyy.mochymusic.backend.CatalogBackend
+import com.mochyy.mochymusic.module.TrackQuery
+import com.mochyy.mochymusic.module.catalog.AlbumItem
+import com.mochyy.mochymusic.module.catalog.ArtistEditorial
+import com.mochyy.mochymusic.module.catalog.ArtistPage
+import com.mochyy.mochymusic.module.catalog.SongItem
+import com.mochyy.mochymusic.module.catalog.filterExplicit
+import com.mochyy.mochymusic.module.catalog.filterVideoSongs
+import com.mochyy.mochymusic.module.catalog.filterYoutubeShorts
+import com.mochyy.mochymusic.ui.player.appleArtworkUrl
 import com.mochyy.mochymusic.constants.HideExplicitKey
 import com.mochyy.mochymusic.constants.HideVideoSongsKey
 import com.mochyy.mochymusic.constants.HideYoutubeShortsKey
@@ -25,6 +26,7 @@ import com.mochyy.mochymusic.db.entities.ArtistEntity
 import com.mochyy.mochymusic.extensions.filterExplicit
 import com.mochyy.mochymusic.extensions.filterExplicitAlbums
 import com.mochyy.mochymusic.utils.ArtistHeader
+import com.mochyy.mochymusic.utils.ArtistBannerLook
 import com.mochyy.mochymusic.utils.ArtistPageCache
 import com.mochyy.mochymusic.utils.dataStore
 import com.mochyy.mochymusic.utils.get
@@ -52,13 +54,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import javax.inject.Inject
-import com.mochyy.mochymusic.artistvideo.ArtistVideoCanvasProvider
 import com.mochyy.mochymusic.extensions.filterVideoSongs as filterVideoSongsLocal
 
-/**
- * the card under the artist's buttons: their newest release, or, for an artist with none listed,
- * their top song. [album] or [song] is what the card's play and save act on.
- */
+// the card under the artist's buttons, their newest release or for an artist with none listed their top song, and the album or song is what the card's play and save act on
 data class ArtistRelease(
     val label: String,
     val title: String,
@@ -85,11 +83,15 @@ class ArtistViewModel @Inject constructor(
     private val _loadFailed = MutableStateFlow(false)
     val loadFailed: StateFlow<Boolean> = _loadFailed
 
-    private val _apple = MutableStateFlow<AppleArtistEditorial?>(null)
-    val apple: StateFlow<AppleArtistEditorial?> = _apple
+    private val _apple = MutableStateFlow<ArtistEditorial?>(null)
+    val apple: StateFlow<ArtistEditorial?> = _apple
 
     // a song's canvas, only looked for when Apple has no motion for the banner
     private val _canvasMotion = MutableStateFlow<String?>(null)
+
+    // null until apple and the canvas search have both answered, so the page knows whether the banner stays the bare photo
+    private val _bannerLook = MutableStateFlow(ArtistPageCache.bannerLook(artistId))
+    val bannerLook: StateFlow<ArtistBannerLook?> = _bannerLook
 
     private val _subscribed = MutableStateFlow<Boolean?>(null)
     val subscribed: StateFlow<Boolean?> = _subscribed
@@ -166,11 +168,18 @@ class ArtistViewModel @Inject constructor(
                 .filterNotNull()
                 .first()
             val editorial = withContext(Dispatchers.IO) {
-                AppleMusicArtistBackgroundProvider.cached(name)
-                    ?: AppleMusicArtistBackgroundProvider.getArtistEditorial(name)
+                CanvasBackend.cachedEditorial(name)
+                    ?: CanvasBackend.artistEditorial(name)
             }
             _apple.value = editorial
-            if (editorial?.motionSquareUrl == null && editorial?.motionVideoUrl == null) findCanvasMotion()
+            val appleMotion = editorial?.motionSquareUrl != null || editorial?.motionVideoUrl != null
+            if (!appleMotion) findCanvasMotion()
+            val look = ArtistBannerLook(
+                hasStill = editorial?.previewFrameUrl != null,
+                hasMotion = appleMotion || _canvasMotion.value != null,
+            )
+            ArtistPageCache.putBannerLook(artistId, look)
+            _bannerLook.value = look
         }
     }
 
@@ -179,7 +188,8 @@ class ArtistViewModel @Inject constructor(
             val hideExplicit = context.dataStore.get(HideExplicitKey, false)
             val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
             val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
-            YouTube.artist(artistId)
+            if (!CatalogBackend.isAvailable.value) return@launch
+            CatalogBackend.artist(artistId)
                 .onSuccess { page ->
                     val filteredSections = page.sections
                         .map { section ->
@@ -225,7 +235,7 @@ class ArtistViewModel @Inject constructor(
         val target = _subscribed.value != true
         _subscribed.value = target
         viewModelScope.launch(Dispatchers.IO) {
-            YouTube.subscribeChannel(channelId, target).onFailure {
+            CatalogBackend.subscribeChannel(channelId, target).onFailure {
                 _subscribed.value = !target
                 reportException(it)
             }
@@ -240,7 +250,7 @@ class ArtistViewModel @Inject constructor(
         val shown = section.items.filterIsInstance<SongItem>()
         val more = section.moreEndpoint ?: return shown
         val all = withContext(Dispatchers.IO) {
-            withTimeoutOrNull(8_000) { YouTube.artistItems(more).getOrNull() }
+            withTimeoutOrNull(8_000) { CatalogBackend.artistItems(more).getOrNull() }
         }?.items?.filterIsInstance<SongItem>()
         return all?.takeIf { it.isNotEmpty() } ?: shown
     }
@@ -254,7 +264,7 @@ class ArtistViewModel @Inject constructor(
                 database.query { update(existing.album.toggleLike()) }
                 return@launch
             }
-            YouTube.album(album.browseId).onSuccess { albumPage ->
+            CatalogBackend.album(album.browseId).onSuccess { albumPage ->
                 database.transaction { insert(albumPage) }
                 database.album(album.browseId).first()?.let { saved ->
                     database.query { update(saved.album.toggleLike()) }
@@ -265,7 +275,8 @@ class ArtistViewModel @Inject constructor(
 
     private suspend fun findCanvasMotion() {
         if (!context.dataStore.get(ShowArtistVideoKey, true)) return
-        val page = _page.filterNotNull().first()
+        // a page that couldn't load (a local artist, no connection) has no songs to look through, and waiting on it would leave the banner unsettled forever
+        val page = combine(_page, _loadFailed, ::Pair).first { (page, failed) -> page != null || failed }.first ?: return
         val songs = page.sections
             .firstOrNull { (it.items.firstOrNull() as? SongItem)?.album != null }
             ?.items?.filterIsInstance<SongItem>()
@@ -274,7 +285,7 @@ class ArtistViewModel @Inject constructor(
         for (song in songs) {
             val canvas = withContext(Dispatchers.IO) {
                 runCatching {
-                    ArtistVideoCanvasProvider.getBySongArtist(song = song.title, artist = page.artist.title)
+                    CanvasBackend.artistVideoCanvas(TrackQuery(title = song.title, artists = listOf(page.artist.title)))
                 }.getOrNull()
             }
             canvas?.preferredAnimationUrl?.let {
@@ -284,9 +295,8 @@ class ArtistViewModel @Inject constructor(
         }
     }
 
-    private fun pickRelease(page: ArtistPage, apple: AppleArtistEditorial?): ArtistRelease? {
-        // albums come first on the page, then singles & EPs; neither shelf says which it is in a
-        // way that survives translation, so the order does
+    private fun pickRelease(page: ArtistPage, apple: ArtistEditorial?): ArtistRelease? {
+        // albums come first on the page then singles and eps, neither shelf says which it is in a way that survives translation so the order does
         val albumShelves = page.sections.filter { it.items.firstOrNull() is AlbumItem }
         val candidates = albumShelves.flatMapIndexed { shelf, section ->
             section.items.filterIsInstance<AlbumItem>().take(8).map { it to (shelf > 0) }
