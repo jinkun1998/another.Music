@@ -64,8 +64,8 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
     @State private var lyricsApiKeyInput: String = LyricsKeychainStore.loadAPIKey() ?? ""
 
     private var appVersionDisplay: String {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "8.4.1"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "75"
+        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "10.0.1"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "79"
         return "Version \(ver) (build #\(build))"
     }
 

@@ -1,12 +1,10 @@
 name: macOS Release
 
 on:
-  push:
-    tags: [ 'another-*' ]
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to release, like another-10.0.1'
+        description: 'Tag to release, like v10.0.1'
         required: false
         default: ''
 
@@ -27,20 +25,15 @@ jobs:
       - name: Get version from tag
         run: |
           if [ -n "$TAG" ]; then
-            echo "VERSION=${TAG#another-}" >> "$GITHUB_ENV"
+            echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
           else
             echo "VERSION=$(date +%Y.%m.%d)" >> "$GITHUB_ENV"
           fi
 
-      - name: Build macOS app
+      - name: Build macOS app and DMG
         run: |
           cd macos
-          APP_VERSION="${VERSION}" APP_BUILD="${{ github.run_number }}" ./bundle.sh release
-
-      - name: Create DMG
-        run: |
-          cd macos
-          ./bundle.sh dmg
+          APP_VERSION="${VERSION}" ./bundle.sh dmg
 
       - name: Upload DMG to release
         env:
@@ -48,8 +41,8 @@ jobs:
         run: |
           if [ -n "$TAG" ]; then
             if gh release view "$TAG" > /dev/null 2>&1; then
-              gh release upload "$TAG" macos/build/anotherMusic-${VERSION}-macos.dmg --clobber
+              gh release upload "$TAG" "macos/build/anotherMusic-${VERSION}-macos.dmg" --clobber
             else
-              gh release create "$TAG" macos/build/anotherMusic-${VERSION}-macos.dmg --title "anotherMusic ${VERSION}" --notes "anotherMusic ${VERSION} (macOS)"
+              gh release create "$TAG" "macos/build/anotherMusic-${VERSION}-macos.dmg" --title "anotherMusic ${VERSION} (macOS)" --notes "anotherMusic ${VERSION} (macOS)"
             fi
           fi

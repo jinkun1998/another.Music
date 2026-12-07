@@ -5,6 +5,26 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.0.1</title>
+            <pubDate>Mon, 07 Dec 2026 09:49:40 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases</link>
+            <sparkle:version>79</sparkle:version>
+            <sparkle:shortVersionString>10.0.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.0.1</h3></div>
+<ul>
+<li><strong>YouTube Music Account &amp; Two-Way Sync</strong>: Official Google sign-in modal stored strictly in macOS Keychain, importing your favorites &amp; YouTube history and syncing likes both ways.</li>
+<li><strong>Tiered Personalization &amp; Fresh Up Next</strong>: Home prioritizes your usual listens before related styles and discovery; single-song playback suggests a fresh next song every play; right-click <em>Do not suggest</em> blocks songs or artists immediately.</li>
+<li><strong>Lyrics Translation &amp; Romanization</strong>: Parallel SimpMusic/LRCLIB fetch, 7-day no-match cache, Romaji/Pinyin/Hangul romanization, and multi-engine translation (free Google Translate + optional AI providers).</li>
+<li><strong>Stream Info &amp; Live Audio Analysis</strong>: Real CoreAudio DAC Signal Path inspector plus live <code>Accelerate</code> FFT spectrum, thermal spectrogram, and stereo VU/dynamics meters.</li>
+<li><strong>Listening Rewrap &amp; Share Card Studio</strong>: Interactive 5-slide Rewrap story and 1080&times;1350 PNG/clipboard Share Cards for your recap and favorite tracks/lyric quotes.</li>
+<li><strong>Full iCloud Drive v2 Sync</strong>: Conflict-safe merging with tombstones for profile, avatar, favorites, history, play stats, hidden lists, and app settings.</li>
+<li><strong>Player UI Polish</strong>: Icon-only AutoMix toggle beside the heart button and automatic suspension of trackpad gestures while popups are open.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.0.1/anotherMusic-10.0.1-macos.dmg" length="5707011" type="application/octet-stream" sparkle:edSignature="wHGfw8d+Fi4BC/exlxiqX//wzsipIi0jhQXUPz4MwLSTD6yD/7dyaKsQ0oEDOZjztS3tIjhLLXX5Z8vAMQP+AQ=="/>
+        </item>
+        <item>
             <title>8.4.1</title>
             <pubDate>Mon, 23 Nov 2026 10:00:00 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases</link>

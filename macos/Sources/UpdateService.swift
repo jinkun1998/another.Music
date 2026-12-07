@@ -154,11 +154,11 @@ public final class UpdateService: ObservableObject {
     private var downloadTask: Task<Void, Never>? = nil
 
     public var currentVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "8.4.1"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "10.0.1"
     }
 
     public var currentBuild: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "75"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "79"
     }
 
     public var autoCheckEnabled: Bool {

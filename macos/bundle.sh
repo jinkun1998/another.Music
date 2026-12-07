@@ -29,8 +29,11 @@ fi
 echo "==> Building native macOS binary (${CONFIG})..."
 swift build $CONFIG_ARG
 
-# Swift Package Manager puts binary in .build/{release,debug}/
-BIN="$DIR/.build/${CONFIG_DIR,,}/anotherMusic"
+BIN_DIR=$(swift build $CONFIG_ARG --show-bin-path)
+BIN="$BIN_DIR/anotherMusic"
+if [ ! -f "$BIN" ]; then
+    BIN="$DIR/.build/out/Products/${CONFIG_DIR}/anotherMusic"
+fi
 APP="$DIR/build/anotherMusic.app"
 
 echo "==> Creating macOS application bundle: $APP"
