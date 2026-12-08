@@ -5,6 +5,21 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.0.2</title>
+            <pubDate>Tue, 08 Dec 2026 02:05:00 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases</link>
+            <sparkle:version>80</sparkle:version>
+            <sparkle:shortVersionString>10.0.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.0.2</h3></div>
+<ul>
+<li><strong>another.* Family</strong>: Settings → About now lists the other another apps (Notch, Messenger, MQTT) with Open/Download buttons, and a one-time invite popup appears after an update.</li>
+<li><strong>Search fix</strong>: Landscape video covers no longer overlap song titles in search results.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.0.2/anotherMusic-10.0.2-macos.dmg" length="5752144" type="application/octet-stream" sparkle:edSignature="BxCl0DuIBmVObZd8Y/8k/Gg9IjFiJf1m0gH5QSppoejlTdh7kqREUbsau4uVc41x4mX1uZG4u+vCtHxYbryWAQ=="/>
+        </item>
+        <item>
             <title>10.0.1</title>
             <pubDate>Mon, 07 Dec 2026 09:49:40 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases</link>

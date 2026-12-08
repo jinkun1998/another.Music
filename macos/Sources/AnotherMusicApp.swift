@@ -7,6 +7,7 @@ import AppKit
     @StateObject private var player = AudioPlayerService.shared
     @StateObject private var updater = SoftwareUpdater.shared
     @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding: Bool = false
+    @State private var showFamilyInvite = false
 
     var body: some Scene {
         WindowGroup {
@@ -33,9 +34,16 @@ import AppKit
             )
             .onAppear {
                 AnotherMusicIPCService.shared.start()
+                if hasCompletedOnboarding, AnotherAppsFamily.shouldShowPostUpdateInvite() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { showFamilyInvite = true }
+                }
                 if YouTubeAuthManager.shared.isSignedIn {
                     Task { await YouTubeAuthManager.shared.syncYouTubeLibrary() }
                 }
+            }
+            .sheet(isPresented: $showFamilyInvite) {
+                AnotherAppsFamilyPopupView { showFamilyInvite = false }
+                    .preferredColorScheme(.dark)
             }
             .onOpenURL { url in
                 AnotherMusicIPCService.shared.handleURL(url)

@@ -678,6 +678,10 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
             }
 
             SettingsGroupCard {
+                AnotherAppsFamilyCard()
+            }
+
+            SettingsGroupCard {
                 SettingsRow(icon: "sparkles", title: "Setup Wizard", subtitle: "Replay introductory onboarding experience") {
                     Button("Replay Onboarding") {
                         hasCompletedOnboarding = false

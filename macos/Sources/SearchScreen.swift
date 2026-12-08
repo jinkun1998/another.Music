@@ -466,6 +466,8 @@ private struct SearchResultRow: View {
             }
         }()
 
+        let thumbSize: CGFloat = isTopResult ? 64 : 52
+
         Button(action: {
             switch item.kind {
             case .song:
@@ -479,19 +481,23 @@ private struct SearchResultRow: View {
             }
         }) {
             HStack(spacing: 14) {
-                if let thumb = item.thumbnail, let url = URL(string: thumb) {
-                    AsyncImage(url: url) { phase in
-                        if let img = phase.image {
-                            clipThumb(img.resizable().aspectRatio(contentMode: .fill))
+                clipThumb(
+                    Group {
+                        if let thumb = item.thumbnail, let url = URL(string: thumb) {
+                            AsyncImage(url: url) { phase in
+                                if let img = phase.image {
+                                    img.resizable().aspectRatio(contentMode: .fill)
+                                } else {
+                                    Color.gray.opacity(0.3)
+                                }
+                            }
                         } else {
-                            clipThumb(Color.gray.opacity(0.3))
+                            Color.gray.opacity(0.3)
                         }
                     }
-                    .frame(width: isTopResult ? 64 : 52, height: isTopResult ? 64 : 52)
-                } else {
-                    clipThumb(Color.gray.opacity(0.3))
-                        .frame(width: isTopResult ? 64 : 52, height: isTopResult ? 64 : 52)
-                }
+                    .frame(width: thumbSize, height: thumbSize)
+                    .clipped()
+                )
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title)
