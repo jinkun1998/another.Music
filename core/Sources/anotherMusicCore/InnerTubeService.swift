@@ -1050,7 +1050,7 @@ public final class InnerTubeService: Sendable {
                 "osVersion": "1.3.21O771",
                 "deviceMake": "Apple",
                 "deviceModel": "RealityDevice14,1",
-                "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+                "userAgent": playbackUserAgent
             ],
             [
                 "clientName": "ANDROID_VR",

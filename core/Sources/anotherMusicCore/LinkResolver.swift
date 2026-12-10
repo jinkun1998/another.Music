@@ -5,7 +5,7 @@ import FoundationNetworking
 #endif
 
 /// Streaming services a track can be resolved to. `id` is the name Kurl uses for the platform.
-public enum StreamingPlatform: String, CaseIterable, Identifiable, Sendable {
+public enum StreamingPlatform: String, CaseIterable, Identifiable, Codable, Sendable {
     case spotify
     case appleMusic
     case youtubeMusic

@@ -1,6 +1,8 @@
 package dev.anothermusic.desktop
 
-import dev.anothermusic.desktop.core.InnerTubeResolver
+import dev.anothermusic.desktop.core.CoreClient
+import dev.anothermusic.desktop.core.coreBinaryPath
+import dev.anothermusic.desktop.core.CoreResolver
 import dev.anothermusic.desktop.player.CrossfadeEngine
 import dev.anothermusic.desktop.player.checkFade
 import kotlinx.coroutines.CoroutineScope
@@ -15,21 +17,22 @@ import kotlinx.coroutines.withContext
  */
 fun runSelfTest(): Int = runBlocking {
     println("== another.Music desktop phase 0 self test ==")
-    val first = InnerTubeResolver.resolve(FIRST_TRACK)
+    val core = CoreResolver(CoreClient(coreBinaryPath()))
+    val first = core.resolve(FIRST_TRACK)
     if (first == null) {
         println("FAIL: could not resolve $FIRST_TRACK")
         return@runBlocking 1
     }
-    println("resolved track 1: ${first.title} (${first.durationMillis}ms, ${first.url.take(60)}…)")
+    println("resolved track 1: ${FIRST_TRACK} (${first.durationMillis}ms, ${first.url.take(60)}…)")
 
-    val second = InnerTubeResolver.resolve(SECOND_TRACK)
+    val second = core.resolve(SECOND_TRACK)
     if (second == null) {
         println("FAIL: could not resolve $SECOND_TRACK")
         return@runBlocking 1
     }
-    println("resolved track 2: ${second.title} (${second.durationMillis}ms)")
+    println("resolved track 2: ${SECOND_TRACK} (${second.durationMillis}ms)")
 
-    val engine = CrossfadeEngine(CoroutineScope(Dispatchers.Default), InnerTubeResolver.USER_AGENT)
+    val engine = CrossfadeEngine(CoroutineScope(Dispatchers.Default), core.userAgent)
     engine.play(first.url)
 
     val started = System.currentTimeMillis()

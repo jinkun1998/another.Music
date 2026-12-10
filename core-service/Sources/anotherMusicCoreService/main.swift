@@ -1,0 +1,238 @@
+import Foundation
+import anotherMusicCore
+
+// The protocol is one JSON object per line, in and out:
+//
+//   -> {"id":"1","method":"search","params":{"query":"daft punk"}}
+//   <- {"id":"1","result":[ ... ]}
+//   <- {"id":"1","error":"something went wrong"}
+//
+// It runs over stdin and stdout rather than a socket, so there is no port to pick, no
+// firewall prompt and nothing to authenticate.
+
+struct Request: Decodable {
+    let id: String
+    let method: String
+    let params: JSONValue?
+}
+
+struct Response: Encodable {
+    let id: String
+    let result: JSONValue?
+    let error: String?
+}
+
+@main
+struct CoreService {
+    static func main() async {
+        let service = CoreService()
+        await service.run()
+    }
+
+    private func run() async {
+        while let line = readLine(strippingNewline: true), !line.isEmpty {
+            guard let data = line.data(using: .utf8),
+                  let request = try? JSONDecoder().decode(Request.self, from: data) else {
+                continue
+            }
+            let response = await handle(request)
+            write(response)
+        }
+    }
+
+    private func handle(_ request: Request) async -> Response {
+        do {
+            let result = try await dispatch(request.method, params: request.params)
+            return Response(id: request.id, result: result, error: nil)
+        } catch {
+            return Response(id: request.id, result: nil, error: error.localizedDescription)
+        }
+    }
+
+    private func dispatch(_ method: String, params: JSONValue?) async throws -> JSONValue {
+        switch method {
+        case "ping":
+            return .string("pong")
+
+        case "setAuth":
+            let auth = try decode(AuthPayload.self, params)
+            let snapshot = YouTubeAuthSnapshot(
+                cookie: auth.cookie,
+                sapisid: auth.sapisid,
+                visitorData: auth.visitorData,
+                dataSyncId: auth.dataSyncId
+            )
+            InnerTubeService.authProvider = StaticAuthProvider(snapshot: snapshot)
+            return .null
+
+        case "search":
+            let payload = try decode(SearchPayload.self, params)
+            return .array(await InnerTubeService.shared.search(query: payload.query, params: payload.params).map { .song($0) })
+
+        case "home":
+            let payload = try decode(HomePayload.self, params)
+            let sections = await InnerTubeService.shared.fetchHome(
+                history: payload.history ?? [],
+                liked: payload.liked ?? [],
+                playStats: payload.playStats ?? [:],
+                youtubeHistory: payload.youtubeHistory ?? [],
+                avoidSongIds: Set(payload.avoidSongIds ?? []),
+                avoidArtists: Set(payload.avoidArtists ?? [])
+            )
+            var result: [JSONValue] = []
+            for section in sections {
+                let label = section.label.map { JSONValue.string($0) } ?? JSONValue.null
+                let items = JSONValue.array(section.items.map { JSONValue.song($0) })
+                result.append(.object([
+                    "id": .string(section.id),
+                    "title": .string(section.title),
+                    "label": label,
+                    "isTrackGrid": .bool(section.isTrackGrid),
+                    "items": items
+                ]))
+            }
+            return .array(result)
+
+        case "browse":
+            let payload = try decode(BrowsePayload.self, params)
+            guard let browse = await InnerTubeService.shared.fetchBrowseAlbumOrPlaylist(browseId: payload.browseId) else {
+                return .null
+            }
+            return .object([
+                "title": .string(browse.title),
+                "artist": .string(browse.artist),
+                "thumbnail": browse.thumbnail.map { JSONValue.string($0) } ?? .null,
+                "tracks": .array(browse.tracks.map { .song($0) })
+            ])
+
+        case "radio":
+            let payload = try decode(VideoPayload.self, params)
+            return .array(await InnerTubeService.shared.fetchRadio(videoId: payload.videoId).map { .song($0) })
+
+        case "resolveStream":
+            let payload = try decode(VideoPayload.self, params)
+            guard let stream = await InnerTubeService.shared.resolveStreamDetailed(videoId: payload.videoId) else {
+                return .null
+            }
+            var fields: [String: JSONValue] = [:]
+            fields["url"] = .string(stream.url)
+            fields["durationMs"] = .long(stream.durationMs)
+            fields["itag"] = stream.itag.map { JSONValue.int($0) } ?? JSONValue.null
+            fields["mimeType"] = stream.mimeType.map { JSONValue.string($0) } ?? JSONValue.null
+            fields["codecName"] = .string(stream.codecName)
+            fields["bitrateBps"] = stream.bitrateBps.map { JSONValue.int($0) } ?? JSONValue.null
+            fields["sampleRateHz"] = stream.sampleRateHz.map { JSONValue.int($0) } ?? JSONValue.null
+            fields["channels"] = stream.channels.map { JSONValue.int($0) } ?? JSONValue.null
+            fields["contentLengthBytes"] = stream.contentLengthBytes.map { JSONValue.long($0) } ?? JSONValue.null
+            fields["audioQualityLabel"] = stream.audioQualityLabel.map { JSONValue.string($0) } ?? JSONValue.null
+            fields["loudnessDb"] = stream.loudnessDb.map { JSONValue.double($0) } ?? JSONValue.null
+            fields["clientName"] = .string(stream.clientName)
+            fields["userAgent"] = .string(playbackUserAgent)
+            return .object(fields)
+
+        case "lyrics":
+            let payload = try decode(LyricsPayload.self, params)
+            let lines = await LyricsService.shared.fetchLyrics(
+                videoId: payload.videoId ?? "",
+                title: payload.title,
+                artist: payload.artist,
+                durationSec: payload.durationSec ?? 0
+            )
+            var lyricResult: [JSONValue] = []
+            for line in lines {
+                lyricResult.append(.object([
+                    "timeMs": .int(Int(line.timeMs)),
+                    "text": .string(line.text)
+                ]))
+            }
+            return .array(lyricResult)
+
+        case "translate":
+            let payload = try decode(TranslatePayload.self, params)
+            let lines = payload.lines.map { LyricLine(timeMs: $0.timeMs, text: $0.text) }
+            let translated = await LyricsTranslationService.shared.translate(
+                trackId: payload.trackId,
+                lines: lines,
+                targetLanguage: payload.targetLanguage,
+                provider: payload.provider,
+                customEndpoint: payload.customEndpoint ?? "",
+                customModel: payload.customModel ?? ""
+            )
+            guard let translated else { return .null }
+            return .array(translated.map { JSONValue.string($0) })
+
+        case "linkResolve":
+            let payload = try decode(LinkPayload.self, params)
+            let sourceUrl = "https://music.youtube.com/watch?v=\(payload.videoId)"
+            let session = await LinkResolverService.shared.session(sourceUrl: sourceUrl)
+            let link = try await session.resolve(payload.platform)
+            return .object([
+                "url": .string(link.url),
+                "title": link.title.map { JSONValue.string($0) } ?? .null,
+                "artist": link.artist.map { JSONValue.string($0) } ?? .null,
+                "exact": .bool(link.exact),
+                "via": link.via.map { JSONValue.string($0) } ?? .null,
+                "resolver": .string(link.resolver)
+            ])
+
+        case "accountInfo":
+            let summary = await InnerTubeService.shared.fetchAccountInfo()
+            guard let summary else { return .null }
+            return .object([
+                "name": .string(summary.name),
+                "email": summary.email.map { JSONValue.string($0) } ?? .null,
+                "handle": summary.handle.map { JSONValue.string($0) } ?? .null,
+                "avatarUrl": summary.avatarUrl.map { JSONValue.string($0) } ?? .null
+            ])
+
+        case "youtubeHistory":
+            let payload = try decode(PagesPayload.self, params)
+            return .array(await InnerTubeService.shared.fetchYouTubeHistory(maxPages: payload.maxPages ?? 2).map { .song($0) })
+
+        case "youtubeLiked":
+            let payload = try decode(PagesPayload.self, params)
+            return .array(await InnerTubeService.shared.fetchYouTubeLikedSongs(maxPages: payload.maxPages ?? 2).map { .song($0) })
+
+        default:
+            throw ServiceError.unknownMethod(method)
+        }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ params: JSONValue?) throws -> T {
+        guard let params else {
+            throw ServiceError.missingParams
+        }
+        let data = try JSONEncoder().encode(params)
+        return try JSONDecoder().decode(type, from: data)
+    }
+
+    private func write(_ response: Response) {
+        guard let data = try? JSONEncoder().encode(response) else { return }
+        var line = data
+        line.append(0x0A)
+        FileHandle.standardOutput.write(line)
+    }
+}
+
+enum ServiceError: LocalizedError {
+    case unknownMethod(String)
+    case missingParams
+
+    var errorDescription: String? {
+        switch self {
+        case .unknownMethod(let method): return "Unknown method \(method)"
+        case .missingParams: return "Missing params"
+        }
+    }
+}
+
+/// The signed-in session the desktop app hands over.
+private final class StaticAuthProvider: YouTubeAuthProviding, @unchecked Sendable {
+    let snapshot: YouTubeAuthSnapshot
+
+    init(snapshot: YouTubeAuthSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    @MainActor func currentAuthSnapshot() -> YouTubeAuthSnapshot? { snapshot }
+}

@@ -28,7 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import dev.anothermusic.desktop.core.InnerTubeResolver
+import dev.anothermusic.desktop.core.CoreClient
+import dev.anothermusic.desktop.core.coreBinaryPath
+import dev.anothermusic.desktop.core.CoreResolver
 import dev.anothermusic.desktop.player.CrossfadeEngine
 import dev.anothermusic.desktop.player.checkFade
 import kotlinx.coroutines.delay
@@ -61,7 +63,8 @@ private fun runDesktop() = application {
 @Composable
 private fun SpikeScreen() {
     val scope = rememberCoroutineScope()
-    val engine = remember { CrossfadeEngine(scope, InnerTubeResolver.USER_AGENT) }
+    val core = remember { CoreResolver(CoreClient(coreBinaryPath())) }
+    val engine = remember { CrossfadeEngine(scope, core.userAgent) }
     var status by remember { mutableStateOf("idle") }
     var trackInput by remember { mutableStateOf(FIRST_TRACK) }
     var nextInput by remember { mutableStateOf(SECOND_TRACK) }
@@ -98,7 +101,7 @@ private fun SpikeScreen() {
             Button(onClick = {
                 scope.launch {
                     status = "resolving $trackInput…"
-                    val stream = InnerTubeResolver.resolve(trackInput)
+                    val stream = core.resolve(trackInput)
                     if (stream == null) {
                         status = "could not resolve $trackInput"
                     } else {
@@ -120,7 +123,7 @@ private fun SpikeScreen() {
             Button(onClick = {
                 scope.launch {
                     status = "resolving $nextInput…"
-                    val stream = InnerTubeResolver.resolve(nextInput)
+                    val stream = core.resolve(nextInput)
                     if (stream == null) {
                         status = "could not resolve $nextInput"
                     } else {

@@ -358,3 +358,35 @@ or does without it.
 | `YouTubeAuthManager` | the Keychain and the sign-in window |
 | `AudioPlayerService`, `AudioAnalysisEngine` | AVFoundation and CoreAudio |
 | `LyricsRomanizer.romanize` | the system's Latin transliteration |
+
+## The bridge: the core runs as a service
+
+`core-service/` is a small executable that exposes the core over stdin and stdout. The desktop
+app starts it and asks it over a pipe, so there is no port to pick, no firewall prompt and
+nothing to authenticate.
+
+```
+-> {"id":"1","method":"search","params":{"query":"daft punk"}}
+<- {"id":"1","result":[ ... ]}
+```
+
+It answers search, home, browse, radio, stream resolving, lyrics, translation, the link
+resolver and the signed-in account. The library and the settings need no service call, because
+their file format is already shared.
+
+The desktop app dropped its own Kotlin resolver. It now runs the same code as the macOS app,
+which is the whole point of the core.
+
+### Verified
+
+```
+$ echo '{"id":"1","method":"search","params":{"query":"daft punk one more time"}}' | anotherMusicCoreService
+1 -> 30 songs, first is "One More Time" by Daft Punk
+
+$ gradle run --args=selftest
+resolved track 1: fJ9rUzIMcZQ (359491ms, https://rr3---sn-42u-nbozs.googlevideo.com/...)
+resolved track 2: dQw4w9WgXcQ (213089ms)
+deck A is playing, position 0.02s
+fade ran 151 ticks, deck B now at 6.19s
+PASS: the ramp was smooth
+```

@@ -19,7 +19,8 @@ gradle packageDistributionForCurrentOS   # native bundle + dmg
 
 | File | What it does |
 |---|---|
-| `core/InnerTubeResolver.kt` | Resolves a YouTube Music stream URL. Mirrors the macOS core for now. |
+| `core/CoreClient.kt` | Talks to the shared Swift core over stdin and stdout. |
+| `core/CoreResolver.kt` | Search, stream resolving and lyrics, answered by the shared core. |
 | `player/PlayerEngine.kt` | The contract every audio backend fills. The macOS app plays through AVPlayer, this plays through libmpv. |
 | `player/Mpv.kt` | The JNA binding for libmpv, plus the C locale mpv insists on. |
 | `player/MpvDeck.kt` | One libmpv instance: a single deck in the crossfade. |
@@ -47,8 +48,27 @@ Maven repository, which is behind an anti-bot wall that Gradle cannot pass. mpv 
 normal library, its C API is small enough to bind by hand, and it plays the direct
 `googlevideo` URLs the resolver hands out.
 
+## The shared core
+
+The desktop app does not keep its own copy of the resolving logic. It starts the Swift core
+from `../core-service` and asks it over a pipe:
+
+```
+-> {"id":"1","method":"search","params":{"query":"daft punk"}}
+<- {"id":"1","result":[ ... ]}
+```
+
+Build the core first:
+
+```bash
+swift build --package-path ../core-service
+```
+
+Point the app at a different binary with `ANOTHERMUSIC_CORE=/path/to/anotherMusicCoreService`.
+
 ## What is still open
 
-- The resolver here is a stopgap. In the real app the shared Swift core answers instead.
 - The ramp uses the plain equal-power curve. The AutoMix curve moves over in phase 2.
+- Only search, stream resolving and lyrics go through the core so far. The library and the
+  settings share their file format already, so the desktop app reads and writes them itself.
 - No tray, no media keys, no updater, no library, no settings. That is phase 3 and later.
