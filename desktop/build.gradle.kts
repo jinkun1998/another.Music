@@ -13,6 +13,36 @@ kotlin {
     jvmToolchain(17)
 }
 
+// The shared core travels with the app, so a shipped build carries it.
+val coreBinary = rootProject.file("../core-service/.build/release/anotherMusicCoreService")
+
+tasks.matching { it.name.startsWith("package") }.configureEach {
+    doLast {
+        if (!coreBinary.exists()) return@doLast
+        val binaries = layout.buildDirectory.dir("compose/binaries/main/app").get().asFile
+        val appFolder = binaries.walkTopDown().firstOrNull {
+            it.isDirectory && it.name == "app" && it.listFiles()?.any { file -> file.name.endsWith(".jar") } == true
+        } ?: return@doLast
+        val target = File(appFolder, "anotherMusicCoreService")
+        coreBinary.copyTo(target, overwrite = true)
+        target.setExecutable(true)
+    }
+}
+
+configurations.all {
+    // The icon set is published on its own version line and drags an older ui with it.
+    resolutionStrategy {
+        eachDependency {
+            // The icon set has its own version line and stops at 1.7.x, so it stays.
+            if (requested.group.startsWith("androidx.compose") &&
+                requested.group != "androidx.compose.material" &&
+                requested.version != null) {
+                useVersion("1.13.0")
+            }
+        }
+    }
+}
+
 dependencies {
     implementation("org.jetbrains.compose.ui:ui:1.13.0")
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")

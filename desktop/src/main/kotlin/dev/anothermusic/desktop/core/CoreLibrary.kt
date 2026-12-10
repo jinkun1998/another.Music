@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
@@ -53,10 +54,10 @@ private fun CoreSong.toJson(): JsonObject = buildJsonObject {
 }
 
 private fun JsonObject.toSong() = CoreSong(
-    id = this["id"]?.jsonPrimitive?.content.orEmpty(),
-    title = this["title"]?.jsonPrimitive?.content.orEmpty(),
-    artist = this["artist"]?.jsonPrimitive?.content.orEmpty(),
-    album = this["album"]?.jsonPrimitive?.content,
-    durationSeconds = this["duration"]?.jsonPrimitive?.content?.toIntOrNull(),
-    thumbnail = this["thumbnail"]?.jsonPrimitive?.content
+    id = this["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+    title = this["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+    artist = this["artist"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+    album = this["album"]?.jsonPrimitive?.contentOrNull,
+    durationSeconds = this["duration"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+    thumbnail = this["thumbnail"]?.jsonPrimitive?.contentOrNull
 )

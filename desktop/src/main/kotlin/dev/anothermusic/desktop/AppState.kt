@@ -9,6 +9,7 @@ import dev.anothermusic.desktop.core.CoreLibraryStore
 import dev.anothermusic.desktop.core.CoreResolver
 import dev.anothermusic.desktop.core.CoreSection
 import dev.anothermusic.desktop.core.CoreSong
+import dev.anothermusic.desktop.core.ResolvedStream
 import dev.anothermusic.desktop.core.coreBinaryPath
 import dev.anothermusic.desktop.core.libraryFile
 import dev.anothermusic.desktop.player.CrossfadeEngine
@@ -33,6 +34,9 @@ class AppState(val scope: CoroutineScope) {
     var isPlayerExpanded by mutableStateOf(false)
     var position by mutableStateOf(0.0)
     var duration by mutableStateOf(0.0)
+    var blendSeconds by mutableStateOf(8.0)
+    private var nextSong: CoreSong? = null
+    private var nextStream: ResolvedStream? = null
 
     val engine = CrossfadeEngine(scope, resolver.userAgent)
 

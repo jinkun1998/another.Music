@@ -10,10 +10,22 @@ crossfades between them, then checks that the ramp stayed smooth.
 
 ```bash
 # needs libmpv (see below) and a JDK 17+
-gradle run              # the window
-gradle run --args=selftest   # headless check, prints PASS or FAIL
+swift build --package-path ../core-service   # the shared core
+gradle run                       # the window
+gradle run --args=selftest       # headless check, prints PASS or FAIL
 gradle packageDistributionForCurrentOS   # native bundle + dmg
 ```
+
+## Package it
+
+The shared core travels with the app, so build it in release first:
+
+```bash
+swift build -c release --package-path ../core-service
+gradle packageDistributionForCurrentOS
+```
+
+The core ends up next to the jars inside the app bundle, and the app starts it from there.
 
 ## What is in here
 
