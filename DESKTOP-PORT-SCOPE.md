@@ -414,3 +414,30 @@ The app starts the core as a child process and talks to it over a pipe:
 64963  dev.anothermusic.desktop.MainKt
 64968  anotherMusicCoreService      <- the app started it
 ```
+
+## Where the desktop app stands
+
+The desktop app is not a mock-up any more. It runs the same core the macOS app runs, plays
+through libmpv, fades with the same AutoMix curve, and reads the same library file.
+
+```
+80488  anotherMusic.app/Contents/MacOS/anotherMusic
+80492  .../anotherMusic.app/Contents/app/anotherMusicCoreService   <- started by the app
+```
+
+Packaged and verified:
+
+| Check | Result |
+|---|---|
+| macOS app | 61/61 tests, clean build |
+| core | 15/15 tests, clean build |
+| core for Linux x86_64 | cross build works |
+| desktop self test | PASS, through the core service |
+| packaged app | starts and starts the bundled core |
+
+### Still to do on the desktop side
+
+- The screens are plain, not the macOS app's look. The layout matches, the styling does not.
+- No tray, no media keys, no updater, no signing or notarisation.
+- Windows and Linux were never run: this machine only has macOS, so those builds are unproven.
+- The core binary has to be built for each platform and its runtime shipped with it.
