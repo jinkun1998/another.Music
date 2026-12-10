@@ -334,3 +334,27 @@ a Linux or Windows app can open the same library file and merge the same way.
 
 That matters more than it looks: without it, a library changed on the Mac and a library
 changed on Linux would fight over the same file.
+
+### The lyrics engine moved too
+
+Script detection, the translation service and the translation endpoint guard now live in the
+core. The translation key comes through a small provider, because the core cannot read the
+Keychain:
+
+```swift
+LyricsTranslationService.apiKeyProvider = LyricsKeychainProvider()
+```
+
+The romanizer stays on the macOS app: it leans on the system's Latin transliteration
+(`CFStringTokenizer`), which Linux does not have. Another app brings its own transliteration
+or does without it.
+
+### What is left in the app
+
+| File | Why it stays |
+|---|---|
+| `LibraryStore` | Combine, iCloud Drive and the Finder integration |
+| `SettingsSyncStore` | it writes into the player, which is Apple-only for now |
+| `YouTubeAuthManager` | the Keychain and the sign-in window |
+| `AudioPlayerService`, `AudioAnalysisEngine` | AVFoundation and CoreAudio |
+| `LyricsRomanizer.romanize` | the system's Latin transliteration |

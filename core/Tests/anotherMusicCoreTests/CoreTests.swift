@@ -138,3 +138,37 @@ final class LibraryMergeTests: XCTestCase {
         XCTAssertEqual(merged.likedSongs.count, 2, "The same song must not be listed twice")
     }
 }
+
+final class LyricsTests: XCTestCase {
+    func testScriptDetection() {
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "Hello world"), .latin)
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "夢を見ている"), .japanese)
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "안녕하세요"), .korean)
+        XCTAssertEqual(LyricsRomanizer.detectScript(in: "你好世界"), .chinese)
+    }
+
+    func testTranslationEndpointsAreRestrictedToSafeHosts() {
+        XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "https://api.openai.com/v1")!))
+        XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "http://localhost:11434/v1")!))
+        XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "http://192.168.1.10:8080/v1")!))
+        XCTAssertFalse(LyricsTranslationService.allowsEndpointURL(URL(string: "http://example.com/v1")!))
+        XCTAssertFalse(LyricsTranslationService.allowsEndpointURL(URL(string: "file:///etc/passwd")!))
+        XCTAssertFalse(LyricsTranslationService.allowsEndpointURL(URL(string: "https://")!))
+    }
+
+    func testGoogleTranslationResponseParsing() throws {
+        let payload: [Any] = [
+            [
+                ["Hello\n@@@\n", "Bonjour", NSNull(), NSNull()],
+                ["World", "Monde", NSNull(), NSNull()]
+            ],
+            NSNull(),
+            "fr"
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let parsed = LyricsTranslationService.parseGoogleGTXResponse(data, expectedCount: 2)
+        XCTAssertEqual(parsed, ["Hello", "World"])
+        // A misaligned marker count must be rejected rather than shifting the lines
+        XCTAssertNil(LyricsTranslationService.parseGoogleGTXResponse(data, expectedCount: 3))
+    }
+}
