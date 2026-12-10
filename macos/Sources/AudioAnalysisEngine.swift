@@ -631,6 +631,7 @@ public final class LiveAudioAnalyzer: ObservableObject {
     private let gate = CaptureGate()
     private let dspQueue = DispatchQueue(label: "com.jinkun1998.anothermusic.audiodsp", qos: .userInitiated)
     private var tapSetupTask: Task<Void, Never>?
+    private var tapSetupItem: AVPlayerItem?
 
     private var smoothedBands: [Float] = Array(repeating: 0, count: LiveAudioMetrics.bandCount)
     private var peakHoldBands: [Float] = Array(repeating: 0, count: LiveAudioMetrics.bandCount)
@@ -662,9 +663,18 @@ public final class LiveAudioAnalyzer: ObservableObject {
         outputDevice = CoreAudioOutputInspector.currentOutput()
     }
 
-    public func attachTap(to item: AVPlayerItem) {
-        tapSetupTask?.cancel()
-        tapSetupTask = Task { [weak self, weak item] in
+    /// Returns the install task so callers can wait for the tap to land before the
+    /// item starts playing. Assigning `audioMix` on a playing item rebuilds the live
+    /// audio pipeline and clicks, so the deck has to be tapped while it is still idle.
+    @discardableResult
+    public func attachTap(to item: AVPlayerItem) -> Task<Void, Never> {
+        // Only cancel a pending install for the same item: two decks can be tapped at
+        // once while a blend runs, and one must not cancel the other.
+        if tapSetupItem === item {
+            tapSetupTask?.cancel()
+        }
+        tapSetupItem = item
+        let task = Task { [weak self, weak item] in
             guard let self, let item else { return }
             guard let tracks = try? await item.asset.loadTracks(withMediaType: .audio),
                   let audioTrack = tracks.first,
@@ -770,6 +780,8 @@ public final class LiveAudioAnalyzer: ObservableObject {
             mix.inputParameters = [params]
             item.audioMix = mix
         }
+        tapSetupTask = task
+        return task
     }
 
     private func recordDecodedFormat(sampleRateHz: Double, channels: Int) {

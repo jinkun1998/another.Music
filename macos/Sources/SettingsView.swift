@@ -62,6 +62,9 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
     @State private var showingClearAlert: Bool = false
     @State private var showVietQRModal: Bool = false
     @State private var lyricsApiKeyInput: String = LyricsKeychainStore.loadAPIKey() ?? ""
+    @State private var resolverConfigs: [ResolverConfig] = LinkResolverService.shared.configs
+    @State private var resolverTestStates: [String: Bool] = [:]
+    @State private var newResolverEndpoint: String = ""
 
     private var appVersionDisplay: String {
         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "10.0.1"
@@ -380,6 +383,9 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
             }
 
             hiddenItemsCard
+
+            // Streaming Links (share this song with other apps)
+            resolverCard
         }
     }
 
@@ -411,6 +417,90 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
                     }
                 }
             }
+        }
+    }
+
+    private var resolverCard: some View {
+        SettingsGroupCard {
+            SettingsRow(icon: "link", title: "Link Resolvers", subtitle: "Find the current song on Spotify, Apple Music and more") {
+                Text("\(resolverConfigs.filter { $0.enabled }.count) active")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.55))
+            }
+
+            ForEach(Array(resolverConfigs.enumerated()), id: \.element.id) { index, config in
+                Divider().background(Color.white.opacity(0.06))
+
+                SettingsRow(icon: "arrow.triangle.2.circlepath", title: config.name, subtitle: config.endpoint) {
+                    HStack(spacing: 10) {
+                        if resolverTestStates[config.id] != nil {
+                            Image(systemName: resolverTestStates[config.id] == true ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(resolverTestStates[config.id] == true ? .green : .red)
+                        }
+                        Button("Test") { testResolver(config) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        if !config.builtIn {
+                            Button("Remove") { removeResolver(index) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                        Toggle("", isOn: Binding(
+                            get: { resolverConfigs.indices.contains(index) ? resolverConfigs[index].enabled : false },
+                            set: { enabled in
+                                guard resolverConfigs.indices.contains(index) else { return }
+                                resolverConfigs[index].enabled = enabled
+                                saveResolvers()
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    }
+                }
+            }
+
+            Divider().background(Color.white.opacity(0.06))
+
+            HStack(spacing: 10) {
+                TextField("https://your-resolver.example", text: $newResolverEndpoint)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.07))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Button("Add") { addResolver() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(ResolverConfigs.custom(endpoint: newResolverEndpoint) == nil)
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func saveResolvers() {
+        LinkResolverService.shared.save(resolverConfigs)
+    }
+
+    private func addResolver() {
+        guard let config = ResolverConfigs.custom(endpoint: newResolverEndpoint) else { return }
+        resolverConfigs.append(config)
+        newResolverEndpoint = ""
+        saveResolvers()
+    }
+
+    private func removeResolver(_ index: Int) {
+        guard resolverConfigs.indices.contains(index) else { return }
+        resolverConfigs.remove(at: index)
+        saveResolvers()
+    }
+
+    private func testResolver(_ config: ResolverConfig) {
+        Task {
+            let ok = await LinkResolverService.shared.test(config)
+            resolverTestStates[config.id] = ok
         }
     }
 

@@ -105,6 +105,7 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
     @State private var isPlayerExpanded: Bool = false
     @State private var collection: SongItem?
     @State private var shareCardPayload: SongSharePayload? = nil
+    @State private var streamingShareSong: SongItem? = nil
 
     private func handle(_ song: SongItem, _ queue: [SongItem]) {
         if song.kind == .song {
@@ -225,9 +226,17 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
                         shareCardPayload = SongSharePayload(song: song)
                     }
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .openStreamingShare)) { note in
+                    if let song = note.object as? SongItem {
+                        streamingShareSong = song
+                    }
+                }
             }
             .sheet(item: $shareCardPayload) { payload in
                 SongShareCardSheet(payload: payload)
+            }
+            .sheet(item: $streamingShareSong) { song in
+                StreamingShareSheet(song: song)
             }
             .overlay {
                 if let c = collection {

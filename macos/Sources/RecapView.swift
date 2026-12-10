@@ -46,11 +46,11 @@ private final class ShareCardImageLoader: ObservableObject {
             for urlStr in uniqueURLs where images[urlStr] == nil {
                 guard let url = URL(string: urlStr) else { continue }
                 group.addTask {
-                    guard let (data, _) = try? await URLSession.shared.data(from: url),
-                          let img = NSImage(data: data) else {
-                        return (urlStr, nil)
+                    if let diskCopy = await ImageCache.shared.cachedImage(for: urlStr) {
+                        return (urlStr, diskCopy)
                     }
-                    return (urlStr, img)
+                    await ImageCache.shared.fetch(urlString: urlStr, url: url)
+                    return (urlStr, await ImageCache.shared.image(for: urlStr))
                 }
             }
 

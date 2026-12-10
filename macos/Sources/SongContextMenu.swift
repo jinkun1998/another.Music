@@ -19,6 +19,9 @@ private struct SongContextMenuModifier: ViewModifier {
                 Button("Share Song Card…") {
                     NotificationCenter.default.post(name: .openSongShareCard, object: song)
                 }
+                Button("Share to Streaming App…") {
+                    NotificationCenter.default.post(name: .openStreamingShare, object: song)
+                }
                 Divider()
                 Button("Do not suggest this song") {
                     library.blockSong(id: song.id, title: song.title, artist: song.artist)

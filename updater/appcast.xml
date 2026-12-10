@@ -5,6 +5,25 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.2.0</title>
+            <pubDate>Thu, 10 Dec 2026 03:28:47 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases</link>
+            <sparkle:version>82</sparkle:version>
+            <sparkle:shortVersionString>10.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.2.0</h3></div>
+<ul>
+<li><strong>Smoother AutoMix</strong>: The blend now waits for the next song to have audio before it opens, so the transition no longer dips in the middle. The volume ramp is smoothed, and the audio analyser is attached before playback so nothing clicks when the new song takes over.</li>
+<li><strong>AirPods Fix</strong>: Putting AirPods in their case no longer wakes a paused app. The system pause command is handled as a pause, not a toggle.</li>
+<li><strong>Smoother Previous / Next</strong>: Skipping a song now fades the current one out first, using the same slow fade as pausing.</li>
+<li><strong>Share to Streaming Apps</strong>: Right-click any song and choose <em>Share to Streaming App&hellip;</em> to open it on Spotify, Apple Music, YouTube Music, Tidal, Deezer and more. Add your own resolver in Settings.</li>
+<li><strong>Offline Album Art</strong>: Covers are now kept on disk, so artwork still shows up when the network is gone.</li>
+<li><strong>Upstream Mochy 10.1.0</strong>: The Android side is synced with upstream Mochy Music 10.1.0, including the module manager, Navidrome module and share-to-streaming links.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.2.0/anotherMusic-10.2.0-macos.dmg" length="5886257" type="application/octet-stream" sparkle:edSignature="nUvnqpNnJoXsweTEN2ToZ/GodG+7cNIOvgBMicw2/cYK/DSGDkZUd1DMYv2/uqG2RLktCZFw8q05MTomNz2CAg=="/>
+        </item>
+        <item>
             <title>10.0.2</title>
             <pubDate>Tue, 08 Dec 2026 02:05:00 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases</link>

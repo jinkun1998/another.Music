@@ -221,6 +221,217 @@ final class AnotherMusicTests: XCTestCase {
         XCTAssertEqual(p.currentTrack?.id, trackB.id, "Seek near end should cleanly advance to next song")
     }
 
+    func testCrossfadeCurveWaitsForRealIncomingAudio() {
+        // Cold deck: not ready, no buffer -> the blend must stay closed
+        XCTAssertFalse(AudioPlayerService.canOpenCrossfadeCurve(statusReady: false, bufferEmpty: true))
+        XCTAssertFalse(AudioPlayerService.canOpenCrossfadeCurve(statusReady: true, bufferEmpty: true),
+                       "A ready item with an empty buffer means the stream is starving, not ready")
+        XCTAssertFalse(AudioPlayerService.canOpenCrossfadeCurve(statusReady: false, bufferEmpty: false))
+        // Deck is ready and has buffered audio -> open the curve
+        XCTAssertTrue(AudioPlayerService.canOpenCrossfadeCurve(statusReady: true, bufferEmpty: false))
+    }
+
+    func testCrossfadeVolumeSmoothingNeverStepsAudibly() {
+        // A late timer tick jumps the target, the smoothed value must only creep toward it
+        let stepped = AudioPlayerService.smoothVolumeStep(current: 0.8, target: 0.0, factor: 0.4)
+        XCTAssertEqual(stepped, 0.48, accuracy: 0.0001)
+        XCTAssertGreaterThan(stepped, 0.0, "Smoothing must not cut the deck to zero in one tick")
+
+        // Repeated ticks still converge on the target
+        var value: Float = 0.0
+        for _ in 0..<80 {
+            value = AudioPlayerService.smoothVolumeStep(current: value, target: 1.0, factor: 0.4)
+        }
+        XCTAssertEqual(value, 1.0, accuracy: 0.001)
+
+        // Factor is clamped, so a bad factor cannot overshoot
+        XCTAssertEqual(AudioPlayerService.smoothVolumeStep(current: 0.5, target: 1.0, factor: 5.0), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(AudioPlayerService.smoothVolumeStep(current: 0.5, target: 1.0, factor: -1.0), 0.5, accuracy: 0.0001)
+    }
+    @MainActor
+    func testManualNextFadesOutBeforeSwitchingTrack() async throws {
+        let p = AudioPlayerService.shared
+        let trackA = SongItem(id: "s1", title: "Track A", artist: "Artist", duration: 200, kind: .song)
+        let trackB = SongItem(id: "s2", title: "Track B", artist: "Artist", duration: 212, kind: .song)
+        p.prepare(song: trackA, queue: [trackA, trackB])
+        p.isPlaying = true
+
+        p.next()
+        XCTAssertEqual(p.currentTrack?.id, trackA.id, "Manual next must fade the song out first, not cut it")
+
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(p.currentTrack?.id, trackB.id, "The switch happens once the fade has finished")
+        p.isPlaying = false
+    }
+
+    @MainActor
+    func testPausedNextSwitchesTrackWithoutFade() {
+        let p = AudioPlayerService.shared
+        let trackA = SongItem(id: "s1", title: "Track A", artist: "Artist", duration: 200, kind: .song)
+        let trackB = SongItem(id: "s2", title: "Track B", artist: "Artist", duration: 212, kind: .song)
+        p.prepare(song: trackA, queue: [trackA, trackB])
+        XCTAssertFalse(p.isPlaying)
+
+        p.next()
+        XCTAssertEqual(p.currentTrack?.id, trackB.id, "A paused player has nothing to fade, so the switch is instant")
+    }
+
+    @MainActor
+    func testRemotePauseCommandNeverResumesAPausedApp() async throws {
+        let p = AudioPlayerService.shared
+        let song = SongItem(id: "4NRXx6U8ABQ", title: "Blinding Lights", artist: "The Weeknd", kind: .song)
+        p.play(song: song, newQueue: [song])
+
+        let deadline = Date().addingTimeInterval(25)
+        while !p.isPlaying && Date() < deadline {
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        try XCTSkipUnless(p.isPlaying, "Stream did not start in time, skipping the remote pause check")
+
+        p.pause(withFade: true)
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertFalse(p.isPlaying, "The app should be paused before the remote pause arrives")
+
+        // What macOS sends when AirPods go into their case
+        p.applyRemoteCommand(.pause)
+        XCTAssertFalse(p.isPlaying, "A pause command must never resume an app the user already paused")
+    }
+
+    // MARK: - Link resolver (streaming app sharing)
+
+    func testKurlEndpointNormalisation() {
+        XCTAssertEqual(KurlResolver.normalizeEndpoint("https://kurl-api.fromlost.com"), "https://kurl-api.fromlost.com")
+        XCTAssertEqual(KurlResolver.normalizeEndpoint("https://kurl-api.fromlost.com/"), "https://kurl-api.fromlost.com")
+        XCTAssertEqual(KurlResolver.normalizeEndpoint("https://kurl-api.fromlost.com/api/kurl"), "https://kurl-api.fromlost.com")
+        XCTAssertNil(KurlResolver.normalizeEndpoint("http://kurl-api.fromlost.com"), "Only https endpoints are allowed")
+        XCTAssertNil(KurlResolver.normalizeEndpoint("kurl-api.fromlost.com"))
+        XCTAssertNil(KurlResolver.normalizeEndpoint(""))
+    }
+
+    func testResolverConfigStorageFallsBackToDefaults() {
+        let defaults = ResolverConfigs.decode("")
+        XCTAssertEqual(defaults.count, 1)
+        XCTAssertEqual(defaults.first?.id, ResolverConfigs.kurlID)
+        XCTAssertTrue(defaults.first?.builtIn == true)
+
+        XCTAssertEqual(ResolverConfigs.decode("not json at all").count, 1, "Corrupt storage falls back to the defaults")
+
+        let custom = ResolverConfigs.custom(endpoint: "https://resolver.example/api/kurl")
+        XCTAssertNotNil(custom)
+        XCTAssertEqual(custom?.endpoint, "https://resolver.example")
+        XCTAssertEqual(custom?.name, "resolver.example")
+        XCTAssertNil(ResolverConfigs.custom(endpoint: "http://resolver.example"), "An insecure endpoint is refused")
+
+        let roundTrip = ResolverConfigs.decode(ResolverConfigs.encode([custom!]))
+        XCTAssertEqual(roundTrip.count, 1)
+        XCTAssertEqual(roundTrip.first?.endpoint, "https://resolver.example")
+    }
+
+    func testStreamingPlatformSearchURLs() {
+        for platform in StreamingPlatform.allCases {
+            let url = platform.searchURL(query: "Track Artist")
+            XCTAssertNotNil(url, "\(platform.label) needs a search URL")
+            XCTAssertEqual(url?.scheme, "https")
+            XCTAssertTrue(url?.absoluteString.contains("Track") == true, "\(platform.label) search URL must carry the query")
+        }
+    }
+
+    func testKurlResolverReadsASuccessfulAnswer() async throws {
+        let transport = StubTransport(code: 200, body: """
+        {"status":"success","data":{"resolved_url":"https://open.spotify.com/track/abc","title":"Song","artist":"Band","via":"direct"}}
+        """)
+        let resolver = KurlResolver(name: "Kurl", endpoint: KurlResolver.publicEndpoint, transport: transport)
+        let link = try await resolver.resolve(sourceUrl: "https://music.youtube.com/watch?v=abc", target: .spotify)
+        XCTAssertEqual(link.url, "https://open.spotify.com/track/abc")
+        XCTAssertEqual(link.title, "Song")
+        XCTAssertEqual(link.artist, "Band")
+        XCTAssertTrue(link.exact)
+        XCTAssertEqual(link.resolver, "Kurl")
+    }
+
+    func testKurlResolverMarksSearchResultsAsApproximate() async throws {
+        let transport = StubTransport(code: 200, body: """
+        {"status":"success","data":{"resolved_url":"https://open.spotify.com/search/abc","via":"search"}}
+        """)
+        let resolver = KurlResolver(name: "Kurl", endpoint: KurlResolver.publicEndpoint, transport: transport)
+        let link = try await resolver.resolve(sourceUrl: "https://music.youtube.com/watch?v=abc", target: .spotify)
+        XCTAssertFalse(link.exact, "A search page is not an exact match")
+    }
+
+    func testKurlResolverRefusesUnsafeOrMissingLinks() async throws {
+        let unsafe = KurlResolver(name: "Kurl", endpoint: KurlResolver.publicEndpoint, transport: StubTransport(code: 200, body: """
+        {"status":"success","data":{"resolved_url":"file:///etc/passwd"}}
+        """))
+        do {
+            _ = try await unsafe.resolve(sourceUrl: "https://music.youtube.com/watch?v=abc", target: .spotify)
+            XCTFail("An unsafe link must be refused")
+        } catch let error as ResolveError {
+            XCTAssertEqual(error.kind, .invalidResponse)
+        }
+
+        let missing = KurlResolver(name: "Kurl", endpoint: KurlResolver.publicEndpoint, transport: StubTransport(code: 404, body: #"{"message":"nope"}"#))
+        do {
+            _ = try await missing.resolve(sourceUrl: "https://music.youtube.com/watch?v=abc", target: .spotify)
+            XCTFail("A missing track must be reported")
+        } catch let error as ResolveError {
+            XCTAssertEqual(error.kind, .notFound)
+        }
+    }
+
+    func testResolverSessionUsesTheFirstResolverThatAnswers() async throws {
+        let first = StubResolver(name: "first", result: .success(.stub(exact: true, resolver: "first")))
+        let second = StubResolver(name: "second", result: .success(.stub(exact: true, resolver: "second")))
+        let session = ResolverSession(resolvers: [first, second], sourceUrl: "https://music.youtube.com/watch?v=abc")
+        let link = try await session.resolve(.spotify)
+        XCTAssertEqual(link.resolver, "first")
+        XCTAssertEqual(first.calls, 1)
+        XCTAssertEqual(second.calls, 0, "The second resolver must not be asked once the first answered")
+    }
+
+    func testResolverSessionFallsBackWhenAResolverFails() async throws {
+        for kind in [ResolveErrorKind.network, .timeout, .http, .invalidResponse, .notFound] {
+            let first = StubResolver(name: "first", result: .failure(ResolveError(kind: kind, message: kind.rawValue)))
+            let second = StubResolver(name: "second", result: .success(.stub(exact: true, resolver: "second")))
+            let session = ResolverSession(resolvers: [first, second], sourceUrl: "https://music.youtube.com/watch?v=abc")
+            let link = try await session.resolve(.tidal)
+            XCTAssertEqual(link.resolver, "second", "A \(kind.rawValue) failure must fall through to the next resolver")
+        }
+    }
+
+    func testResolverSessionKeepsAnApproximateMatchAsLastResort() async throws {
+        let approximate = ResolvedLink(platform: .deezer, url: "https://deezer.com/search/x", title: nil, artist: nil, exact: false, via: "search", resolver: "first")
+        let first = StubResolver(name: "first", result: .success(approximate))
+        let second = StubResolver(name: "second", result: .failure(ResolveError(kind: .notFound, message: "gone")))
+        let session = ResolverSession(resolvers: [first, second], sourceUrl: "https://music.youtube.com/watch?v=abc")
+        let link = try await session.resolve(.deezer)
+        XCTAssertFalse(link.exact)
+        XCTAssertEqual(link.resolver, "first")
+    }
+
+    func testResolverSessionReportsWhyEveryResolverFailed() async throws {
+        let first = StubResolver(name: "first", result: .failure(ResolveError(kind: .network, message: "offline")))
+        let second = StubResolver(name: "second", result: .failure(ResolveError(kind: .notFound, message: "no track")))
+        let session = ResolverSession(resolvers: [first, second], sourceUrl: "https://music.youtube.com/watch?v=abc")
+        do {
+            _ = try await session.resolve(.spotify)
+            XCTFail("Every resolver failed, so the session must report it")
+        } catch let failure as ResolveFailure {
+            XCTAssertEqual(failure.attempts.count, 2)
+            XCTAssertFalse(failure.isOffline, "One resolver answered about the track, so this is not an offline case")
+            XCTAssertTrue(failure.message.contains("first"))
+        }
+    }
+
+    func testLiveKurlResolverFindsARealTrack() async throws {
+        let resolver = KurlResolver(name: "Kurl", endpoint: KurlResolver.publicEndpoint)
+        do {
+            let link = try await resolver.resolve(sourceUrl: "https://music.youtube.com/watch?v=fJ9rUzIMcZQ", target: .spotify)
+            XCTAssertTrue(link.url.hasPrefix("https://open.spotify.com/"), "The resolver must hand back a Spotify link")
+            XCTAssertNotNil(link.title)
+        } catch {
+            throw XCTSkip("The public Kurl service is not reachable right now: \(error)")
+        }
+    }
 
     func testPauseFadeVolumeSmoothstepCurve() {
         // At progress 0.0 (moment pause is pressed): gain is full (1.0)
@@ -969,5 +1180,38 @@ final class AnotherMusicTests: XCTestCase {
         XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: true, hasModalWindow: false, hasInteractiveChildWindow: false))
         XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: true, hasInteractiveChildWindow: false))
         XCTAssertFalse(PlayerPopupGuard.shouldAllowGesture(isPopupFlagSet: false, isKeyOrMainWindow: true, isNormalLevel: true, isPanel: false, hasSheetParent: false, hasAttachedSheet: false, hasModalWindow: false, hasInteractiveChildWindow: true))
+    }
+}
+
+// MARK: - Link resolver test doubles
+
+private struct StubTransport: HttpTransport {
+    let code: Int
+    let body: String
+
+    func execute(_ request: HttpRequest) async throws -> HttpResponse {
+        HttpResponse(code: code, body: body)
+    }
+}
+
+private final class StubResolver: LinkResolver, @unchecked Sendable {
+    let name: String
+    let result: Result<ResolvedLink, ResolveError>
+    private(set) var calls = 0
+
+    init(name: String, result: Result<ResolvedLink, ResolveError>) {
+        self.name = name
+        self.result = result
+    }
+
+    func resolve(sourceUrl: String, target: StreamingPlatform) async throws -> ResolvedLink {
+        calls += 1
+        return try result.get()
+    }
+}
+
+private extension ResolvedLink {
+    static func stub(exact: Bool, resolver: String = "stub") -> ResolvedLink {
+        ResolvedLink(platform: .spotify, url: "https://example.com/track", title: "Song", artist: "Band", exact: exact, via: nil, resolver: resolver)
     }
 }

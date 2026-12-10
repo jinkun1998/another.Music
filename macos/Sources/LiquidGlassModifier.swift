@@ -163,10 +163,20 @@ import AppKit
 public final class ImageCache {
     public static let shared = ImageCache()
     private let cache = NSCache<NSString, NSImage>()
+    private let diskDirectory: URL
+    private let fileManager = FileManager.default
+    private let session: URLSession
 
     private init() {
         cache.countLimit = 150
         cache.totalCostLimit = 64 * 1024 * 1024
+        let base = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        diskDirectory = base.appendingPathComponent("anotherMusicArtwork", isDirectory: true)
+        try? fileManager.createDirectory(at: diskDirectory, withIntermediateDirectories: true)
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 15
+        session = URLSession(configuration: config)
     }
 
     public func image(for urlString: String) -> NSImage? {
@@ -179,13 +189,65 @@ public final class ImageCache {
 
     public func preload(urlString: String) {
         guard let url = URL(string: urlString), image(for: urlString) == nil else { return }
-        Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let img = NSImage(data: data) else { return }
-            await MainActor.run {
-                self.insert(img, for: urlString)
+        Task { await self.fetch(urlString: urlString, url: url) }
+    }
+
+    /// Memory first, then the copy on disk. The disk read happens off the main thread, so covers
+    /// still show up while offline without stalling the interface.
+    func cachedImage(for urlString: String) async -> NSImage? {
+        if let hit = image(for: urlString) { return hit }
+        let fileURL = diskURL(for: urlString)
+        let diskImage: NSImage? = await Task.detached(priority: .utility) {
+            guard let data = try? Data(contentsOf: fileURL) else { return nil }
+            return NSImage(data: data)
+        }.value
+        if let diskImage {
+            cache.setObject(diskImage, forKey: urlString as NSString)
+        }
+        return diskImage
+    }
+
+    /// Downloads the artwork, retrying a couple of times before giving up. A failed download leaves
+    /// the disk copy in place, so covers still show up while offline.
+    func fetch(urlString: String, url: URL) async {
+        for attempt in 0..<3 {
+            if let (data, _) = try? await session.data(from: url), let img = NSImage(data: data) {
+                insert(img, data: data, for: urlString)
+                return
+            }
+            if attempt < 2 {
+                try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
             }
         }
+    }
+
+    /// Keeps the bytes exactly as they came down, so nothing is re-encoded on the main thread.
+    private func insert(_ image: NSImage, data: Data, for urlString: String) {
+        cache.setObject(image, forKey: urlString as NSString)
+        let fileURL = diskURL(for: urlString)
+        Task.detached(priority: .utility) {
+            try? data.write(to: fileURL, options: .atomic)
+            await MainActor.run { self.pruneDiskIfNeeded() }
+        }
+    }
+
+    /// Keeps the artwork folder from growing forever.
+    private func pruneDiskIfNeeded() {
+        guard let files = try? fileManager.contentsOfDirectory(at: diskDirectory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let limit = 400
+        guard files.count > limit else { return }
+        let dated = files.compactMap { url -> (URL, Date)? in
+            let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            return (url, modified ?? .distantPast)
+        }
+        for (url, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(files.count - limit) {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    private func diskURL(for urlString: String) -> URL {
+        let name = String(format: "%08x", abs(urlString.hashValue)) + ".png"
+        return diskDirectory.appendingPathComponent(name)
     }
 }
 
@@ -231,13 +293,12 @@ public struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         }
         guard let url = URL(string: urlString) else { return }
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let img = NSImage(data: data) else { return }
-            await MainActor.run {
-                ImageCache.shared.insert(img, for: urlString)
-                if self.urlString == urlString {
-                    self.loadedImage = img
-                }
+            if let diskCopy = await ImageCache.shared.cachedImage(for: urlString), self.urlString == urlString {
+                self.loadedImage = diskCopy
+            }
+            await ImageCache.shared.fetch(urlString: urlString, url: url)
+            if let cached = ImageCache.shared.image(for: urlString), self.urlString == urlString {
+                self.loadedImage = cached
             }
         }
     }

@@ -25,6 +25,15 @@ public enum RepeatMode: String, CaseIterable, Sendable {
     case one
 }
 
+/// What macOS asks the app to do from the Control Center, AirPods or keyboard.
+/// AirPods going into their case sends `.pause`, so a pause must never be treated as
+/// a toggle, otherwise a paused app starts playing again on its own.
+public enum RemoteCommandIntent: Sendable {
+    case play
+    case pause
+    case toggle
+}
+
 /// Dedicated lightweight progress tracker to decouple high-frequency scrub and automix updates
 /// from AudioPlayerService, preventing whole-app view invalidations.
 @MainActor
@@ -141,6 +150,10 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     private var crossmixTimer: Timer?
     private var crossmixDurationTarget: Double = 0
     private var crossmixPreloaded: (song: SongItem, item: AVPlayerItem, durSec: Double, streamInfo: StreamFormatInfo)?
+    private var crossmixWaitDeadline: Date?
+    private var crossmixTriggerDate: Date?
+    private var smoothedOutVolume: Float = 0
+    private var smoothedInVolume: Float = 0
 
     // Play & Skip tracking (Listening Signals)
     private var activeListenedSec: Double = 0.0
@@ -174,6 +187,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     private var pauseFadeTimer: Timer?
     private var pauseFadeStartDate: Date?
     private var pauseFadeAnchorSec: Double?
+    private var pendingTrackSwitch: (() -> Void)?
     private let pauseFadeDuration: Double = 0.50
     private var radioTask: Task<Void, Never>?
     private var artwork: MPMediaItemArtwork?
@@ -768,6 +782,13 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             let sec = AVPlayer(playerItem: item)
             sec.automaticallyWaitsToMinimizeStalling = false
             sec.volume = 0
+            // Tap the deck while it is still idle: attaching audioMix to a playing item
+            // rebuilds its audio pipeline and clicks exactly when the blend hands over.
+            await LiveAudioAnalyzer.shared.attachTap(to: item).value
+            guard !Task.isCancelled else {
+                self.preloadTask = nil
+                return
+            }
             // sec.preroll removed
             let pre = (song: nextSong, item: item, durSec: dur, streamInfo: stream)
             self.secondaryPlayer = sec
@@ -788,6 +809,10 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         crossmixTimer = nil
         crossmixPreloaded = nil
         transitionStartDate = nil
+        crossmixWaitDeadline = nil
+        crossmixTriggerDate = nil
+        smoothedOutVolume = self.volume
+        smoothedInVolume = 0
         preloadTask?.cancel()
         preloadTask = nil
         secondaryPlayer?.pause()
@@ -838,21 +863,36 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
     }
 
+    /// The incoming deck must have audio buffered before the fade curve opens, otherwise
+    /// the blend starts on silence and dips while the stream spins up.
+    nonisolated public static func canOpenCrossfadeCurve(statusReady: Bool, bufferEmpty: Bool) -> Bool {
+        return statusReady && !bufferEmpty
+    }
+
+    /// One-pole smoothing keeps a late timer tick from stepping a deck volume audibly.
+    nonisolated public static func smoothVolumeStep(current: Float, target: Float, factor: Float) -> Float {
+        let f = min(max(factor, 0.0), 1.0)
+        return current + (target - current) * f
+    }
+
     private func startCrossmix(to pre: (song: SongItem, item: AVPlayerItem, durSec: Double, streamInfo: StreamFormatInfo), duration: Double) {
-        guard !isTransitioning, let sec = secondaryPlayer else { return }
+        guard !isTransitioning, secondaryPlayer != nil else { return }
         isTransitioning = true
         transitionProgress = 0.0
         PlaybackProgressTracker.shared.resetTransition()
         incomingTrack = pre.song
-        let start = Date()
-        transitionStartDate = start
-
-        sec.volume = 0
-        sec.playImmediately(atRate: 1.0)
 
         crossmixTimer?.invalidate()
         crossmixDurationTarget = duration
         crossmixPreloaded = pre
+        // The incoming deck is a cold network stream. Keep it paused until its audio is
+        // buffered, otherwise the blend opens on silence and dips while the stream
+        // spins up. Waiting costs no song content because the deck stays paused.
+        transitionStartDate = nil
+        crossmixTriggerDate = Date()
+        crossmixWaitDeadline = Date().addingTimeInterval(min(1.5, duration * 0.25))
+        smoothedOutVolume = self.volume
+        smoothedInVolume = 0
         // ponytail: selector-driven runloop timer executes directly on MainActor without closure isolation hops
         // 30 Hz timer (0.033s) provides fluid volume fading and UI transitions while reducing timer fires by 25%
         let timer = Timer(timeInterval: 0.033, target: self, selector: #selector(onCrossmixTick), userInfo: nil, repeats: true)
@@ -861,13 +901,35 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     }
 
     @objc private func onCrossmixTick() {
-        guard isTransitioning, let pre = crossmixPreloaded, let start = transitionStartDate, pauseFadeTimer == nil, isPlaying else {
-            if !isTransitioning || crossmixPreloaded == nil || transitionStartDate == nil {
+        guard isTransitioning, let pre = crossmixPreloaded, pauseFadeTimer == nil, isPlaying else {
+            if !isTransitioning || crossmixPreloaded == nil {
                 crossmixTimer?.invalidate()
                 crossmixTimer = nil
             }
             return
         }
+
+        if transitionStartDate == nil {
+            let item = secondaryPlayer?.currentItem
+            let statusReady = item?.status == .readyToPlay
+            let bufferEmpty = item?.isPlaybackBufferEmpty ?? true
+            let deckReady = AudioPlayerService.canOpenCrossfadeCurve(statusReady: statusReady, bufferEmpty: bufferEmpty)
+            let deadlinePassed = crossmixWaitDeadline.map { Date() >= $0 } ?? true
+            guard deckReady || deadlinePassed else {
+                // Outgoing keeps full level until the incoming deck has audio to hand over.
+                player?.volume = self.volume
+                secondaryPlayer?.volume = 0
+                return
+            }
+            secondaryPlayer?.volume = 0
+            secondaryPlayer?.playImmediately(atRate: 1.0)
+            transitionStartDate = Date()
+            // Keep the blend ending when the outgoing track ends, even after a wait.
+            let waited = Date().timeIntervalSince(crossmixTriggerDate ?? Date())
+            crossmixDurationTarget = max(0.5, crossmixDurationTarget - waited)
+        }
+
+        guard let start = transitionStartDate else { return }
         let elapsed = Date().timeIntervalSince(start)
         let frac = min(max(elapsed / crossmixDurationTarget, 0.0), 1.0)
         self.transitionProgress = frac
@@ -892,8 +954,11 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             inVol = Float(sin(theta)) * self.volume
         }
 
-        self.player?.volume = outVol
-        self.secondaryPlayer?.volume = inVol
+        // Smooth the step so a late timer tick can never move a deck audibly.
+        smoothedOutVolume = AudioPlayerService.smoothVolumeStep(current: smoothedOutVolume, target: outVol, factor: 0.4)
+        smoothedInVolume = AudioPlayerService.smoothVolumeStep(current: smoothedInVolume, target: inVol, factor: 0.4)
+        self.player?.volume = smoothedOutVolume
+        self.secondaryPlayer?.volume = smoothedInVolume
 
         if frac >= 1.0 {
             crossmixTimer?.invalidate()
@@ -939,7 +1004,6 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         let newItem = pre.item
         self.currentStreamInfo = pre.streamInfo
         LiveAudioAnalyzer.shared.resetTrackStats()
-        LiveAudioAnalyzer.shared.attachTap(to: newItem)
         attachObservers(to: newPlayer, item: newItem)
 
         if self.currentTrack?.id != pre.song.id {
@@ -955,7 +1019,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         self.progress = min(effectivePos / max(pre.durSec, 1.0), 1.0)
         syncProgressImmediately()
         self.isPlaying = true
-        self.activeListenedSec = overlapSec
+        self.activeListenedSec = effectivePos
         self.hasLoggedPlayForCurrentTrack = false
         self.lastPlaybackTickDate = Date()
 
@@ -1077,10 +1141,13 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             syncProgressImmediately()
         }
         pauseFadeAnchorSec = nil
-        player?.volume = self.volume
-        secondaryPlayer?.volume = self.volume
+        restoreDeckVolumes()
         isPlaying = false
         updateNowPlaying()
+        if let action = pendingTrackSwitch {
+            pendingTrackSwitch = nil
+            action()
+        }
     }
 
     private func cancelPauseFade() {
@@ -1088,12 +1155,24 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         pauseFadeTimer = nil
         pauseFadeStartDate = nil
         pauseFadeAnchorSec = nil
-        player?.volume = self.volume
-        secondaryPlayer?.volume = self.volume
+        pendingTrackSwitch = nil
+        restoreDeckVolumes()
+    }
+
+    /// Keeps the blend gains intact when a pause fade lands mid-transition, otherwise
+    /// the incoming deck jumps to full volume for the rest of the mix.
+    private func restoreDeckVolumes() {
+        if isTransitioning {
+            player?.volume = smoothedOutVolume
+            secondaryPlayer?.volume = smoothedInVolume
+        } else {
+            player?.volume = self.volume
+            secondaryPlayer?.volume = self.volume
+        }
     }
 
     @objc private func onPauseFadeTick() {
-        guard let start = pauseFadeStartDate, let p = player else {
+        guard let start = pauseFadeStartDate else {
             cancelPauseFade()
             return
         }
@@ -1102,8 +1181,13 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         let gain = AudioPlayerService.calculatePauseFadeGain(progress: frac)
         let level = Float(gain) * self.volume
 
-        p.volume = max(level, 0.0)
-        secondaryPlayer?.volume = max(level, 0.0)
+        if isTransitioning {
+            player?.volume = max(smoothedOutVolume * Float(gain), 0.0)
+            secondaryPlayer?.volume = max(smoothedInVolume * Float(gain), 0.0)
+        } else {
+            player?.volume = max(level, 0.0)
+            secondaryPlayer?.volume = max(level, 0.0)
+        }
 
         if frac >= 1.0 {
             finishPauseNow()
@@ -1175,6 +1259,15 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     }
 
     public func next(autoAdvance: Bool = false) {
+        // Auto advance happens when the song already ended, so it must not fade.
+        if autoAdvance {
+            performNext()
+            return
+        }
+        runTrackSwitchWithFade { [weak self] in self?.performNext() }
+    }
+
+    private func performNext() {
         cancelCrossmix()
         cancelPauseFade()
         guard !queue.isEmpty else { return }
@@ -1193,7 +1286,8 @@ public final class AudioPlayerService: NSObject, ObservableObject {
                     self.recordSuggestions(newTracks, seed: current)
                     self.queue.append(contentsOf: newTracks)
                     self.originalQueue.append(contentsOf: newTracks)
-                    self.next(autoAdvance: autoAdvance)
+                    // Continuation of this switch: the fade already happened.
+                    self.next(autoAdvance: true)
                 } else {
                     self.player?.pause()
                     self.isPlaying = false
@@ -1208,12 +1302,16 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     }
 
     public func previous() {
-        cancelCrossmix()
-        cancelPauseFade()
         if positionSec > 3.0 {
             seek(to: 0.0)
             return
         }
+        runTrackSwitchWithFade { [weak self] in self?.performPrevious() }
+    }
+
+    private func performPrevious() {
+        cancelCrossmix()
+        cancelPauseFade()
         guard !queue.isEmpty else { return }
         let prevIdx = currentIndex - 1
         if prevIdx >= 0 {
@@ -1227,24 +1325,40 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
     }
 
+    /// Fades the current song out before a manual track switch, so prev/next do not cut
+    /// the music abruptly. Reuses the pause fade curve so both feel the same.
+    private func runTrackSwitchWithFade(_ action: @escaping () -> Void) {
+        let shouldFade = isPlaying && !isTransitioning && pauseFadeTimer == nil
+        guard shouldFade else {
+            action()
+            return
+        }
+        pendingTrackSwitch = action
+        pauseFadeAnchorSec = nil
+        pauseFadeStartDate = Date()
+        let timer = Timer(timeInterval: 0.016, target: self, selector: #selector(onPauseFadeTick), userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)
+        pauseFadeTimer = timer
+    }
+
     private func setupRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
 
         center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+            self?.applyRemoteCommand(.play)
             return .success
         }
 
         center.pauseCommand.isEnabled = true
         center.pauseCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+            self?.applyRemoteCommand(.pause)
             return .success
         }
 
         center.togglePlayPauseCommand.isEnabled = true
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            self?.togglePlayPause()
+            self?.applyRemoteCommand(.toggle)
             return .success
         }
 
@@ -1269,6 +1383,20 @@ public final class AudioPlayerService: NSObject, ObservableObject {
                 self.seek(to: posEvent.positionTime / self.durationSec)
             }
             return .success
+        }
+    }
+
+    @MainActor
+    func applyRemoteCommand(_ intent: RemoteCommandIntent) {
+        switch intent {
+        case .play:
+            resume()
+        case .pause:
+            // Never a toggle: macOS sends this when AirPods go into their case, and a
+            // toggle would resume an app the user already paused.
+            pause(withFade: true)
+        case .toggle:
+            togglePlayPause()
         }
     }
 
@@ -1300,15 +1428,23 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         center.playbackState = isPlaying ? .playing : .paused
     }
 
-    // ponytail: no disk cache; refetched once per track. Exposes cover to system Now Playing (notch apps, Control Center)
+    // Uses the artwork cache so the cover still shows while offline. Exposes it to the system Now Playing (notch apps, Control Center)
     private func loadArtwork(for track: SongItem) {
         guard artworkId != track.id, let thumb = track.thumbnail, let url = URL(string: thumb) else { return }
         artworkId = track.id
         artwork = nil
         artworkTask?.cancel()
         artworkTask = Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  !Task.isCancelled, let img = NSImage(data: data) else { return }
+            if let diskCopy = await ImageCache.shared.cachedImage(for: thumb), !Task.isCancelled {
+                let art = MPMediaItemArtwork(boundsSize: diskCopy.size) { _ in diskCopy }
+                self.artwork = art
+                guard self.currentTrack?.id == track.id else { return }
+                var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+                info[MPMediaItemPropertyArtwork] = art
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
+            await ImageCache.shared.fetch(urlString: thumb, url: url)
+            guard !Task.isCancelled, let img = ImageCache.shared.image(for: thumb) else { return }
             let art = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
             self.artwork = art
             guard self.currentTrack?.id == track.id else { return }

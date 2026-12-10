@@ -636,13 +636,12 @@ private struct CrossfadingBackdrop: View {
         }
         guard let u = URL(string: url) else { return }
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: u),
-                  let img = NSImage(data: data) else { return }
-            await MainActor.run {
-                ImageCache.shared.insert(img, for: url)
-                if currentThumbnail == url {
-                    currentImage = img
-                }
+            if let diskCopy = await ImageCache.shared.cachedImage(for: url), currentThumbnail == url {
+                currentImage = diskCopy
+            }
+            await ImageCache.shared.fetch(urlString: url, url: u)
+            if let img = ImageCache.shared.image(for: url), currentThumbnail == url {
+                currentImage = img
             }
         }
     }
@@ -658,13 +657,12 @@ private struct CrossfadingBackdrop: View {
         }
         guard let u = URL(string: url) else { return }
         Task {
-            guard let (data, _) = try? await URLSession.shared.data(from: u),
-                  let img = NSImage(data: data) else { return }
-            await MainActor.run {
-                ImageCache.shared.insert(img, for: url)
-                if incomingThumbnail == url {
-                    incomingImage = img
-                }
+            if let diskCopy = await ImageCache.shared.cachedImage(for: url), incomingThumbnail == url {
+                incomingImage = diskCopy
+            }
+            await ImageCache.shared.fetch(urlString: url, url: u)
+            if let img = ImageCache.shared.image(for: url), incomingThumbnail == url {
+                incomingImage = img
             }
         }
     }
