@@ -1,0 +1,65 @@
+package dev.anothermusic.desktop.player
+
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+
+/** The slice of libmpv's C API the player needs. */
+internal interface MpvLibrary : Library {
+    fun mpv_create(): Pointer?
+    fun mpv_initialize(ctx: Pointer?): Int
+    fun mpv_destroy(ctx: Pointer?)
+    fun mpv_set_option_string(ctx: Pointer?, name: String, value: String?): Int
+    fun mpv_command_string(ctx: Pointer?, command: String): Int
+    fun mpv_set_property_string(ctx: Pointer?, name: String, value: String?): Int
+    fun mpv_get_property_string(ctx: Pointer?, name: String): Pointer?
+    fun mpv_free(ptr: Pointer?)
+}
+
+/** The bits of libc the player needs. */
+internal interface CLibrary : Library {
+    fun setlocale(category: Int, locale: String?): String?
+}
+
+/**
+ * Loads libmpv for the running platform. Homebrew and the usual package managers install it
+ * under a different name per OS, so each one is tried before falling back to the plain name.
+ */
+internal object Mpv {
+    val lib: MpvLibrary by lazy { load() }
+
+    /**
+     * mpv refuses to start outside the C locale, and a desktop app inherits whatever the
+     * user's shell set. LC_NUMERIC is 4 on both glibc and macOS.
+     */
+    fun useCLocale() {
+        try {
+            Native.load("c", CLibrary::class.java).setlocale(LC_NUMERIC, "C")
+        } catch (_: Throwable) {
+            // nothing to do, mpv will complain about it
+        }
+    }
+
+    private const val LC_NUMERIC = 4
+
+    private fun load(): MpvLibrary {
+        val osName = System.getProperty("os.name").orEmpty()
+        val candidates = when {
+            osName.contains("Mac") -> listOf(
+                "/opt/homebrew/lib/libmpv.dylib",
+                "/usr/local/lib/libmpv.dylib",
+                "/opt/homebrew/lib/libmpv.2.dylib"
+            )
+            osName.contains("Windows") -> listOf("mpv.dll")
+            else -> listOf("libmpv.so.2", "libmpv.so")
+        }
+        for (path in candidates) {
+            try {
+                return Native.load(path, MpvLibrary::class.java)
+            } catch (_: UnsatisfiedLinkError) {
+                // try the next one
+            }
+        }
+        return Native.load("mpv", MpvLibrary::class.java)
+    }
+}

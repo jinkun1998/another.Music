@@ -1,0 +1,22 @@
+package dev.anothermusic.desktop.player
+
+/**
+ * The one contract every audio backend has to fill. The macOS app plays through AVPlayer and
+ * the desktop app plays through libmpv, so both sides speak this and nothing else.
+ */
+interface PlayerEngine {
+    /** Loads a stream and starts playing it. */
+    fun play(url: String)
+
+    fun pause()
+    fun resume()
+    fun stop()
+
+    /** 0..1 */
+    fun setVolume(volume: Float)
+
+    fun positionSeconds(): Double?
+    fun durationSeconds(): Double?
+
+    fun close()
+}

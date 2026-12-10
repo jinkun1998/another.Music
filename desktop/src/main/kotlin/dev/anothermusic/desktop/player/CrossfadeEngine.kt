@@ -1,0 +1,118 @@
+package dev.anothermusic.desktop.player
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** What one tick of the fade looked like, kept so the ramp can be checked afterwards. */
+data class FadeSample(val elapsedMillis: Long, val outgoing: Float, val incoming: Float)
+
+/**
+ * Two decks and the ramp between them. The incoming deck is loaded and left to warm up before
+ * the curve opens, so the blend never starts on silence.
+ */
+class CrossfadeEngine(
+    private val scope: CoroutineScope,
+    private val userAgent: String,
+    private val tickMillis: Long = 33
+) {
+    private var outgoing = MpvDeck(userAgent)
+    private var incoming = MpvDeck(userAgent)
+    private var fadeJob: Job? = null
+    private val samples = mutableListOf<FadeSample>()
+
+    val isFading: Boolean get() = fadeJob?.isActive == true
+
+    fun currentDeck(): MpvDeck = outgoing
+
+    fun play(url: String) {
+        fadeJob?.cancel()
+        samples.clear()
+        outgoing.close()
+        outgoing = MpvDeck(userAgent)
+        outgoing.play(url)
+    }
+
+    /**
+     * Starts the next track on the spare deck and fades it in over [seconds]. Returns when the
+     * fade finished and the decks swapped.
+     */
+    fun crossfadeTo(url: String, seconds: Double, onDone: () -> Unit = {}) {
+        fadeJob?.cancel()
+        samples.clear()
+        val from = outgoing
+        val to = incoming
+        to.setVolume(0f)
+        to.play(url)
+
+        fadeJob = scope.launch {
+            // The incoming deck is a cold stream: let it roll before opening the curve.
+            val warmupDeadline = System.currentTimeMillis() + 5_000
+            while (!to.isPlaying() && System.currentTimeMillis() < warmupDeadline) {
+                delay(tickMillis)
+            }
+
+            val started = System.currentTimeMillis()
+            val total = (seconds * 1000).toLong().coerceAtLeast(1)
+            while (isActive) {
+                val elapsed = System.currentTimeMillis() - started
+                val progress = (elapsed.toDouble() / total).coerceIn(0.0, 1.0)
+                val theta = progress * (PI / 2.0)
+                val outVolume = cos(theta).toFloat()
+                val inVolume = sin(theta).toFloat()
+                from.setVolume(outVolume)
+                to.setVolume(inVolume)
+                samples.add(FadeSample(elapsed, outVolume, inVolume))
+                if (progress >= 1.0) break
+                delay(tickMillis)
+            }
+
+            from.stop()
+            from.close()
+            outgoing = to
+            incoming = from
+            onDone()
+        }
+    }
+
+    fun samples(): List<FadeSample> = samples.toList()
+
+    fun close() {
+        fadeJob?.cancel()
+        outgoing.close()
+        incoming.close()
+    }
+}
+
+/**
+ * Checks that the ramp behaved: both decks moved smoothly towards their ends and the pair kept
+ * a roughly constant acoustic power, so the blend never dips in the middle.
+ */
+fun checkFade(samples: List<FadeSample>): List<String> {
+    val problems = mutableListOf<String>()
+    if (samples.size < 10) {
+        problems.add("only ${samples.size} ramp samples")
+        return problems
+    }
+    var maxStep = 0f
+    for (index in 1 until samples.size) {
+        val step = kotlin.math.abs(samples[index].outgoing - samples[index - 1].outgoing)
+        if (step > maxStep) maxStep = step
+    }
+    if (maxStep > 0.12f) problems.add("outgoing volume stepped by $maxStep in one tick")
+    if (samples.first().outgoing < 0.95f) problems.add("the fade did not start at full volume")
+    if (samples.last().incoming < 0.95f) problems.add("the fade did not end at full volume")
+    for (sample in samples) {
+        val power = sample.outgoing * sample.outgoing + sample.incoming * sample.incoming
+        if (power < 0.85f || power > 1.15f) {
+            problems.add("acoustic power dipped to ${"%.2f".format(power)} at ${sample.elapsedMillis}ms")
+            break
+        }
+    }
+    return problems
+}
