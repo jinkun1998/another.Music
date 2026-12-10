@@ -9,6 +9,32 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * The AutoMix curve, the same one the macOS app uses: the outgoing track keeps its low end,
+ * the incoming one fades in with the air on top, then the low end swaps over.
+ */
+fun automixGains(progress: Double): Pair<Double, Double> {
+    val p = progress.coerceIn(0.0, 1.0)
+    fun smoothstep(x: Double): Double {
+        val c = x.coerceIn(0.0, 1.0)
+        return c * c * (3.0 - 2.0 * c)
+    }
+    return when {
+        p < 0.35 -> {
+            val inFrac = smoothstep(p / 0.35)
+            1.0 to (0.50 * inFrac)
+        }
+        p <= 0.65 -> {
+            val swapFrac = smoothstep((p - 0.35) / 0.30)
+            (1.0 - 0.60 * swapFrac) to (0.50 + 0.50 * swapFrac)
+        }
+        else -> {
+            val outroFrac = smoothstep((p - 0.65) / 0.35)
+            (0.40 * (1.0 - outroFrac)) to 1.0
+        }
+    }
+}
+
 /** What one tick of the fade looked like, kept so the ramp can be checked afterwards. */
 data class FadeSample(val elapsedMillis: Long, val outgoing: Float, val incoming: Float)
 
@@ -30,25 +56,25 @@ class CrossfadeEngine(
 
     fun currentDeck(): MpvDeck = outgoing
 
-    fun play(url: String) {
+    fun play(url: String, streamUserAgent: String = userAgent) {
         fadeJob?.cancel()
         samples.clear()
         outgoing.close()
-        outgoing = MpvDeck(userAgent)
-        outgoing.play(url)
+        outgoing = MpvDeck(streamUserAgent)
+        outgoing.play(url, streamUserAgent)
     }
 
     /**
      * Starts the next track on the spare deck and fades it in over [seconds]. Returns when the
      * fade finished and the decks swapped.
      */
-    fun crossfadeTo(url: String, seconds: Double, onDone: () -> Unit = {}) {
+    fun crossfadeTo(url: String, seconds: Double, automix: Boolean = true, onDone: () -> Unit = {}) {
         fadeJob?.cancel()
         samples.clear()
         val from = outgoing
         val to = incoming
         to.setVolume(0f)
-        to.play(url)
+        to.play(url, userAgent)
 
         fadeJob = scope.launch {
             // The incoming deck is a cold stream: let it roll before opening the curve.
@@ -62,9 +88,19 @@ class CrossfadeEngine(
             while (isActive) {
                 val elapsed = System.currentTimeMillis() - started
                 val progress = (elapsed.toDouble() / total).coerceIn(0.0, 1.0)
-                val theta = progress * (PI / 2.0)
-                val outVolume = cos(theta).toFloat()
-                val inVolume = sin(theta).toFloat()
+                val outVolume: Float
+                val inVolume: Float
+                if (automix) {
+                    val (outCurve, inCurve) = automixGains(progress)
+                    val totalPower = outCurve * outCurve + inCurve * inCurve
+                    val headroom = if (totalPower > 1.0) 1.0 / kotlin.math.sqrt(totalPower) else 1.0
+                    outVolume = (outCurve * headroom).toFloat()
+                    inVolume = (inCurve * headroom).toFloat()
+                } else {
+                    val theta = progress * (PI / 2.0)
+                    outVolume = cos(theta).toFloat()
+                    inVolume = sin(theta).toFloat()
+                }
                 from.setVolume(outVolume)
                 to.setVolume(inVolume)
                 samples.add(FadeSample(elapsed, outVolume, inVolume))

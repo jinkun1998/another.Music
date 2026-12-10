@@ -17,6 +17,12 @@ data class ResolvedStream(
     val userAgent: String = ""
 )
 
+data class CoreSection(
+    val id: String,
+    val title: String,
+    val items: List<CoreSong>
+)
+
 data class CoreSong(
     val id: String,
     val title: String,
@@ -31,11 +37,21 @@ class CoreResolver(private val client: CoreClient) {
 
     /** The user agent the streams need, handed over by the core. */
     var userAgent: String = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-        private set
 
     suspend fun search(query: String): List<CoreSong> {
         val result = client.request("search", buildJsonObject { put("query", query) })
         return (result as? JsonArray)?.map { it.jsonObject.toSong() } ?: emptyList()
+    }
+
+    suspend fun home(): List<CoreSection> {
+        val result = client.request("home")
+        return (result as? JsonArray)?.mapNotNull { element ->
+            val obj = element.jsonObject
+            val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val title = obj["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val items = (obj["items"] as? JsonArray)?.map { it.jsonObject.toSong() } ?: emptyList()
+            CoreSection(id = id, title = title, items = items)
+        } ?: emptyList()
     }
 
     suspend fun resolve(videoId: String): ResolvedStream? {

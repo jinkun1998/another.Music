@@ -390,3 +390,27 @@ deck A is playing, position 0.02s
 fade ran 151 ticks, deck B now at 6.19s
 PASS: the ramp was smooth
 ```
+
+## The desktop app is real now
+
+The spike became an app. It has the same layout as the macOS one: the screen fills the
+window, the bar at the bottom holds the mini player on the left and the tabs on the right,
+and the big player opens over everything.
+
+| Screen | What it does |
+|---|---|
+| Home | the shelves, through the core |
+| Search | the same search the macOS app runs |
+| Library | the liked songs and the history, from the shared library file |
+| Account | who is signed in, and where the library lives |
+| Player | the mini player and the expanded player, with the AutoMix curve |
+
+The AutoMix curve is the same one the macOS app uses: the outgoing track keeps its low end,
+the incoming one fades in with the air on top, then the low end swaps over.
+
+The app starts the core as a child process and talks to it over a pipe:
+
+```
+64963  dev.anothermusic.desktop.MainKt
+64968  anotherMusicCoreService      <- the app started it
+```

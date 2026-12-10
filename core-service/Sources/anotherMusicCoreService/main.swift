@@ -175,6 +175,19 @@ struct CoreService {
                 "resolver": .string(link.resolver)
             ])
 
+        case "libraryRead":
+            let payload = try decode(PathPayload.self, params)
+            guard let snapshot = LibraryFile.read(at: URL(fileURLWithPath: payload.path)) else {
+                return .null
+            }
+            return try libraryJSON(snapshot)
+
+        case "libraryWrite":
+            let payload = try decode(LibraryWritePayload.self, params)
+            let snapshot = try decode(LibrarySnapshot.self, payload.snapshot)
+            let saved = LibraryFile.write(snapshot, to: URL(fileURLWithPath: payload.path))
+            return .bool(saved)
+
         case "accountInfo":
             let summary = await InnerTubeService.shared.fetchAccountInfo()
             guard let summary else { return .null }
@@ -196,6 +209,11 @@ struct CoreService {
         default:
             throw ServiceError.unknownMethod(method)
         }
+    }
+
+    private func libraryJSON(_ snapshot: LibrarySnapshot) throws -> JSONValue {
+        let data = try JSONEncoder().encode(snapshot)
+        return try JSONDecoder().decode(JSONValue.self, from: data)
     }
 
     private func decode<T: Decodable>(_ type: T.Type, _ params: JSONValue?) throws -> T {

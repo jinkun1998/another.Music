@@ -21,7 +21,7 @@ class MpvDeck(userAgent: String) : PlayerEngine {
         check(Mpv.lib.mpv_initialize(handle) >= 0) { "mpv_initialize failed" }
     }
 
-    override fun play(url: String) {
+    override fun play(url: String, userAgent: String) {
         Mpv.lib.mpv_command_string(handle, "loadfile ${quote(url)} replace")
     }
 

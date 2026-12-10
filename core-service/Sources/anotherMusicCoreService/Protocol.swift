@@ -115,6 +115,15 @@ struct TranslatePayload: Decodable {
     let customModel: String?
 }
 
+struct PathPayload: Decodable {
+    let path: String
+}
+
+struct LibraryWritePayload: Decodable {
+    let path: String
+    let snapshot: JSONValue
+}
+
 struct LinkPayload: Decodable {
     let videoId: String
     let platform: StreamingPlatform

@@ -6,7 +6,7 @@ package dev.anothermusic.desktop.player
  */
 interface PlayerEngine {
     /** Loads a stream and starts playing it. */
-    fun play(url: String)
+    fun play(url: String, userAgent: String)
 
     fun pause()
     fun resume()
