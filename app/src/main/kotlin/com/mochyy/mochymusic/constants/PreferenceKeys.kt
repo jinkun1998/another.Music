@@ -168,16 +168,20 @@ val HomeSearchProviderKey = stringPreferencesKey("homeSearchProvider")
 val SpotifyClientModeKey = booleanPreferencesKey("spotifyClientMode")
 /** Preferred link format when copying a song link: "auto", "youtube", "spotify", or "applemusic". */
 val PreferredShareLinkSourceKey = stringPreferencesKey("preferredShareLinkSource")
-val SpotifyAutoSyncKey = booleanPreferencesKey("spotifyAutoSync")
-val SpotifySyncHistoryKey = booleanPreferencesKey("spotifySyncHistory")
-val SpotifySyncLikesKey = booleanPreferencesKey("spotifySyncLikes")
-val SpotifySyncPlaylistsKey = booleanPreferencesKey("spotifySyncPlaylists")
-val LastSpotifySyncKey = longPreferencesKey("lastSpotifySync")
+// the "Share to streaming apps" tile, off by default since it sends the track link to a resolver
+val ShareToStreamingAppsKey = booleanPreferencesKey("shareToStreamingApps")
+// the link resolvers as ordered JSON, blank means the defaults
+val LinkResolversKey = stringPreferencesKey("linkResolvers")
 val AppleMusicAutoSyncKey = booleanPreferencesKey("appleMusicAutoSync")
 val AppleMusicSyncHistoryKey = booleanPreferencesKey("appleMusicSyncHistory")
 val AppleMusicSyncLikesKey = booleanPreferencesKey("appleMusicSyncLikes")
 val AppleMusicSyncPlaylistsKey = booleanPreferencesKey("appleMusicSyncPlaylists")
 val LastAppleMusicSyncKey = longPreferencesKey("lastAppleMusicSync")
+val NavidromeAutoSyncKey = booleanPreferencesKey("navidromeAutoSync")
+val NavidromeSyncHistoryKey = booleanPreferencesKey("navidromeSyncHistory")
+val NavidromeSyncLikesKey = booleanPreferencesKey("navidromeSyncLikes")
+val NavidromeSyncPlaylistsKey = booleanPreferencesKey("navidromeSyncPlaylists")
+val LastNavidromeSyncKey = longPreferencesKey("lastNavidromeSync")
 
 /** The profile ID card's "USR#" number and join date (epoch day), fixed when onboarding finishes. */
 val ProfileCardNumberKey = stringPreferencesKey("profileCardNumber")
@@ -386,9 +390,10 @@ val MaxSongCacheSizeKey = intPreferencesKey("maxSongCacheSize")
 val PauseListenHistoryKey = booleanPreferencesKey("pauseListenHistory")
 val PauseSearchHistoryKey = booleanPreferencesKey("pauseSearchHistory")
 val DisableScreenshotKey = booleanPreferencesKey("disableScreenshot")
-// security & privacy: other apps can't record what mochy plays, and modules may use plain http on this phone and the home network; both off by default
+// security & privacy: other apps can't record what mochy plays, and modules may use plain http or local network / tailscale; off by default
 val BlockAudioCaptureKey = booleanPreferencesKey("blockAudioCapture")
 val AllowHttpKey = booleanPreferencesKey("allowHttp")
+val AllowLocalNetworkKey = booleanPreferencesKey("allowLocalNetwork")
 
 // discord is signed in on its own page in the browser so mochy only ever holds a token discord gave it for this, never the password or login token
 val DiscordAccessTokenKey = stringPreferencesKey("discordAccessToken")
@@ -1080,6 +1085,8 @@ val CanvasBestQualityKey = booleanPreferencesKey("canvasBestQuality")
 val KeepCanvasesKey = booleanPreferencesKey("keepCanvases")
 // which canvas sources get asked first; spotify only joins once it's turned on and signed in on its own page
 val CanvasOrderKey = stringPreferencesKey("canvasOrder")
+// the canvas sources in the order people dragged them (apple_music, tidal, spotify), filled once from the old six-way order
+val CanvasSourcesKey = stringPreferencesKey("canvasSources")
 val SpotifyCanvasKey = booleanPreferencesKey("spotifyCanvas")
 
 enum class CanvasSource { APPLE_MUSIC, TIDAL, SPOTIFY }

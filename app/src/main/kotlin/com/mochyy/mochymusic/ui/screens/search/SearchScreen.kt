@@ -135,15 +135,16 @@ fun SearchScreen(
     val pauseSearchHistory by rememberPreference(PauseSearchHistoryKey, defaultValue = false)
     val offlineMode by rememberPreference(com.mochyy.mochymusic.constants.OfflineModeKey, defaultValue = false)
     val catalogAvailable by com.mochyy.mochymusic.backend.CatalogBackend.isAvailable.collectAsState()
-    val homeProviderPref by rememberPreference(com.mochyy.mochymusic.constants.HomeSearchProviderKey, defaultValue = "")
-    val legacySpotifyPref by rememberPreference(com.mochyy.mochymusic.constants.SpotifyClientModeKey, defaultValue = false)
+    // the app graph's search stack decides who search opens on; a sign in or out can change it too
+    val routePlan by com.mochyy.mochymusic.modules.graph.AppRoutes.plan.collectAsState()
     val svcVersion by com.mochyy.mochymusic.backend.ServiceIntegrationBackend.stateVersion.collectAsState()
-    val activeServiceName = remember(homeProviderPref, legacySpotifyPref, svcVersion) {
-        val id = homeProviderPref.ifBlank { if (legacySpotifyPref) com.mochyy.mochymusic.module.ServiceIds.SPOTIFY else "" }
-        id.takeIf { it.isNotBlank() && com.mochyy.mochymusic.backend.ServiceIntegrationBackend.isSignedIn(it) }
-            ?.let { com.mochyy.mochymusic.backend.ServiceIntegrationBackend.module(it)?.info?.name }
+    val activeServiceName = remember(routePlan, svcVersion) {
+        com.mochyy.mochymusic.viewmodels.ServiceHomeProvider.activeSearchModule()?.info?.name
     }
-    val localOnlySearch = offlineMode || (!catalogAvailable && activeServiceName == null)
+    // nothing in the search stack can answer (unplugged, emptied, or no catalog and no service): search stays on your library
+    val localOnlySearch = remember(offlineMode, routePlan, svcVersion, catalogAvailable) {
+        offlineMode || com.mochyy.mochymusic.modules.graph.AppRoutes.searchSources().isEmpty()
+    }
     val profilePicStr by rememberPreference(ProfilePicUriKey, defaultValue = "")
 
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
@@ -244,8 +245,10 @@ fun SearchScreen(
         }
     }
 
+    // only lets go of focus this page's own field holds, a page leaving after the next one opened must not close that one's keyboard
+    var fieldFocused by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
-        onDispose { focusManager.clearFocus() }
+        onDispose { if (fieldFocused) focusManager.clearFocus() }
     }
 
     val showBrowse by remember { derivedStateOf { activeProgress.value < 0.995f } }
@@ -358,7 +361,10 @@ fun SearchScreen(
                     null
                 },
                 focusRequester = focusRequester,
-                onFocusChanged = { focused -> if (focused) active = true },
+                onFocusChanged = { focused ->
+                    fieldFocused = focused
+                    if (focused) active = true
+                },
                 readOnlyClick = if (!active) {
                     { active = true }
                 } else {
@@ -403,7 +409,16 @@ private fun SearchBrowseContent(
                     modifier = Modifier.padding(horizontal = SearchHorizontalPadding, vertical = 16.dp),
                 )
             }
-        } else if (!catalogAvailable && activeServiceName != null) {
+        } else if (list == null) {
+            item(key = "loading") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SearchLoadingDots()
+                }
+            }
+        } else if (list.isEmpty() && activeServiceName != null) {
             item(key = "service_search_ready") {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = SearchHorizontalPadding, vertical = 48.dp),
@@ -414,15 +429,6 @@ private fun SearchBrowseContent(
                         style = MaterialTheme.typography.bodyMedium,
                         color = SearchColors.Secondary,
                     )
-                }
-            }
-        } else if (list == null) {
-            item(key = "loading") {
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(220.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SearchLoadingDots()
                 }
             }
         } else {
@@ -458,9 +464,17 @@ private fun SearchBrowseContent(
                                     coverKey(item.endpoint.browseId, item.endpoint.params)
                                 ].orEmpty(),
                                 onClick = {
-                                    navController.navigate(
-                                        "genre/${item.endpoint.browseId}?params=${item.endpoint.params}"
-                                    )
+                                    if (item.endpoint.browseId.startsWith(com.mochyy.mochymusic.viewmodels.SERVICE_CATEGORY_PREFIX)) {
+                                        val categoryQuery = com.mochyy.mochymusic.viewmodels.parseServiceCategoryQuery(
+                                            item.endpoint.browseId,
+                                            item.title,
+                                        )
+                                        navController.navigate(searchRoute(categoryQuery))
+                                    } else {
+                                        navController.navigate(
+                                            "genre/${item.endpoint.browseId}?params=${item.endpoint.params}"
+                                        )
+                                    }
                                 },
                                 modifier = Modifier.weight(1f),
                             )

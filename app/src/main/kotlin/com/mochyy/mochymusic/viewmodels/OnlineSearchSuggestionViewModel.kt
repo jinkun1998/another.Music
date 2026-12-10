@@ -59,7 +59,7 @@ constructor(
                         }
                     } else {
                         val activeService = if (!com.mochyy.mochymusic.utils.OfflineMode.isOn) {
-                            ServiceHomeProvider.activeModule(context)
+                            ServiceHomeProvider.activeSearchModule()
                         } else null
 
                         if (activeService != null) {
@@ -77,6 +77,7 @@ constructor(
                             val importSource = when (activeService.serviceId) {
                                 ServiceIds.SPOTIFY -> ImportSource.SPOTIFY
                                 ServiceIds.APPLE_MUSIC -> ImportSource.APPLE_MUSIC
+                                ServiceIds.NAVIDROME -> ImportSource.NAVIDROME
                                 else -> ImportSource.OTHER
                             }
                             val matcher = if (CatalogBackend.isAvailable.value) {
@@ -102,7 +103,7 @@ constructor(
                                         isFromLink = false,
                                     )
                                 }
-                        } else if (com.mochyy.mochymusic.utils.OfflineMode.isOn || !CatalogBackend.isAvailable.value) {
+                        } else if (com.mochyy.mochymusic.utils.OfflineMode.isOn || !CatalogBackend.isAvailable.value || com.mochyy.mochymusic.modules.graph.AppRoutes.searchSources().isEmpty()) {
                             // local-only mode: search only the device library with zero network requests
                             combine(
                                 database.searchHistory(query).map { it.take(3) },

@@ -9,6 +9,7 @@ import com.mochyy.mochymusic.module.HttpResponse
 import com.mochyy.mochymusic.module.IntegrationAlbum
 import com.mochyy.mochymusic.module.IntegrationArtist
 import com.mochyy.mochymusic.module.IntegrationCapability
+import com.mochyy.mochymusic.module.IntegrationCategory
 import com.mochyy.mochymusic.module.IntegrationHistoryEntry
 import com.mochyy.mochymusic.module.IntegrationPlaylist
 import com.mochyy.mochymusic.module.IntegrationProfile
@@ -20,6 +21,7 @@ import com.mochyy.mochymusic.module.MatchedTrack
 import com.mochyy.mochymusic.module.ModuleChoice
 import com.mochyy.mochymusic.module.ModuleFeature
 import com.mochyy.mochymusic.module.ModuleHost
+import com.mochyy.mochymusic.module.ModuleIdentity
 import com.mochyy.mochymusic.module.ModuleInfo
 import com.mochyy.mochymusic.module.ResolveResult
 import com.mochyy.mochymusic.module.ResolvedLinkResult
@@ -33,6 +35,12 @@ import com.mochyy.mochymusic.module.StreamFormat
 import com.mochyy.mochymusic.module.StreamOption
 import com.mochyy.mochymusic.module.TrackMatcher
 import com.mochyy.mochymusic.module.TrackQuery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -53,18 +61,21 @@ import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
-// plays the user's own apple music subscription inside mochy AND provides full account integration:
-// playlists, library songs, saved albums, recently played history, copyable links, and country-resilient link resolving.
-class AppleMusicModule : SourceModule, ServiceIntegrationModule {
+// plays your apple music subscription in mochy and handles library sync, stations, search and links
+class AppleMusicModule : SourceModule, ServiceIntegrationModule, ModuleIdentity {
 
     override val info = ModuleInfo(
         id = Id,
         name = "Apple Music",
-        version = "2.0",
+        version = "2.1",
         description = "Plays your Apple Music subscription in AAC 256 and integrates your playlists, albums, history, and links",
     )
 
     override val adds: Set<ModuleFeature> = setOf(ModuleFeature.AudioSource, ModuleFeature.Integration)
+
+    override val category: String = "integrations"
+
+    override val flairs: List<String> = listOf("Sync", "Stations")
 
     override val integrationCapabilities: Set<IntegrationCapability> = setOf(
         IntegrationCapability.Playlists,
@@ -87,6 +98,13 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val matches = ConcurrentHashMap<String, CatalogTrack>()
     private val misses = ConcurrentHashMap<String, Long>()
+    private val playlistTracksCache = ConcurrentHashMap<String, Pair<Long, List<IntegrationTrack>>>()
+    // bounded station cache so up next doesn't hammer apple's catalog for the same seed within half an hour
+    private val recCache = object : LinkedHashMap<String, Pair<Long, List<IntegrationTrack>>>(RecCacheMax, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<IntegrationTrack>>>?): Boolean = size > RecCacheMax
+    }
+    @Volatile private var playlistsCache: Pair<Long, List<IntegrationPlaylist>>? = null
+    @Volatile private var categoriesCache: Pair<Long, List<IntegrationCategory>>? = null
 
     override fun attach(host: ModuleHost) {
         this.host = host
@@ -184,14 +202,17 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
 
     private fun verifyAccount(retried: Boolean): AccountState {
         if (userToken == null) return AccountState.SignedOut
-        val response = api("/v1/me/storefront")
+        val savedLabel = host.storage.get("account_label") ?: "Signed in"
+        val response = runCatching { api("/v1/me/storefront") }.getOrNull()
+            ?: return AccountState.SignedIn(savedLabel)
         if (response.code == 401 || response.code == 403) {
             // the developer token may just have rotated; try the current one, once, before giving up
             if (!retried && refreshDeveloperToken()) return verifyAccount(retried = true)
             host.storage.set("expired", "Apple signed this session out")
             return AccountState.Expired("Apple signed this session out")
         }
-        if (!response.ok) return AccountState.Expired("Apple Music didn't answer (${response.code})")
+        // a bad connection, rate limit or server blip keeps the saved session instead of signing people out
+        if (response.code == 429 || response.code >= 500 || !response.ok) return AccountState.SignedIn(savedLabel)
         val front = parse(response).array("data")?.firstOrNull()?.jsonObject
         val id = front?.string("id")
         val country = front?.get("attributes")?.jsonObject?.string("name")
@@ -208,17 +229,29 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
             .forEach { host.storage.set(it, null) }
         matches.clear()
         misses.clear()
+        playlistTracksCache.clear()
+        synchronized(recCache) { recCache.clear() }
+        playlistsCache = null
+        categoriesCache = null
     }
 
     override fun trimMemory() {
         matches.clear()
         misses.clear()
+        playlistTracksCache.clear()
+        synchronized(recCache) { recCache.clear() }
+        playlistsCache = null
+        categoriesCache = null
     }
 
     // ---- service integration: playlists, albums, history, links -------------------------------
 
     override suspend fun playlists(limit: Int): List<IntegrationPlaylist> {
         if (userToken == null) return emptyList()
+        val now = System.currentTimeMillis()
+        playlistsCache?.let { (at, cached) ->
+            if (now - at < 60_000L && cached.isNotEmpty()) return cached.take(limit.coerceIn(1, 500) + 1)
+        }
         if (storefront == null) verifyAccount()
         val sf = storefront ?: "us"
         val maxItems = limit.coerceIn(1, 500)
@@ -270,16 +303,23 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
                 isLibrary = true,
             ),
         )
+        playlistsCache = System.currentTimeMillis() to result.toList()
         return result
     }
 
     override suspend fun playlistTracks(playlist: IntegrationPlaylist): List<IntegrationTrack> {
         if (userToken == null && !playlist.id.startsWith("pl.")) return emptyList()
+        val now = System.currentTimeMillis()
+        playlistTracksCache[playlist.id]?.let { (at, cached) ->
+            if (now - at < 120_000L) return cached
+        }
         val sf = storefront ?: "us"
         // Catalog / Listen Now / Search playlists use catalog ids (pl.xxxx), not library ids (p.xxxx)
         if (playlist.id.startsWith("pl.")) {
             val dev = developerToken().takeIf { it.isNotBlank() } ?: return emptyList()
-            return resolveCatalogPlaylist(sf, playlist.id, dev)?.tracks.orEmpty()
+            val tracks = resolveCatalogPlaylist(sf, playlist.id, dev)?.tracks.orEmpty()
+            if (tracks.isNotEmpty()) playlistTracksCache[playlist.id] = now to tracks
+            return tracks
         }
         val path = if (playlist.id == LibrarySongsId || playlist.isLibrary) {
             "/v1/me/library/songs?limit=100&include=catalog"
@@ -287,9 +327,11 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
             "/v1/me/library/playlists/${playlist.id}/tracks?limit=100&include=catalog"
         }
         val tracks = mutableListOf<IntegrationTrack>()
-        forEachApiPage(path, maxItems = 5_000) { item ->
+        forEachApiPage(path, maxItems = 1_000) { item ->
             parseAppleTrackItem(item, sf)?.let { tracks += it }
         }
+        if (playlistTracksCache.size > 24) playlistTracksCache.clear()
+        playlistTracksCache[playlist.id] = now to tracks
         return tracks
     }
 
@@ -601,6 +643,98 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
         return shelves
     }
 
+    override suspend fun categories(): List<IntegrationCategory> {
+        val now = System.currentTimeMillis()
+        categoriesCache?.let { (at, cached) ->
+            if (now - at < 30 * 60_000L && cached.isNotEmpty()) return cached
+        }
+        val sf = storefront ?: "us"
+        val dev = developerToken().takeIf { it.isNotBlank() }
+        val result = mutableListOf<IntegrationCategory>()
+        val seen = HashSet<String>()
+
+        // Curated Apple Music editorial browse categories first
+        val featured = listOf(
+            IntegrationCategory("apple:cat:spatial", "Spatial Audio", "Featured", 0xFFFA233BL, query = "Spatial Audio Hits"),
+            IntegrationCategory("apple:cat:hits", "Apple Music Hits", "Featured", 0xFFFF2D55L, query = "Apple Music Hits"),
+            IntegrationCategory("apple:cat:chill", "Chill", "Featured", 0xFF32ADE6L, query = "Chill Apple Music"),
+            IntegrationCategory("apple:cat:focus", "Focus", "Featured", 0xFF5856D6L, query = "Focus Instrumental"),
+            IntegrationCategory("apple:cat:workout", "Fitness & Workout", "Featured", 0xFFFF6B35L, query = "Workout Hits"),
+            IntegrationCategory("apple:cat:sleep", "Sleep", "Featured", 0xFF2C3E75L, query = "Sleep Sounds Ambient"),
+            IntegrationCategory("apple:cat:party", "Party", "Featured", 0xFFAF52DEL, query = "Party Dance Hits"),
+            IntegrationCategory("apple:cat:throwbacks", "Throwbacks", "Featured", 0xFFE67E22L, query = "Throwback Classics"),
+        )
+        featured.forEach { cat ->
+            if (seen.add(cat.title.lowercase())) result += cat
+        }
+
+        // Live storefront genres from Apple Music Catalog API (/v1/catalog/{sf}/genres)
+        if (dev != null) {
+            val res = catalogGet("/v1/catalog/$sf/genres?limit=50", dev)
+            if (res.ok) {
+                parse(res).array("data").orEmpty().forEach { elem ->
+                    val obj = elem.jsonObject
+                    val id = obj.string("id") ?: return@forEach
+                    val name = obj["attributes"]?.jsonObject?.string("name")?.trim() ?: return@forEach
+                    if (id == "34" || name.equals("Music", ignoreCase = true)) return@forEach
+                    if (seen.add(name.lowercase())) {
+                        result += IntegrationCategory(
+                            id = "apple:genre:$id",
+                            title = name,
+                            subtitle = "Genres",
+                            colorHex = appleGenreColor(name),
+                            query = name,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Curated fallback genres when offline or anonymous token returned sparse list
+        if (result.size <= featured.size) {
+            listOf(
+                "Pop", "Hip-Hop/Rap", "R&B/Soul", "Alternative", "Rock", "Electronic",
+                "Dance", "Indie", "K-Pop", "J-Pop", "Jazz", "Classical",
+                "Country", "Latin", "Metal", "Afrobeats", "Soundtrack", "Singer/Songwriter",
+            ).forEachIndexed { idx, genre ->
+                if (seen.add(genre.lowercase())) {
+                    result += IntegrationCategory(
+                        id = "apple:genre:fallback:$idx",
+                        title = genre,
+                        subtitle = "Genres",
+                        colorHex = appleGenreColor(genre),
+                        query = genre,
+                    )
+                }
+            }
+        }
+
+        categoriesCache = now to result
+        return result
+    }
+
+    private fun appleGenreColor(name: String): Long {
+        val lower = name.lowercase()
+        return when {
+            "pop" in lower && "k-pop" !in lower && "j-pop" !in lower -> 0xFFFF2D55L
+            "hip-hop" in lower || "rap" in lower -> 0xFFFF9500L
+            "r&b" in lower || "soul" in lower -> 0xFFAF52DEL
+            "alternative" in lower || "indie" in lower -> 0xFF00C7BEL
+            "rock" in lower -> 0xFFD9383AL
+            "electronic" in lower || "dance" in lower -> 0xFF5856D6L
+            "k-pop" in lower -> 0xFFFF375FL
+            "j-pop" in lower || "anime" in lower -> 0xFFFF6482L
+            "jazz" in lower -> 0xFF3478F6L
+            "classical" in lower -> 0xFF8E8E93L
+            "country" in lower -> 0xFFD4883BL
+            "latin" in lower -> 0xFFFF5E3AL
+            "metal" in lower -> 0xFF48484AL
+            "afrobeat" in lower || "reggae" in lower -> 0xFF30D158L
+            "soundtrack" in lower -> 0xFF64D2FFL
+            else -> AppleGenrePalette[(name.hashCode() and 0x7FFFFFFF) % AppleGenrePalette.size]
+        }
+    }
+
     override suspend fun recommendations(
         seedTracks: List<String>,
         seedArtists: List<String>,
@@ -608,54 +742,93 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
     ): List<IntegrationTrack> {
         if (userToken == null) return emptyList()
         val sf = storefront ?: "us"
+        val wanted = limit.coerceIn(1, 50)
+        val cleanSongs = seedTracks.mapNotNull { cleanSongId(it, catalogOnly = true) }.distinct().take(2)
+        val cleanArtists = seedArtists.map { it.trim() }.filter { it.isNotEmpty() && it.all(Char::isDigit) }.distinct().take(3)
+        if (cleanSongs.isEmpty() && cleanArtists.isEmpty()) return emptyList()
+
+        val cacheKey = "$sf|$wanted|${cleanSongs.joinToString(",")}|${cleanArtists.joinToString(",")}"
+        val now = System.currentTimeMillis()
+        synchronized(recCache) {
+            recCache[cacheKey]?.takeIf { now - it.first < RecCacheTtlMs }?.let { return it.second }
+        }
+
         val dev = developerToken().takeIf { it.isNotBlank() } ?: return emptyList()
+        val gate = Semaphore(3)
         val out = LinkedHashMap<String, IntegrationTrack>()
+        val excluded = cleanSongs.toSet()
 
-        val resolvedArtists = LinkedHashSet<String>()
-        resolvedArtists += seedArtists.filter { it.isNotBlank() }
-
-        // Resolve artist ids from seed tracks so track-seeded Smart Radio works natively on Apple Music
-        for (songId in seedTracks.filter { it.all(Char::isDigit) }.take(2)) {
-            val sRes = catalogGet("/v1/catalog/$sf/songs/$songId?include=artists", dev)
-            if (sRes.ok) {
-                parse(sRes).array("data")?.firstOrNull()?.jsonObject
-                    ?.get("relationships")?.jsonObject
-                    ?.get("artists")?.jsonObject
-                    ?.array("data").orEmpty()
-                    .mapNotNull { it.jsonObject.string("id") }
-                    .forEach { resolvedArtists += it }
+        // resolve seed songs' artists in parallel; an album id handed in by mistake 404s cleanly here
+        val resolvedArtists = LinkedHashSet<String>(cleanArtists)
+        if (cleanSongs.isNotEmpty()) {
+            val fromSongs = coroutineScope {
+                cleanSongs.map { songId ->
+                    async(Dispatchers.IO) {
+                        gate.withPermit {
+                            val sRes = catalogGet("/v1/catalog/$sf/songs/$songId?include=artists", dev)
+                            if (!sRes.ok) emptyList()
+                            else parse(sRes).array("data")?.firstOrNull()?.jsonObject
+                                ?.get("relationships")?.jsonObject
+                                ?.get("artists")?.jsonObject
+                                ?.array("data").orEmpty()
+                                .mapNotNull { it.jsonObject.string("id") }
+                        }
+                    }
+                }.awaitAll().flatten()
             }
+            resolvedArtists += fromSongs
         }
+        if (resolvedArtists.isEmpty()) return emptyList()
 
-        // Expand via Apple Music's similar-artists view for genuine discovery
+        // expand via similar artists, at most three catalog calls at once
         val similarArtists = LinkedHashSet<String>()
-        for (aid in resolvedArtists.take(2)) {
-            val simRes = catalogGet("/v1/catalog/$sf/artists/$aid/view/similar-artists?limit=6", dev)
-            if (simRes.ok) {
-                parse(simRes).array("data").orEmpty()
-                    .mapNotNull { it.jsonObject.string("id") }
-                    .forEach { similarArtists += it }
-            }
+        val simLists = coroutineScope {
+            resolvedArtists.take(2).map { aid ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        val simRes = catalogGet("/v1/catalog/$sf/artists/$aid/view/similar-artists?limit=6", dev)
+                        if (!simRes.ok) emptyList()
+                        else parse(simRes).array("data").orEmpty().mapNotNull { it.jsonObject.string("id") }
+                    }
+                }
+            }.awaitAll()
         }
+        simLists.forEach { similarArtists += it }
+        similarArtists.removeAll(resolvedArtists)
 
-        val targetArtists = (similarArtists + resolvedArtists).take(5)
-        for (aid in targetArtists) {
-            val res = catalogGet("/v1/catalog/$sf/artists/$aid/view/top-songs?limit=6", dev)
-            if (!res.ok) continue
-            parse(res).array("data").orEmpty().forEach { el ->
-                parseAppleTrackItem(el.jsonObject, sf)?.let { t ->
-                    if (t.id !in seedTracks) out.putIfAbsent(t.id ?: "${t.title}|${t.artist}", t)
+        suspend fun collectTopSongs(artistIds: List<String>) {
+            for (batch in artistIds.chunked(3)) {
+                if (out.size >= wanted) break
+                val lists = coroutineScope {
+                    batch.map { aid ->
+                        async(Dispatchers.IO) {
+                            gate.withPermit {
+                                val res = catalogGet("/v1/catalog/$sf/artists/$aid/view/top-songs?limit=6", dev)
+                                if (!res.ok) emptyList()
+                                else parse(res).array("data").orEmpty().mapNotNull { parseAppleTrackItem(it.jsonObject, sf) }
+                            }
+                        }
+                    }.awaitAll()
+                }
+                for (tracks in lists) {
+                    for (t in tracks) {
+                        if (t.id !in excluded) out.putIfAbsent(t.id ?: "${t.title}|${t.artist}", t)
+                        if (out.size >= wanted) break
+                    }
+                    if (out.size >= wanted) break
                 }
             }
-            if (out.size >= limit) break
         }
-        if (out.isEmpty()) {
-            listeningHistory(limit = limit).forEach { entry ->
-                val t = entry.track
-                out.putIfAbsent(t.id ?: "${t.title}|${t.artist}", t)
-            }
+
+        collectTopSongs(similarArtists.take(4))
+        // fall back to the seed artists' own top songs instead of recently played history
+        if (out.size < wanted) collectTopSongs(resolvedArtists.take(3))
+
+        val result = out.values.take(wanted)
+        if (result.isNotEmpty()) {
+            synchronized(recCache) { recCache[cacheKey] = System.currentTimeMillis() to result }
         }
-        return out.values.take(limit.coerceIn(1, 50))
+        return result
     }
 
     override suspend fun matchTrackLink(
@@ -713,8 +886,7 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
 
     override suspend fun setTrackLiked(trackId: String, liked: Boolean): Boolean {
         if (userToken == null) return false
-        val clean = trackId.removePrefix("apple:song:").removePrefix("apple:library-song:").trim()
-        if (clean.isEmpty()) return false
+        val clean = cleanSongId(trackId, catalogOnly = true) ?: return false
         val path = "/v1/me/ratings/songs/$clean"
         return if (liked) {
             val body = buildJsonObject {
@@ -727,6 +899,7 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
         }
     }
 
+    // apple's api only creates library playlists and adds tracks; renaming and removing stay unsupported on the interface defaults
     override suspend fun createServicePlaylist(name: String, description: String?): IntegrationPlaylist? {
         if (userToken == null || name.isBlank()) return null
         val body = buildJsonObject {
@@ -737,6 +910,7 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
         }.toString()
         val res = apiMutate("/v1/me/library/playlists", "POST", body)
         if (!res.ok) return null
+        playlistsCache = null
         val item = parse(res).array("data")?.firstOrNull()?.jsonObject ?: return null
         val id = item.string("id") ?: return null
         val attrs = item["attributes"]?.jsonObject
@@ -751,21 +925,42 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
 
     override suspend fun addTracksToPlaylist(playlistId: String, trackIds: List<String>): Boolean {
         if (userToken == null || playlistId.isBlank() || trackIds.isEmpty()) return false
+        val items = trackIds.mapNotNull { raw ->
+            val clean = cleanSongId(raw, catalogOnly = false) ?: return@mapNotNull null
+            val isLib = clean.startsWith("i.")
+            clean to isLib
+        }
+        if (items.isEmpty()) return false
         val body = buildJsonObject {
             put("data", buildJsonArray {
-                trackIds.forEach { raw ->
-                    val isLib = raw.startsWith("i.") || raw.startsWith("apple:library-song:")
-                    val clean = raw.removePrefix("apple:song:").removePrefix("apple:library-song:").trim()
-                    if (clean.isNotEmpty()) {
-                        add(buildJsonObject {
-                            put("id", clean)
-                            put("type", if (isLib) "library-songs" else "songs")
-                        })
-                    }
+                items.forEach { (clean, isLib) ->
+                    add(buildJsonObject {
+                        put("id", clean)
+                        put("type", if (isLib) "library-songs" else "songs")
+                    })
                 }
             })
         }.toString()
-        return apiMutate("/v1/me/library/playlists/$playlistId/tracks", "POST", body).ok
+        return apiMutate("/v1/me/library/playlists/$playlistId/tracks", "POST", body).ok.also { ok ->
+            if (ok) playlistTracksCache.remove(playlistId)
+        }
+    }
+
+    // pulls a real song id out of raw ids, prefixes or apple music urls; ignores album-only links and garbage
+    private fun cleanSongId(raw: String, catalogOnly: Boolean): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            AppleSongQueryRegex.find(trimmed)?.groupValues?.get(1)?.let { return it }
+            val parsed = parseAppleUrl(trimmed) ?: return null
+            return if (parsed.kind == "song" && parsed.id.all(Char::isDigit)) parsed.id else null
+        }
+        if (trimmed.startsWith("apple:album:") || trimmed.startsWith("apple:playlist:")) return null
+        val stripped = trimmed.removePrefix("apple:song:").removePrefix("apple:library-song:").trim()
+        if (stripped.isEmpty()) return null
+        if (stripped.all(Char::isDigit)) return stripped
+        if (!catalogOnly && stripped.startsWith("i.") && stripped.none { it == '/' || it == '?' || it.isWhitespace() }) return stripped
+        return null
     }
 
     private fun apiMutate(path: String, method: String, body: String?): HttpResponse {
@@ -1300,6 +1495,14 @@ class AppleMusicModule : SourceModule, ServiceIntegrationModule {
             "br" to "Brazil", "mx" to "Mexico",
         )
         private const val MissMemoryMs = 30L * 60 * 1000
+        private const val RecCacheTtlMs = 30L * 60 * 1000
+        private const val RecCacheMax = 64
+
+        private val AppleGenrePalette = longArrayOf(
+            0xFFFA233BL, 0xFFFF2D55L, 0xFF5856D6L, 0xFF00C7BEL,
+            0xFFFF9500L, 0xFFAF52DEL, 0xFF3478F6L, 0xFF30D158L,
+            0xFFFF5E3AL, 0xFF64D2FFL, 0xFFE67E22L, 0xFFD9383AL,
+        )
 
         /** Apple turns non-browser clients away; the web player's own headers */
         private val webHeaders = mapOf(

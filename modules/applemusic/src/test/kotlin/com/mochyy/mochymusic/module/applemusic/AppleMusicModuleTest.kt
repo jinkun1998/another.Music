@@ -14,9 +14,13 @@ import com.mochyy.mochymusic.module.TrackMatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
+import java.util.Collections
 import kotlin.io.path.createTempDirectory
 import java.util.Base64
 
@@ -27,7 +31,7 @@ class AppleMusicModuleTest {
         requireNotNull(javaClass.classLoader?.getResource(name)) { "missing fixture $name" }.readText()
 
     private class FakeHost(val routes: (HttpRequest) -> HttpResponse) : ModuleHost {
-        val requests = ArrayList<HttpRequest>()
+        val requests: MutableList<HttpRequest> = Collections.synchronizedList(ArrayList())
         override val storage = object : ModuleStorage {
             val map = HashMap<String, String>()
             override fun get(key: String) = map[key]
@@ -353,5 +357,109 @@ class AppleMusicModuleTest {
         assertEquals("p.created", created?.id)
         assertTrue(module.addTracksToPlaylist("p.created", listOf("1740212434")))
         assertTrue(host.requests.any { it.method == "PUT" && "/v1/me/ratings/songs/1740212434" in it.url })
+    }
+
+    @Test
+    fun `categories merges featured Apple Music categories with live storefront genres`() = runBlocking {
+        val (module, _) = signedInModule { req ->
+            when {
+                "/v1/catalog/us/genres" in req.url -> HttpResponse(
+                    200,
+                    """{"data":[{"id":"34","attributes":{"name":"Music"}},{"id":"14","attributes":{"name":"Pop"}},{"id":"18","attributes":{"name":"Hip-Hop/Rap"}}]}""".toByteArray(),
+                )
+                else -> null
+            }
+        }
+        module.verifyAccount()
+
+        val categories = module.categories()
+        assertTrue(categories.any { it.title == "Spatial Audio" && it.subtitle == "Featured" })
+        assertTrue(categories.any { it.title == "Pop" && it.subtitle == "Genres" })
+        assertTrue(categories.any { it.title == "Hip-Hop/Rap" && it.subtitle == "Genres" })
+        assertTrue(categories.none { it.title == "Music" })
+    }
+
+    @Test
+    fun `declares integrations identity and keeps session signed in on 503 and network errors`() = runBlocking {
+        var mode = 0
+        val (module, host) = signedInModule { req ->
+            if (req.url.endsWith("/v1/me/storefront")) {
+                when (mode) {
+                    1 -> HttpResponse(503, ByteArray(0))
+                    2 -> throw IOException("connection reset")
+                    3 -> HttpResponse(429, ByteArray(0))
+                    else -> null
+                }
+            } else null
+        }
+        assertEquals("integrations", module.category)
+        assertEquals(listOf("Sync", "Stations"), module.flairs)
+
+        val initial = module.verifyAccount()
+        assertTrue(initial is AccountState.SignedIn)
+        val savedLabel = (initial as AccountState.SignedIn).label
+
+        // 503 leaves the saved session signed in with no expired flag
+        mode = 1
+        assertEquals(AccountState.SignedIn(savedLabel), module.verifyAccount())
+        assertNull(host.storage.get("expired"))
+        assertTrue(module.accountState() is AccountState.SignedIn)
+
+        // network failure leaves the saved session signed in with no expired flag
+        mode = 2
+        assertEquals(AccountState.SignedIn(savedLabel), module.verifyAccount())
+        assertNull(host.storage.get("expired"))
+        assertTrue(module.accountState() is AccountState.SignedIn)
+
+        // rate limit leaves the saved session signed in with no expired flag
+        mode = 3
+        assertEquals(AccountState.SignedIn(savedLabel), module.verifyAccount())
+        assertNull(host.storage.get("expired"))
+    }
+
+    @Test
+    fun `recommendations caches answers per seed and never touches listening history`() = runBlocking {
+        val (module, host) = signedInModule { req ->
+            when {
+                req.url.contains("/v1/catalog/us/songs/1740212434?include=artists") -> HttpResponse(
+                    200,
+                    """{"data":[{"id":"1740212434","relationships":{"artists":{"data":[{"id":"ar1"}]}}}]}""".toByteArray(),
+                )
+                req.url.contains("/v1/catalog/us/artists/ar1/view/similar-artists") -> HttpResponse(
+                    200,
+                    """{"data":[{"id":"ar2"}]}""".toByteArray(),
+                )
+                req.url.contains("/v1/catalog/us/artists/ar2/view/top-songs") -> HttpResponse(
+                    200,
+                    """{"data":[{"id":"9001","attributes":{"name":"Good Luck, Babe!","artistName":"Chappell Roan","durationInMillis":218000}}]}""".toByteArray(),
+                )
+                req.url.contains("/v1/catalog/us/artists/ar1/view/top-songs") -> HttpResponse(
+                    200,
+                    """{"data":[{"id":"9002","attributes":{"name":"Please Please Please","artistName":"Sabrina Carpenter","durationInMillis":186000}}]}""".toByteArray(),
+                )
+                else -> null
+            }
+        }
+        module.verifyAccount()
+        host.requests.clear()
+
+        val first = module.recommendations(seedTracks = listOf("1740212434"), limit = 10)
+        assertEquals(listOf("9001", "9002"), first.map { it.id })
+        val callsAfterFirst = host.requests.size
+        assertTrue(callsAfterFirst >= 3)
+        assertTrue(host.requests.none { "/recent/played" in it.url })
+
+        // second call inside the cache window makes zero new catalog requests
+        val second = module.recommendations(seedTracks = listOf("1740212434"), limit = 10)
+        assertEquals(first, second)
+        assertEquals(callsAfterFirst, host.requests.size)
+
+        // unknown / album id returns empty without falling back to recently played history
+        host.requests.clear()
+        val albumMistake = module.recommendations(seedTracks = listOf("1739079974"), limit = 10)
+        assertTrue(albumMistake.isEmpty())
+        assertTrue(host.requests.none { "/recent/played" in it.url })
+        assertFalse(module.setTrackLiked("https://music.apple.com/us/album/short-n-sweet/1739079974", true))
+        assertFalse(module.addTracksToPlaylist("p.created", listOf("https://music.apple.com/us/album/short-n-sweet/1739079974")))
     }
 }
