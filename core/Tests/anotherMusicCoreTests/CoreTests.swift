@@ -67,3 +67,74 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(ranked.isEmpty)
     }
 }
+
+final class LibraryMergeTests: XCTestCase {
+    private func snapshot(
+        liked: [SongItem] = [],
+        likedDates: [String: Date] = [:],
+        unlikedTombstones: [String: Date] = [:],
+        username: String? = nil,
+        profileUpdatedAt: Date? = nil,
+        settings: SyncedSettings? = nil
+    ) -> LibrarySnapshot {
+        LibrarySnapshot(
+            username: username,
+            profileUpdatedAt: profileUpdatedAt,
+            likedSongs: liked,
+            likedTimestamps: likedDates,
+            unlikedSongTombstones: unlikedTombstones,
+            settings: settings
+        )
+    }
+
+    func testNewerUnlikeRemovesTheLike() {
+        let now = Date()
+        let song = SongItem(id: "a", title: "A", artist: "X", kind: .song)
+        let merged = mergeLibrarySnapshots(
+            local: snapshot(liked: [song], likedDates: ["a": now.addingTimeInterval(-100)]),
+            remote: snapshot(unlikedTombstones: ["a": now])
+        )
+        XCTAssertTrue(merged.likedSongs.isEmpty, "A newer unlike must win over the older like")
+    }
+
+    func testNewerLikeSurvivesAnOlderUnlike() {
+        let now = Date()
+        let song = SongItem(id: "a", title: "A", artist: "X", kind: .song)
+        let merged = mergeLibrarySnapshots(
+            local: snapshot(unlikedTombstones: ["a": now.addingTimeInterval(-100)]),
+            remote: snapshot(liked: [song], likedDates: ["a": now])
+        )
+        XCTAssertEqual(merged.likedSongs.map(\.id), ["a"], "A newer like must survive an older unlike")
+    }
+
+    func testTheNewerProfileWins() {
+        let now = Date()
+        let merged = mergeLibrarySnapshots(
+            local: snapshot(username: "Old", profileUpdatedAt: now.addingTimeInterval(-100)),
+            remote: snapshot(username: "New", profileUpdatedAt: now)
+        )
+        XCTAssertEqual(merged.username, "New")
+    }
+
+    func testTheNewerSettingsWin() {
+        let now = Date()
+        let older = SyncedSettings(volume: 0.3, updatedAt: now.addingTimeInterval(-100))
+        let newer = SyncedSettings(volume: 0.9, updatedAt: now)
+        let merged = mergeLibrarySnapshots(
+            local: snapshot(settings: older),
+            remote: snapshot(settings: newer)
+        )
+        XCTAssertEqual(merged.settings?.volume, 0.9)
+    }
+
+    func testLikesFromBothSidesAreKept() {
+        let songA = SongItem(id: "a", title: "A", artist: "X", kind: .song)
+        let songB = SongItem(id: "b", title: "B", artist: "Y", kind: .song)
+        let merged = mergeLibrarySnapshots(
+            local: snapshot(liked: [songA]),
+            remote: snapshot(liked: [songB, songA])
+        )
+        XCTAssertEqual(Set(merged.likedSongs.map(\.id)), ["a", "b"])
+        XCTAssertEqual(merged.likedSongs.count, 2, "The same song must not be listed twice")
+    }
+}

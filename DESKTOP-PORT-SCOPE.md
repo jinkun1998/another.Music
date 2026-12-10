@@ -324,3 +324,13 @@ PASS: the core builds for macOS and Linux x86_64
 `LibraryStore` (Combine and AppKit), `SettingsSyncStore` (talks to the player),
 `LyricsEnhancementService` and `YouTubeAuthManager` (Keychain and CryptoKit). Those need the
 platform interfaces that phase 2 introduces.
+
+### The library file format moved too
+
+`LibrarySnapshot`, `SkipSignal`, `SyncedSettings` and the merge rules that resolve conflicts
+between two copies of the library now live in the core. The macOS app keeps its iCloud sync
+and its file handling, but the shape on disk and the way two copies are merged are shared, so
+a Linux or Windows app can open the same library file and merge the same way.
+
+That matters more than it looks: without it, a library changed on the Mac and a library
+changed on Linux would fight over the same file.

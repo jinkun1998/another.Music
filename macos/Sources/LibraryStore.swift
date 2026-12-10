@@ -60,96 +60,10 @@ public final class LibraryStore: ObservableObject {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    public struct SkipSignal: Codable, Equatable, Sendable {
-        public let songId: String
-        public let artist: String
-        public let timestamp: Date
-
-        public init(songId: String, artist: String, timestamp: Date = Date()) {
-            self.songId = songId
-            self.artist = artist
-            self.timestamp = timestamp
-        }
-    }
-
-    /// The play counter lives in the shared core so the desktop app ranks songs the same way.
+    /// The library shapes live in the shared core, so every app reads the same library file.
     public typealias PlayStat = anotherMusicCore.PlayStat
-
-    public struct Snapshot: Codable, Sendable {
-        public var schemaVersion: Int?
-        public var username: String?
-        public var userTag: String?
-        public var profilePicPath: String?
-        public var avatarFileName: String?
-        public var profileUpdatedAt: Date?
-        public var totalPlayTimeSec: Int?
-        public var likedSongs: [SongItem]
-        public var likedTimestamps: [String: Date]?
-        public var history: [SongItem]
-        public var youtubeHistory: [SongItem]?
-        public var playStats: [String: PlayStat]?
-        public var recentSkips: [SkipSignal]?
-        public var blockedSongIds: [String]?
-        public var blockedSongTimestamps: [String: Date]?
-        public var blockedSongMeta: [String: String]?
-        public var blockedArtists: [String]?
-        public var blockedArtistTimestamps: [String: Date]?
-        public var unlikedSongTombstones: [String: Date]?
-        public var unblockedSongTombstones: [String: Date]?
-        public var unblockedArtistTombstones: [String: Date]?
-        public var youtubeAccountSummary: YouTubeAccountSummary?
-        public var settings: SyncedSettings?
-
-        public init(
-            schemaVersion: Int? = 2,
-            username: String? = nil,
-            userTag: String? = nil,
-            profilePicPath: String? = nil,
-            avatarFileName: String? = nil,
-            profileUpdatedAt: Date? = nil,
-            totalPlayTimeSec: Int? = nil,
-            likedSongs: [SongItem] = [],
-            likedTimestamps: [String: Date]? = nil,
-            history: [SongItem] = [],
-            youtubeHistory: [SongItem]? = nil,
-            playStats: [String: PlayStat]? = nil,
-            recentSkips: [SkipSignal]? = nil,
-            blockedSongIds: [String]? = nil,
-            blockedSongTimestamps: [String: Date]? = nil,
-            blockedSongMeta: [String: String]? = nil,
-            blockedArtists: [String]? = nil,
-            blockedArtistTimestamps: [String: Date]? = nil,
-            unlikedSongTombstones: [String: Date]? = nil,
-            unblockedSongTombstones: [String: Date]? = nil,
-            unblockedArtistTombstones: [String: Date]? = nil,
-            youtubeAccountSummary: YouTubeAccountSummary? = nil,
-            settings: SyncedSettings? = nil
-        ) {
-            self.schemaVersion = schemaVersion
-            self.username = username
-            self.userTag = userTag
-            self.profilePicPath = profilePicPath
-            self.avatarFileName = avatarFileName
-            self.profileUpdatedAt = profileUpdatedAt
-            self.totalPlayTimeSec = totalPlayTimeSec
-            self.likedSongs = likedSongs
-            self.likedTimestamps = likedTimestamps
-            self.history = history
-            self.youtubeHistory = youtubeHistory
-            self.playStats = playStats
-            self.recentSkips = recentSkips
-            self.blockedSongIds = blockedSongIds
-            self.blockedSongTimestamps = blockedSongTimestamps
-            self.blockedSongMeta = blockedSongMeta
-            self.blockedArtists = blockedArtists
-            self.blockedArtistTimestamps = blockedArtistTimestamps
-            self.unlikedSongTombstones = unlikedSongTombstones
-            self.unblockedSongTombstones = unblockedSongTombstones
-            self.unblockedArtistTombstones = unblockedArtistTombstones
-            self.youtubeAccountSummary = youtubeAccountSummary
-            self.settings = settings
-        }
-    }
+    public typealias SkipSignal = anotherMusicCore.SkipSignal
+    public typealias Snapshot = anotherMusicCore.LibrarySnapshot
 
     private init() {
         if Self.isRunningUnitTests {
@@ -614,7 +528,7 @@ public final class LibraryStore: ObservableObject {
 
         let resolved: Snapshot?
         if let localSnap, let cloudSnap {
-            resolved = Self.mergeSnapshots(local: localSnap, remote: cloudSnap)
+            resolved = anotherMusicCore.mergeLibrarySnapshots(local: localSnap, remote: cloudSnap)
         } else {
             resolved = cloudSnap ?? localSnap
         }
@@ -622,7 +536,7 @@ public final class LibraryStore: ObservableObject {
         guard let resolved else { return }
 
         if !isInitializing {
-            let liveMerged = Self.mergeSnapshots(local: buildCurrentSnapshot(), remote: resolved)
+            let liveMerged = anotherMusicCore.mergeLibrarySnapshots(local: buildCurrentSnapshot(), remote: resolved)
             applySnapshot(liveMerged)
             AudioPlayerService.shared.purgeBlockedFromQueue()
         } else {
