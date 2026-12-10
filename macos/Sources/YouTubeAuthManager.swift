@@ -1,5 +1,4 @@
 import Foundation
-import CryptoKit
 import Security
 import Combine
 
@@ -7,36 +6,8 @@ public extension Notification.Name {
     static let youtubeLibraryDidSync = Notification.Name("anotherMusicYouTubeLibraryDidSync")
 }
 
-public struct YouTubeAuthSnapshot: Codable, Sendable, Equatable {
-    public let cookie: String
-    public let sapisid: String
-    public let visitorData: String?
-    public let dataSyncId: String?
-
-    public init(cookie: String, sapisid: String, visitorData: String? = nil, dataSyncId: String? = nil) {
-        self.cookie = cookie
-        self.sapisid = sapisid
-        self.visitorData = visitorData
-        self.dataSyncId = dataSyncId
-    }
-}
-
-public struct YouTubeAccountSummary: Codable, Equatable, Sendable {
-    public let name: String
-    public let email: String?
-    public let handle: String?
-    public let avatarUrl: String?
-
-    public init(name: String, email: String? = nil, handle: String? = nil, avatarUrl: String? = nil) {
-        self.name = name
-        self.email = email
-        self.handle = handle
-        self.avatarUrl = avatarUrl
-    }
-}
-
 @MainActor
-public final class YouTubeAuthManager: ObservableObject {
+public final class YouTubeAuthManager: ObservableObject, YouTubeAuthProviding {
     public static let shared = YouTubeAuthManager()
 
     @Published public private(set) var isSignedIn: Bool = false
@@ -89,28 +60,6 @@ public final class YouTubeAuthManager: ObservableObject {
             }
         }
         return nil
-    }
-
-    nonisolated public static func makeSapisidHashHeader(
-        sapisid: String,
-        timestamp: Int = Int(Date().timeIntervalSince1970),
-        origin: String = "https://music.youtube.com"
-    ) -> String {
-        let payload = "\(timestamp) \(sapisid) \(origin)"
-        let digest = Insecure.SHA1.hash(data: Data(payload.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return "SAPISIDHASH \(timestamp)_\(hex)"
-    }
-
-    nonisolated public static func normalizePageId(from dataSyncId: String?) -> String? {
-        guard let raw = dataSyncId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
-            return nil
-        }
-        guard let range = raw.range(of: "||") else {
-            return nil
-        }
-        let suffix = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return suffix.isEmpty ? nil : suffix
     }
 
     // MARK: - Session Lifecycle

@@ -72,17 +72,8 @@ public final class LibraryStore: ObservableObject {
         }
     }
 
-    public struct PlayStat: Codable, Equatable, Sendable {
-        public var playCount: Int
-        public var lastPlayedAt: Date
-        public var song: SongItem
-
-        public init(playCount: Int, lastPlayedAt: Date = Date(), song: SongItem) {
-            self.playCount = playCount
-            self.lastPlayedAt = lastPlayedAt
-            self.song = song
-        }
-    }
+    /// The play counter lives in the shared core so the desktop app ranks songs the same way.
+    public typealias PlayStat = anotherMusicCore.PlayStat
 
     public struct Snapshot: Codable, Sendable {
         public var schemaVersion: Int?
@@ -213,44 +204,11 @@ public final class LibraryStore: ObservableObject {
     // MARK: - Multi-Artist Extraction & Blocking Helpers
 
     nonisolated public static func extractArtistTokens(from artist: String) -> [String] {
-        let trimmed = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let pattern = #"(?:\s*,\s*|\s*&\s*|\s*•\s*|\s+(?:feat\.?|ft\.?|featuring|vs\.?|x)\s+)"#
-        let normalized: String
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-            let range = NSRange(trimmed.startIndex..., in: trimmed)
-            normalized = regex.stringByReplacingMatches(in: trimmed, range: range, withTemplate: "\u{1F}")
-        } else {
-            normalized = trimmed
-        }
-
-        let ignored: Set<String> = ["youtube music", "unknown", "various artists"]
-        var result: [String] = []
-        var seen = Set<String>()
-
-        for raw in normalized.components(separatedBy: "\u{1F}") {
-            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = token.lowercased()
-            guard !token.isEmpty, !ignored.contains(key), seen.insert(key).inserted else { continue }
-            result.append(token)
-        }
-
-        return result
+        anotherMusicCore.extractArtistTokens(from: artist)
     }
 
     nonisolated public static func isArtistBlocked(_ artist: String, avoidArtists: Set<String>) -> Bool {
-        guard !avoidArtists.isEmpty else { return false }
-        let wholeKey = artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !wholeKey.isEmpty && avoidArtists.contains(wholeKey) {
-            return true
-        }
-        for token in extractArtistTokens(from: artist) {
-            if avoidArtists.contains(token.lowercased()) {
-                return true
-            }
-        }
-        return false
+        anotherMusicCore.isArtistBlocked(artist, avoidArtists: avoidArtists)
     }
 
     public func isBlocked(_ song: SongItem, avoidSongIds: Set<String>? = nil, avoidArtists: Set<String>? = nil) -> Bool {
@@ -454,37 +412,16 @@ public final class LibraryStore: ObservableObject {
         limit: Int = 20,
         now: Date = Date()
     ) -> [SongItem] {
-        var scores: [String: Double] = [:]
-        var songs: [String: SongItem] = [:]
-
-        for (id, stat) in playStats where stat.song.kind == .song {
-            guard !avoidSongIds.contains(id), !isArtistBlocked(stat.song.artist, avoidArtists: avoidArtists) else { continue }
-            let daysSince = max(0.0, now.timeIntervalSince(stat.lastPlayedAt) / 86400.0)
-            let w = Double(max(stat.playCount, 1)) * exp(-daysSince / 21.0) * 2.5
-            scores[id, default: 0.0] += w
-            songs[id] = stat.song
-        }
-
-        for (idx, song) in history.prefix(80).enumerated() where song.kind == .song {
-            guard !avoidSongIds.contains(song.id), !isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
-            scores[song.id, default: 0.0] += exp(-Double(idx) / 14.0)
-            if songs[song.id] == nil { songs[song.id] = song }
-        }
-
-        for (idx, song) in youtubeHistory.prefix(80).enumerated() where song.kind == .song {
-            guard !avoidSongIds.contains(song.id), !isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
-            scores[song.id, default: 0.0] += 1.4 * exp(-Double(idx) / 20.0)
-            if songs[song.id] == nil { songs[song.id] = song }
-        }
-
-        for song in liked.suffix(80) where song.kind == .song {
-            guard !avoidSongIds.contains(song.id), !isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
-            scores[song.id, default: 0.0] += 2.0
-            if songs[song.id] == nil { songs[song.id] = song }
-        }
-
-        let sorted = scores.sorted { $0.value > $1.value }.compactMap { songs[$0.key] }
-        return Array(sorted.prefix(limit))
+        anotherMusicCore.rankUsualListens(
+            playStats: playStats,
+            history: history,
+            youtubeHistory: youtubeHistory,
+            liked: liked,
+            avoidSongIds: avoidSongIds,
+            avoidArtists: avoidArtists,
+            limit: limit,
+            now: now
+        )
     }
 
     public func updateProfile(name: String, photoData: Data?) {

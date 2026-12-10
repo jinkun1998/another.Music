@@ -305,6 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     override init() {
         super.init()
         AppDelegate.shared = self
+        // The shared core cannot reach the Keychain, so it gets the session from here.
+        InnerTubeService.authProvider = YouTubeAuthManager.shared
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

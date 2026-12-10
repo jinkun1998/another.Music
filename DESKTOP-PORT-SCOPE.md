@@ -276,3 +276,51 @@ binaries for all three operating systems and both architectures.
 The resolver here is a stopgap that mirrors the macOS core. In the real app the shared
 core answers instead. No tray, media keys, updater, library or settings yet, and the
 ramp is the plain equal-power curve rather than the AutoMix one.
+
+## Phase 1 result: the core is real and it builds for Linux
+
+`core/` is a separate Swift package. It holds the logic that is not tied to Apple and it
+compiles for macOS and for Linux x86_64, checked by `core/scripts/check-portability.sh`.
+
+What moved into it:
+
+| File | Lines | Note |
+|---|---|---|
+| InnerTubeService | 1,338 | stream resolving, home, search |
+| LyricsService | 442 | LRCLIB and SimpMusic |
+| RecapEngine | 306 | the listening recap |
+| LinkResolver | 459 | the other streaming services |
+| LibraryRules | 100 | artist credits, block list, usual-listen ranking |
+| StreamFormatInfo, YouTubeAuth, Sha1 | 160 | the shared shapes and the session header |
+
+The macOS app keeps everything it had. It reaches the core through one exported import and
+hands over the signed-in session:
+
+```swift
+InnerTubeService.authProvider = YouTubeAuthManager.shared
+```
+
+### What moving it cost
+
+- `URLSession` lives in `FoundationNetworking` on Linux, so the core imports it conditionally
+- `waitsForConnectivity` only exists on Apple platforms
+- `NSClassFromString` is an Objective-C runtime call, so the unit test check is guarded
+- The SAPISID hash needed SHA-1, which CryptoKit and the static Linux SDK do not both
+  provide, so the core carries a small SHA-1 of its own with known test vectors
+
+### Proof
+
+```
+$ core/scripts/check-portability.sh
+==> macOS build and tests
+Executed 7 tests, with 0 failures
+==> Linux x86_64 build
+Build complete!
+PASS: the core builds for macOS and Linux x86_64
+```
+
+### Still to move
+
+`LibraryStore` (Combine and AppKit), `SettingsSyncStore` (talks to the player),
+`LyricsEnhancementService` and `YouTubeAuthManager` (Keychain and CryptoKit). Those need the
+platform interfaces that phase 2 introduces.

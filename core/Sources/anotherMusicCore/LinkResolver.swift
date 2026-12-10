@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(FoundationNetworking)
+// On Linux the networking types live in their own module.
+import FoundationNetworking
+#endif
 
 /// Streaming services a track can be resolved to. `id` is the name Kurl uses for the platform.
 public enum StreamingPlatform: String, CaseIterable, Identifiable, Sendable {
@@ -216,14 +220,16 @@ public protocol HttpTransport: Sendable {
     func execute(_ request: HttpRequest) async throws -> HttpResponse
 }
 
-public struct URLSessionTransport: HttpTransport {
+public struct URLSessionTransport: HttpTransport, @unchecked Sendable {
     private let session: URLSession
 
     public init(timeout: TimeInterval = 8) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
+#if canImport(Darwin)
         config.waitsForConnectivity = false
+#endif
         self.session = URLSession(configuration: config)
     }
 

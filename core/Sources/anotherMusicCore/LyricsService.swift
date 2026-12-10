@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(FoundationNetworking)
+// On Linux the networking types live in their own module.
+import FoundationNetworking
+#endif
 
 public final class LyricsService: Sendable {
     public static let shared = LyricsService()
@@ -8,8 +12,10 @@ public final class LyricsService: Sendable {
     private static let noMatchTTL: TimeInterval = 7 * 24 * 60 * 60
 
     private static var isRunningUnitTests: Bool {
-        NSClassFromString("XCTestCase") != nil ||
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #if canImport(ObjectiveC)
+        if NSClassFromString("XCTestCase") != nil { return true }
+        #endif
+        return ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
     private init() {

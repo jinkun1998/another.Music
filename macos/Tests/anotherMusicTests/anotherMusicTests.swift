@@ -882,13 +882,13 @@ final class AnotherMusicTests: XCTestCase {
         XCTAssertEqual(YouTubeAuthManager.extractSapisid(from: "SAPISID=first; __Secure-3PAPISID=second"), "first")
         XCTAssertNil(YouTubeAuthManager.extractSapisid(from: "SID=abc"))
 
-        let header = YouTubeAuthManager.makeSapisidHashHeader(sapisid: "xyz123", timestamp: 1700000000)
+        let header = makeSapisidHashHeader(sapisid: "xyz123", timestamp: 1700000000)
         XCTAssertTrue(header.hasPrefix("SAPISIDHASH 1700000000_"))
         XCTAssertEqual(header.count, "SAPISIDHASH 1700000000_".count + 40)
 
-        XCTAssertNil(YouTubeAuthManager.normalizePageId(from: "personalId||"))
-        XCTAssertEqual(YouTubeAuthManager.normalizePageId(from: "acct||brand9"), "brand9")
-        XCTAssertNil(YouTubeAuthManager.normalizePageId(from: nil))
+        XCTAssertNil(normalizePageId(from: "personalId||"))
+        XCTAssertEqual(normalizePageId(from: "acct||brand9"), "brand9")
+        XCTAssertNil(normalizePageId(from: nil))
     }
 
     @MainActor

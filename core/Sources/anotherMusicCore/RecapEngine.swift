@@ -88,7 +88,7 @@ public enum RecapEngine {
         username: String,
         userTag: String,
         totalPlayTimeSec: Int,
-        playStats: [String: LibraryStore.PlayStat],
+        playStats: [String: PlayStat],
         history: [SongItem],
         likedSongs: [SongItem],
         youtubeHistory: [SongItem],
@@ -104,7 +104,7 @@ public enum RecapEngine {
             guard song.kind == .song else { return false }
             guard !blockedSongIds.contains(song.id) else { return false }
             let checkName = song.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !LibraryStore.isArtistBlocked(checkName, avoidArtists: blockedArtistKeys) else { return false }
+            guard !isArtistBlocked(checkName, avoidArtists: blockedArtistKeys) else { return false }
             return true
         }
 
@@ -158,7 +158,7 @@ public enum RecapEngine {
         var totalArtistCredits = 0
 
         for entry in sortedSongs {
-            let tokens = LibraryStore.extractArtistTokens(from: entry.song.artist)
+            let tokens = extractArtistTokens(from: entry.song.artist)
             for token in tokens {
                 let lower = token.lowercased()
                 guard lower != "youtube music",

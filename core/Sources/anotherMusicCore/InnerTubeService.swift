@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(FoundationNetworking)
+// On Linux the networking types live in their own module.
+import FoundationNetworking
+#endif
 
 private actor VisitorStore {
     private var token: String?
@@ -8,6 +12,10 @@ private actor VisitorStore {
 
 public final class InnerTubeService: Sendable {
     public static let shared = InnerTubeService()
+
+    /// Where the signed-in session comes from. The core cannot reach the Keychain, so each
+    /// platform hands it over once at startup.
+    nonisolated(unsafe) public static var authProvider: YouTubeAuthProviding?
 
     private let session: URLSession
     private let visitorStore = VisitorStore()
@@ -66,12 +74,12 @@ public final class InnerTubeService: Sendable {
         }
         if let auth {
             request.setValue(auth.cookie, forHTTPHeaderField: "Cookie")
-            request.setValue(YouTubeAuthManager.makeSapisidHashHeader(sapisid: auth.sapisid), forHTTPHeaderField: "Authorization")
+            request.setValue(makeSapisidHashHeader(sapisid: auth.sapisid), forHTTPHeaderField: "Authorization")
             request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
             request.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
             request.setValue("https://music.youtube.com", forHTTPHeaderField: "X-Origin")
             request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
-            if let pageId = YouTubeAuthManager.normalizePageId(from: auth.dataSyncId) {
+            if let pageId = normalizePageId(from: auth.dataSyncId) {
                 request.setValue(pageId, forHTTPHeaderField: "X-Goog-PageId")
             }
         }
@@ -86,7 +94,7 @@ public final class InnerTubeService: Sendable {
         if let auth {
             resolvedAuth = auth
         } else {
-            resolvedAuth = await MainActor.run { YouTubeAuthManager.shared.currentAuthSnapshot() }
+            resolvedAuth = await InnerTubeService.authProvider?.currentAuthSnapshot()
         }
         guard let resolvedAuth,
               let request = makeWebRemixRequest(endpoint: "account/account_menu", body: [:], auth: resolvedAuth),
@@ -115,7 +123,7 @@ public final class InnerTubeService: Sendable {
 
     public func setYouTubeLike(videoId: String, liked: Bool) async -> Bool {
         guard !videoId.isEmpty else { return false }
-        let auth = await MainActor.run { YouTubeAuthManager.shared.currentAuthSnapshot() }
+        let auth = await InnerTubeService.authProvider?.currentAuthSnapshot()
         guard let auth else { return false }
         let endpoint = liked ? "like/like" : "like/removelike"
         let body: [String: Any] = ["target": ["videoId": videoId]]
@@ -127,7 +135,7 @@ public final class InnerTubeService: Sendable {
     }
 
     private func fetchAuthenticatedBrowseSongs(browseId: String, maxPages: Int) async -> [SongItem] {
-        let auth = await MainActor.run { YouTubeAuthManager.shared.currentAuthSnapshot() }
+        let auth = await InnerTubeService.authProvider?.currentAuthSnapshot()
         guard let auth,
               let request = makeWebRemixRequest(endpoint: "browse", body: ["browseId": browseId], auth: auth),
               let (data, response) = try? await session.data(for: request),
@@ -281,13 +289,13 @@ public final class InnerTubeService: Sendable {
     public func fetchHome(
         history: [SongItem] = [],
         liked: [SongItem] = [],
-        playStats: [String: LibraryStore.PlayStat] = [:],
+        playStats: [String: PlayStat] = [:],
         youtubeHistory: [SongItem] = [],
         avoidSongIds: Set<String> = [],
         avoidArtists: Set<String> = []
     ) async -> [HomeSection] {
         let visitor = await ensureVisitorData()
-        let auth = await MainActor.run { YouTubeAuthManager.shared.currentAuthSnapshot() }
+        let auth = await InnerTubeService.authProvider?.currentAuthSnapshot()
 
         async let ytHomeTask: [HomeSection] = {
             guard let request = self.makeWebRemixRequest(endpoint: "browse", body: ["browseId": "FEmusic_home"], visitorData: visitor, auth: auth),
@@ -376,7 +384,7 @@ public final class InnerTubeService: Sendable {
                 let filtered = sec.items.filter { item in
                     guard !avoidSongIds.contains(item.id) else { return false }
                     let artistToCheck = item.kind == .artist ? item.title : item.artist
-                    return !LibraryStore.isArtistBlocked(artistToCheck, avoidArtists: avoidArtists)
+                    return !isArtistBlocked(artistToCheck, avoidArtists: avoidArtists)
                 }
                 guard !filtered.isEmpty else { continue }
                 result.append(HomeSection(id: sec.id, title: sec.title, label: sec.label, items: filtered, isTrackGrid: sec.isTrackGrid))
@@ -397,7 +405,7 @@ public final class InnerTubeService: Sendable {
     private func buildPersonalizedShelves(
         history: [SongItem],
         liked: [SongItem],
-        playStats: [String: LibraryStore.PlayStat],
+        playStats: [String: PlayStat],
         youtubeHistory: [SongItem],
         avoidSongIds: Set<String> = [],
         avoidArtists: Set<String> = [],
@@ -407,28 +415,28 @@ public final class InnerTubeService: Sendable {
         var songMap: [String: SongItem] = [:]
 
         for (id, stat) in playStats where stat.song.kind == .song {
-            guard !avoidSongIds.contains(id), !LibraryStore.isArtistBlocked(stat.song.artist, avoidArtists: avoidArtists) else { continue }
+            guard !avoidSongIds.contains(id), !isArtistBlocked(stat.song.artist, avoidArtists: avoidArtists) else { continue }
             let days = max(0.0, Date().timeIntervalSince(stat.lastPlayedAt) / 86400.0)
             scores[id, default: 0] += Double(max(stat.playCount, 1)) * exp(-days / 21.0) * 2.5
             songMap[id] = stat.song
         }
         for (idx, song) in history.prefix(80).enumerated() where song.kind == .song {
-            guard !avoidSongIds.contains(song.id), !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
+            guard !avoidSongIds.contains(song.id), !isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
             scores[song.id, default: 0] += exp(-Double(idx) / 14.0)
             if songMap[song.id] == nil { songMap[song.id] = song }
         }
         for (idx, song) in youtubeHistory.prefix(80).enumerated() where song.kind == .song {
-            guard !avoidSongIds.contains(song.id), !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
+            guard !avoidSongIds.contains(song.id), !isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
             scores[song.id, default: 0] += 1.4 * exp(-Double(idx) / 20.0)
             if songMap[song.id] == nil { songMap[song.id] = song }
         }
         for song in liked.suffix(80) where song.kind == .song {
-            guard !avoidSongIds.contains(song.id), !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
+            guard !avoidSongIds.contains(song.id), !isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
             scores[song.id, default: 0] += 2.0
             if songMap[song.id] == nil { songMap[song.id] = song }
         }
 
-        let usualRanked = LibraryStore.rankUsualListens(
+        let usualRanked = rankUsualListens(
             playStats: playStats,
             history: history,
             youtubeHistory: youtubeHistory,
@@ -453,7 +461,7 @@ public final class InnerTubeService: Sendable {
         var artistBestSong: [String: (song: SongItem, weight: Double)] = [:]
         for (songId, score) in scores {
             guard let song = songMap[songId] else { continue }
-            let primaryArtist = LibraryStore.extractArtistTokens(from: song.artist).first ?? song.artist
+            let primaryArtist = extractArtistTokens(from: song.artist).first ?? song.artist
             let key = primaryArtist.lowercased()
             guard !key.isEmpty, !avoidArtists.contains(key) else { continue }
             if let existing = artistBestSong[key] {
@@ -481,7 +489,7 @@ public final class InnerTubeService: Sendable {
                     let usable = radio.filter { item in
                         item.id != seed.id &&
                         !avoidSongIds.contains(item.id) &&
-                        !LibraryStore.isArtistBlocked(item.artist, avoidArtists: avoidArtists)
+                        !isArtistBlocked(item.artist, avoidArtists: avoidArtists)
                     }
 
                     var heard: [SongItem] = []
@@ -515,7 +523,7 @@ public final class InnerTubeService: Sendable {
                     var artistCounts: [String: Int] = [:]
                     var finalItems: [SongItem] = []
                     for song in mixed.shuffled() {
-                        let aKey = (LibraryStore.extractArtistTokens(from: song.artist).first ?? song.artist).lowercased()
+                        let aKey = (extractArtistTokens(from: song.artist).first ?? song.artist).lowercased()
                         let c = artistCounts[aKey, default: 0]
                         if c < 2 {
                             finalItems.append(song)
@@ -525,7 +533,7 @@ public final class InnerTubeService: Sendable {
                     }
 
                     guard finalItems.count >= 4 else { return (idx, nil) }
-                    let seedArtist = LibraryStore.extractArtistTokens(from: seed.artist).first ?? seed.artist
+                    let seedArtist = extractArtistTokens(from: seed.artist).first ?? seed.artist
                     let isArtistShelf = idx == 1 && seedArtist != "YouTube Music"
                     let title = isArtistShelf ? "More like \(seedArtist)" : "Because you listen to \(seed.title)"
                     return (idx, HomeSection(title: title, label: "Related music", items: finalItems, isTrackGrid: false))
@@ -726,7 +734,7 @@ public final class InnerTubeService: Sendable {
         current: SongItem,
         history: [SongItem],
         liked: [SongItem],
-        playStats: [String: LibraryStore.PlayStat] = [:],
+        playStats: [String: PlayStat] = [:],
         youtubeHistory: [SongItem] = [],
         existingQueueIds: Set<String>,
         avoidSongIds: Set<String> = [],
@@ -738,7 +746,7 @@ public final class InnerTubeService: Sendable {
         for stat in playStats.values where stat.song.kind == .song {
             let days = max(0.0, Date().timeIntervalSince(stat.lastPlayedAt) / 86400.0)
             let w = Double(max(stat.playCount, 1)) * exp(-days / 21.0) * 1.4
-            for token in LibraryStore.extractArtistTokens(from: stat.song.artist) {
+            for token in extractArtistTokens(from: stat.song.artist) {
                 let key = token.lowercased()
                 guard !avoidArtists.contains(key) else { continue }
                 artistWeights[key, default: 0.0] += w
@@ -746,7 +754,7 @@ public final class InnerTubeService: Sendable {
         }
         for (idx, song) in history.prefix(50).enumerated() {
             let decay = exp(-Double(idx) / 12.0)
-            for token in LibraryStore.extractArtistTokens(from: song.artist) {
+            for token in extractArtistTokens(from: song.artist) {
                 let key = token.lowercased()
                 guard !avoidArtists.contains(key) else { continue }
                 artistWeights[key, default: 0.0] += decay
@@ -754,21 +762,21 @@ public final class InnerTubeService: Sendable {
         }
         for (idx, song) in youtubeHistory.prefix(50).enumerated() {
             let decay = 1.2 * exp(-Double(idx) / 16.0)
-            for token in LibraryStore.extractArtistTokens(from: song.artist) {
+            for token in extractArtistTokens(from: song.artist) {
                 let key = token.lowercased()
                 guard !avoidArtists.contains(key) else { continue }
                 artistWeights[key, default: 0.0] += decay
             }
         }
         for song in liked.suffix(50) {
-            for token in LibraryStore.extractArtistTokens(from: song.artist) {
+            for token in extractArtistTokens(from: song.artist) {
                 let key = token.lowercased()
                 guard !avoidArtists.contains(key) else { continue }
                 artistWeights[key, default: 0.0] += 1.6
             }
         }
 
-        let usualListens = LibraryStore.rankUsualListens(
+        let usualListens = rankUsualListens(
             playStats: playStats,
             history: history,
             youtubeHistory: youtubeHistory,
@@ -778,16 +786,16 @@ public final class InnerTubeService: Sendable {
             limit: 30
         )
 
-        let curArtistTokens = Set(LibraryStore.extractArtistTokens(from: current.artist).map { $0.lowercased() })
+        let curArtistTokens = Set(extractArtistTokens(from: current.artist).map { $0.lowercased() })
         var secondaryPool: [(SongItem, Double)] = []
         var seenSec = Set<String>()
         for (idx, song) in (usualListens + history + liked).enumerated() {
             guard song.kind == .song,
                   song.id != current.id,
                   !avoidSongIds.contains(song.id),
-                  !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists),
+                  !isArtistBlocked(song.artist, avoidArtists: avoidArtists),
                   seenSec.insert(song.id).inserted else { continue }
-            let tokens = Set(LibraryStore.extractArtistTokens(from: song.artist).map { $0.lowercased() })
+            let tokens = Set(extractArtistTokens(from: song.artist).map { $0.lowercased() })
             if !curArtistTokens.isEmpty && !tokens.isEmpty && !curArtistTokens.isDisjoint(with: tokens) {
                 continue
             }
@@ -798,7 +806,7 @@ public final class InnerTubeService: Sendable {
         }
         let secondarySeed = Self.weightedSample(candidates: secondaryPool, count: 1).first
 
-        let auth = await MainActor.run { YouTubeAuthManager.shared.currentAuthSnapshot() }
+        let auth = await InnerTubeService.authProvider?.currentAuthSnapshot()
         async let primaryCandidates = fetchRadio(videoId: current.id, auth: auth)
         async let secondaryCandidates: [SongItem] = {
             if let sec = secondarySeed {
@@ -856,7 +864,7 @@ public final class InnerTubeService: Sendable {
             song.id != current.id &&
             !existingQueueIds.contains(song.id) &&
             !avoidSongIds.contains(song.id) &&
-            !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists)
+            !isArtistBlocked(song.artist, avoidArtists: avoidArtists)
         }
 
         for (idx, song) in primary.enumerated() where isValidCandidate(song) {
@@ -889,9 +897,9 @@ public final class InnerTubeService: Sendable {
 
         guard !orderedIds.isEmpty else { return [] }
 
-        var radioArtistTokens = Set(LibraryStore.extractArtistTokens(from: current.artist).map { $0.lowercased() })
+        var radioArtistTokens = Set(extractArtistTokens(from: current.artist).map { $0.lowercased() })
         for song in (primary.prefix(12) + secondary.prefix(8)) {
-            for t in LibraryStore.extractArtistTokens(from: song.artist) {
+            for t in extractArtistTokens(from: song.artist) {
                 radioArtistTokens.insert(t.lowercased())
             }
         }
@@ -907,7 +915,7 @@ public final class InnerTubeService: Sendable {
                 s = max(s, secBase) + (e.primaryIdx != nil ? 12.0 : 0.0)
             }
 
-            let tokens = LibraryStore.extractArtistTokens(from: e.song.artist).map { $0.lowercased() }
+            let tokens = extractArtistTokens(from: e.song.artist).map { $0.lowercased() }
             let artistWeight = tokens.compactMap { artistWeights[$0] }.max() ?? 0.0
             let sharesRadioArtist = tokens.contains { radioArtistTokens.contains($0) }
 
@@ -952,7 +960,7 @@ public final class InnerTubeService: Sendable {
         var artistCounts: [String: Int] = [:]
 
         let primaryArtistKey: (SongItem) -> String = { song in
-            (LibraryStore.extractArtistTokens(from: song.artist).first ?? song.artist).lowercased()
+            (extractArtistTokens(from: song.artist).first ?? song.artist).lowercased()
         }
 
         // 1. Slot 0: strictly avoid repeating any song in previousNextIdsForSeed if any clean candidate exists
