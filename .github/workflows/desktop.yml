@@ -30,17 +30,34 @@ jobs:
       matrix:
         include:
           - name: Linux x86_64
-            os: ubuntu-latest
+            os: ubuntu-24.04
           - name: Windows x86_64
             os: windows-latest
 
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set up Swift
+      - name: Set up Swift on Linux
+        if: runner.os == 'Linux'
         uses: swift-actions/setup-swift@v2
         with:
           swift-version: "6.2"
+
+      # setup-swift does not do Windows yet, so the toolchain is installed by hand.
+      - name: Set up Swift on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://download.swift.org/swift-6.2-release/windows10/swift-6.2-RELEASE/swift-6.2-RELEASE-windows10.exe"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\swift-installer.exe"
+          Start-Process -FilePath "$env:RUNNER_TEMP\swift-installer.exe" -ArgumentList "/quiet" -Wait
+          $toolchain = "C:\Library\Developer\Toolchains\swift-6.2-RELEASE.xctoolchain\usr\bin"
+          if (-not (Test-Path $toolchain)) {
+            $toolchain = "C:\Program Files\Swift\Toolchains\swift-6.2-RELEASE.xctoolchain\usr\bin"
+          }
+          if (-not (Test-Path $toolchain)) { throw "the Swift toolchain did not install" }
+          Add-Content $env:GITHUB_PATH $toolchain
+          Add-Content $env:GITHUB_ENV "TOOLCHAIN=$toolchain"
 
       - name: Build and test the shared core
         run: swift test --package-path core
