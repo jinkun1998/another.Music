@@ -22,6 +22,31 @@ permissions:
   contents: read
 
 jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Test the shared core
+        run: swift test --package-path core
+
+      - name: Test the macOS app
+        run: swift test --package-path macos
+
+      - name: Build the core service
+        run: swift build -c release --package-path core-service
+
+      - name: Install libmpv
+        run: brew install mpv
+
+      - name: Test the desktop app against the core
+        working-directory: desktop
+        run: |
+          gradle --no-daemon build --console=plain
+          gradle --no-daemon run --args=selftest --console=plain
+
   desktop:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
