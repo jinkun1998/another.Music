@@ -446,14 +446,18 @@ Packaged and verified:
 
 `.github/workflows/desktop.yml` runs on Linux and Windows:
 
-| | Linux x86_64 | Windows x86_64 |
-|---|---|---|
-| core builds and its tests pass | yes | the toolchain will not start on the runner |
-| core service builds and answers | yes | same |
-| desktop app builds | yes | yes |
-| desktop app packages | yes | yes |
+| | macOS arm64 | Linux x86_64 | Windows x86_64 |
+|---|---|---|---|
+| core builds and its tests pass | yes | yes | the toolchain will not start on the runner |
+| core service builds and answers | yes | yes | same |
+| macOS app tests | yes | – | – |
+| desktop app builds and packages | yes | yes | yes |
+| desktop app talks to the core | yes | yes | – |
 
-Linux is fully green. On Windows the Swift installer puts a toolchain down, but its driver
-dies with `STATUS_DLL_NOT_FOUND`, so the core is not built there. That is a problem with the
-runner image, not with the code, but until a Windows machine builds it, the Windows core is
-unproven.
+macOS and Linux are fully green. On Windows the Swift installer puts a toolchain down, but
+its driver dies with `STATUS_DLL_NOT_FOUND`, so the core is not built there. That is a problem
+with the runner image, not with the code, but until a Windows machine builds it, the Windows
+core is unproven.
+
+The tests that talk to YouTube skip when it does not answer, so a quiet network never turns
+the build red.
