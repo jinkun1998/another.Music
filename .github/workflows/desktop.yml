@@ -150,11 +150,23 @@ jobs:
 
       - name: Build the desktop app
         working-directory: desktop
-        run: gradle --no-daemon build --console=plain
+        run: |
+          for attempt in 1 2 3; do
+            gradle --no-daemon build --console=plain && break
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            echo "the build failed on a download, trying again"
+            sleep 20
+          done
 
       - name: Package the desktop app
         working-directory: desktop
-        run: gradle --no-daemon packageDistributionForCurrentOS --console=plain
+        run: |
+          for attempt in 1 2 3; do
+            gradle --no-daemon packageDistributionForCurrentOS --console=plain && break
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            echo "the packaging failed on a download, trying again"
+            sleep 20
+          done
 
       - name: Upload the packaged app
         uses: actions/upload-artifact@v6
