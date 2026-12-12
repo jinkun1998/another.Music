@@ -27,7 +27,10 @@ fun DesktopApp() {
     val scope = rememberCoroutineScope()
     val state = remember(scope) { AppState(scope) }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Theme.background)) {
+        // the dimmed artwork wash behind the top of the window
+        coverWash(state.currentSong?.thumbnail)
+
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (state.selectedTab) {

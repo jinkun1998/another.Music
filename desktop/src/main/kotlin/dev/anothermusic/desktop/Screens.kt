@@ -71,25 +71,33 @@ fun HomeScreen(state: AppState) {
             item { Text("Loading…", color = Color.White.copy(alpha = 0.5f)) }
         }
         items(state.homeSections) { section ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(section.title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Column(
+                modifier = Modifier.glassPanel(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    section.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Theme.primary,
+                    modifier = Modifier.padding(start = 14.dp, top = 12.dp)
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(section.items) { song ->
                         Column(
-                            modifier = Modifier.width(140.dp),
+                            modifier = Modifier.width(140.dp).padding(bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Cover(song, size = 140)
                             Text(
                                 song.title,
-                                color = Color.White,
+                                color = Theme.primary,
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 song.artist,
-                                color = Color.White.copy(alpha = 0.5f),
+                                color = Theme.secondary,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -196,6 +204,22 @@ private fun SongRow(song: CoreSong, state: AppState) {
                 tint = if (state.isLiked(song)) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.45f)
             )
         }
+    }
+}
+
+@Composable
+fun CoverImage(url: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
+    var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) { image = loadCover(url) }
+    val bitmap = image
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alpha = alpha,
+            modifier = modifier
+        )
     }
 }
 

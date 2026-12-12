@@ -46,7 +46,7 @@ fun PlayerBar(state: AppState) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(32.dp))
-            .background(Color(0xFF161618))
+            .background(Theme.glass.copy(alpha = 0.92f))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -55,7 +55,7 @@ fun PlayerBar(state: AppState) {
             Spacer(Modifier.width(14.dp))
             TransportControls(state)
             Spacer(Modifier.width(14.dp))
-            Box(Modifier.width(1.dp).height(26.dp).background(Color.White.copy(alpha = 0.15f)))
+            Box(Modifier.width(1.dp).height(26.dp).background(Theme.hairline.copy(alpha = 2f)))
             Spacer(Modifier.width(10.dp))
         }
         Spacer(Modifier.weight(1f))
@@ -143,7 +143,7 @@ fun ExpandedPlayer(state: AppState) {
             .fillMaxWidth()
             .height(520.dp)
             .clip(RoundedCornerShape(28.dp))
-            .background(Color(0xFF101012))
+            .background(Theme.surfaceRaised)
             .padding(28.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
