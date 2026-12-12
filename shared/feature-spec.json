@@ -1,0 +1,404 @@
+{
+  "version": 1,
+  "note": "The numbers every app has to agree on. Each app has a test that checks its own code against this file.",
+  "transitions": {
+    "modes": [
+      "Auto Mix",
+      "Cross Fade",
+      "Off"
+    ],
+    "automix": {
+      "defaultSeconds": 8.0,
+      "minSeconds": 4.0,
+      "maxSeconds": 12.0,
+      "headroom": "when the two gains add up to more than one, both are scaled by 1 / sqrt(total power)",
+      "gainCurve": [
+        {
+          "p": 0.0,
+          "outgoing": 1.0,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.05,
+          "outgoing": 1.0,
+          "incoming": 0.027697
+        },
+        {
+          "p": 0.1,
+          "outgoing": 1.0,
+          "incoming": 0.099125
+        },
+        {
+          "p": 0.15,
+          "outgoing": 1.0,
+          "incoming": 0.196793
+        },
+        {
+          "p": 0.2,
+          "outgoing": 1.0,
+          "incoming": 0.303207
+        },
+        {
+          "p": 0.25,
+          "outgoing": 1.0,
+          "incoming": 0.400875
+        },
+        {
+          "p": 0.3,
+          "outgoing": 1.0,
+          "incoming": 0.472303
+        },
+        {
+          "p": 0.35,
+          "outgoing": 1.0,
+          "incoming": 0.5
+        },
+        {
+          "p": 0.4,
+          "outgoing": 0.955556,
+          "incoming": 0.537037
+        },
+        {
+          "p": 0.45,
+          "outgoing": 0.844444,
+          "incoming": 0.62963
+        },
+        {
+          "p": 0.5,
+          "outgoing": 0.7,
+          "incoming": 0.75
+        },
+        {
+          "p": 0.55,
+          "outgoing": 0.555556,
+          "incoming": 0.87037
+        },
+        {
+          "p": 0.6,
+          "outgoing": 0.444444,
+          "incoming": 0.962963
+        },
+        {
+          "p": 0.65,
+          "outgoing": 0.4,
+          "incoming": 1.0
+        },
+        {
+          "p": 0.7,
+          "outgoing": 0.377843,
+          "incoming": 1.0
+        },
+        {
+          "p": 0.75,
+          "outgoing": 0.3207,
+          "incoming": 1.0
+        },
+        {
+          "p": 0.8,
+          "outgoing": 0.242566,
+          "incoming": 1.0
+        },
+        {
+          "p": 0.85,
+          "outgoing": 0.157434,
+          "incoming": 1.0
+        },
+        {
+          "p": 0.9,
+          "outgoing": 0.0793,
+          "incoming": 1.0
+        },
+        {
+          "p": 0.95,
+          "outgoing": 0.022157,
+          "incoming": 1.0
+        },
+        {
+          "p": 1.0,
+          "outgoing": 0.0,
+          "incoming": 1.0
+        }
+      ]
+    },
+    "crossfade": {
+      "defaultSeconds": 5.0,
+      "minSeconds": 2.0,
+      "maxSeconds": 12.0,
+      "gainCurve": [
+        {
+          "p": 0.0,
+          "outgoing": 1.0,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.05,
+          "outgoing": 0.996917,
+          "incoming": 0.078459
+        },
+        {
+          "p": 0.1,
+          "outgoing": 0.987688,
+          "incoming": 0.156434
+        },
+        {
+          "p": 0.15,
+          "outgoing": 0.97237,
+          "incoming": 0.233445
+        },
+        {
+          "p": 0.2,
+          "outgoing": 0.951057,
+          "incoming": 0.309017
+        },
+        {
+          "p": 0.25,
+          "outgoing": 0.92388,
+          "incoming": 0.382683
+        },
+        {
+          "p": 0.3,
+          "outgoing": 0.891007,
+          "incoming": 0.45399
+        },
+        {
+          "p": 0.35,
+          "outgoing": 0.85264,
+          "incoming": 0.522499
+        },
+        {
+          "p": 0.4,
+          "outgoing": 0.809017,
+          "incoming": 0.587785
+        },
+        {
+          "p": 0.45,
+          "outgoing": 0.760406,
+          "incoming": 0.649448
+        },
+        {
+          "p": 0.5,
+          "outgoing": 0.707107,
+          "incoming": 0.707107
+        },
+        {
+          "p": 0.55,
+          "outgoing": 0.649448,
+          "incoming": 0.760406
+        },
+        {
+          "p": 0.6,
+          "outgoing": 0.587785,
+          "incoming": 0.809017
+        },
+        {
+          "p": 0.65,
+          "outgoing": 0.522499,
+          "incoming": 0.85264
+        },
+        {
+          "p": 0.7,
+          "outgoing": 0.45399,
+          "incoming": 0.891007
+        },
+        {
+          "p": 0.75,
+          "outgoing": 0.382683,
+          "incoming": 0.92388
+        },
+        {
+          "p": 0.8,
+          "outgoing": 0.309017,
+          "incoming": 0.951057
+        },
+        {
+          "p": 0.85,
+          "outgoing": 0.233445,
+          "incoming": 0.97237
+        },
+        {
+          "p": 0.9,
+          "outgoing": 0.156434,
+          "incoming": 0.987688
+        },
+        {
+          "p": 0.95,
+          "outgoing": 0.078459,
+          "incoming": 0.996917
+        },
+        {
+          "p": 1.0,
+          "outgoing": 0.0,
+          "incoming": 1.0
+        }
+      ]
+    },
+    "pause": {
+      "durationSeconds": 0.5,
+      "gainCurve": [
+        {
+          "p": 0.0,
+          "outgoing": 1.0,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.05,
+          "outgoing": 0.99275,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.1,
+          "outgoing": 0.972,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.15,
+          "outgoing": 0.93925,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.2,
+          "outgoing": 0.896,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.25,
+          "outgoing": 0.84375,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.3,
+          "outgoing": 0.784,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.35,
+          "outgoing": 0.71825,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.4,
+          "outgoing": 0.648,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.45,
+          "outgoing": 0.57475,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.5,
+          "outgoing": 0.5,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.55,
+          "outgoing": 0.42525,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.6,
+          "outgoing": 0.352,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.65,
+          "outgoing": 0.28175,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.7,
+          "outgoing": 0.216,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.75,
+          "outgoing": 0.15625,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.8,
+          "outgoing": 0.104,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.85,
+          "outgoing": 0.06075,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.9,
+          "outgoing": 0.028,
+          "incoming": 0.0
+        },
+        {
+          "p": 0.95,
+          "outgoing": 0.00725,
+          "incoming": 0.0
+        },
+        {
+          "p": 1.0,
+          "outgoing": 0.0,
+          "incoming": 0.0
+        }
+      ]
+    }
+  },
+  "linkResolver": {
+    "endpoint": "https://kurl-api.fromlost.com",
+    "path": "/api/kurl",
+    "platforms": [
+      {
+        "id": "spotify",
+        "label": "Spotify"
+      },
+      {
+        "id": "appleMusic",
+        "label": "Apple Music"
+      },
+      {
+        "id": "youtubeMusic",
+        "label": "YouTube Music"
+      },
+      {
+        "id": "soundcloud",
+        "label": "SoundCloud"
+      },
+      {
+        "id": "beatport",
+        "label": "Beatport"
+      },
+      {
+        "id": "bandcamp",
+        "label": "Bandcamp"
+      },
+      {
+        "id": "amazonMusic",
+        "label": "Amazon Music"
+      },
+      {
+        "id": "tidal",
+        "label": "Tidal"
+      },
+      {
+        "id": "deezer",
+        "label": "Deezer"
+      }
+    ]
+  },
+  "stream": {
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+    "visitorDataUrl": "https://music.youtube.com/sw.js_data",
+    "clients": [
+      {
+        "name": "VISIONOS",
+        "version": "0.1",
+        "clientId": "101"
+      },
+      {
+        "name": "ANDROID_VR",
+        "version": "1.61.48",
+        "clientId": "28"
+      }
+    ]
+  }
+}

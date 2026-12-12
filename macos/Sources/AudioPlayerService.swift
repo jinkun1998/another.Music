@@ -188,7 +188,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     private var pauseFadeStartDate: Date?
     private var pauseFadeAnchorSec: Double?
     private var pendingTrackSwitch: (() -> Void)?
-    private let pauseFadeDuration: Double = 0.50
+    private let pauseFadeDuration: Double = TransitionSpec.pauseFadeSeconds
     private var radioTask: Task<Void, Never>?
     private var artwork: MPMediaItemArtwork?
     private var artworkId: String?
@@ -827,54 +827,6 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         player?.volume = self.volume
     }
 
-    /// Android Mochy TransportTransitions smoothstep pause-fade curve
-    nonisolated public static func calculatePauseFadeGain(progress: Double) -> Double {
-        let p = min(max(progress, 0.0), 1.0)
-        let smooth = p * p * (3.0 - 2.0 * p)
-        return 1.0 - smooth
-    }
-
-    /// Phase 2 Intelligent Bass-Swap Gain Curves
-    nonisolated public static func calculateAutomixGains(progress: Double) -> (outGain: Double, inGain: Double) {
-        let p = min(max(progress, 0.0), 1.0)
-        func smoothstep(_ x: Double) -> Double {
-            let c = min(max(x, 0.0), 1.0)
-            return c * c * (3.0 - 2.0 * c)
-        }
-
-        if p < 0.35 {
-            // Phase A: Entrance (outgoing maintains 100% full low-end driver; incoming fades in airy highs/mids)
-            let inFrac = smoothstep(p / 0.35)
-            let outGain = 1.0
-            let inGain = 0.50 * inFrac
-            return (outGain, inGain)
-        } else if p <= 0.65 {
-            // Phase B: Bass Swap crossover window (outgoing drops bass; incoming kicks into full low-end driver)
-            let swapFrac = smoothstep((p - 0.35) / 0.30)
-            let outGain = 1.0 - 0.60 * swapFrac
-            let inGain = 0.50 + 0.50 * swapFrac
-            return (outGain, inGain)
-        } else {
-            // Phase C: Outro handoff (incoming owns the track; outgoing tails dissipate to zero)
-            let outroFrac = smoothstep((p - 0.65) / 0.35)
-            let outGain = 0.40 * (1.0 - outroFrac)
-            let inGain = 1.0
-            return (outGain, inGain)
-        }
-    }
-
-    /// The incoming deck must have audio buffered before the fade curve opens, otherwise
-    /// the blend starts on silence and dips while the stream spins up.
-    nonisolated public static func canOpenCrossfadeCurve(statusReady: Bool, bufferEmpty: Bool) -> Bool {
-        return statusReady && !bufferEmpty
-    }
-
-    /// One-pole smoothing keeps a late timer tick from stepping a deck volume audibly.
-    nonisolated public static func smoothVolumeStep(current: Float, target: Float, factor: Float) -> Float {
-        let f = min(max(factor, 0.0), 1.0)
-        return current + (target - current) * f
-    }
-
     private func startCrossmix(to pre: (song: SongItem, item: AVPlayerItem, durSec: Double, streamInfo: StreamFormatInfo), duration: Double) {
         guard !isTransitioning, secondaryPlayer != nil else { return }
         isTransitioning = true
@@ -913,7 +865,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             let item = secondaryPlayer?.currentItem
             let statusReady = item?.status == .readyToPlay
             let bufferEmpty = item?.isPlaybackBufferEmpty ?? true
-            let deckReady = AudioPlayerService.canOpenCrossfadeCurve(statusReady: statusReady, bufferEmpty: bufferEmpty)
+            let deckReady = TransitionSpec.canOpenCrossfadeCurve(statusReady: statusReady, bufferEmpty: bufferEmpty)
             let deadlinePassed = crossmixWaitDeadline.map { Date() >= $0 } ?? true
             guard deckReady || deadlinePassed else {
                 // Outgoing keeps full level until the incoming deck has audio to hand over.
@@ -943,7 +895,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         let inVol: Float
 
         if self.transitionMode == .automix {
-            let (outCurve, inCurve) = AudioPlayerService.calculateAutomixGains(progress: frac)
+            let (outCurve, inCurve) = TransitionSpec.automixGains(progress: frac)
             let totalPower = (outCurve * outCurve) + (inCurve * inCurve)
             let headroom = totalPower > 1.0 ? (1.0 / sqrt(totalPower)) : 1.0
             outVol = Float(outCurve * headroom) * self.volume
@@ -955,8 +907,8 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
 
         // Smooth the step so a late timer tick can never move a deck audibly.
-        smoothedOutVolume = AudioPlayerService.smoothVolumeStep(current: smoothedOutVolume, target: outVol, factor: 0.4)
-        smoothedInVolume = AudioPlayerService.smoothVolumeStep(current: smoothedInVolume, target: inVol, factor: 0.4)
+        smoothedOutVolume = TransitionSpec.smoothVolumeStep(current: smoothedOutVolume, target: outVol, factor: 0.4)
+        smoothedInVolume = TransitionSpec.smoothVolumeStep(current: smoothedInVolume, target: inVol, factor: 0.4)
         self.player?.volume = smoothedOutVolume
         self.secondaryPlayer?.volume = smoothedInVolume
 
@@ -1178,7 +1130,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
         let elapsed = Date().timeIntervalSince(start)
         let frac = min(max(elapsed / pauseFadeDuration, 0.0), 1.0)
-        let gain = AudioPlayerService.calculatePauseFadeGain(progress: frac)
+        let gain = TransitionSpec.pauseFadeGain(progress: frac)
         let level = Float(gain) * self.volume
 
         if isTransitioning {

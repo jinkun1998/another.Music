@@ -110,24 +110,24 @@ final class AnotherMusicTests: XCTestCase {
     @MainActor
     func testPhase2AutoMixBassSwapAndHeadroomBounds() {
         // At progress 0: outgoing is 100% full, incoming is completely silent
-        let start = AudioPlayerService.calculateAutomixGains(progress: 0.0)
-        XCTAssertEqual(start.outGain, 1.0, accuracy: 0.001)
-        XCTAssertEqual(start.inGain, 0.0, accuracy: 0.001)
+        let start = TransitionSpec.automixGains(progress: 0.0)
+        XCTAssertEqual(start.outgoing, 1.0, accuracy: 0.001)
+        XCTAssertEqual(start.incoming, 0.0, accuracy: 0.001)
 
         // At progress 1: outgoing is completely silent, incoming is 100% full
-        let end = AudioPlayerService.calculateAutomixGains(progress: 1.0)
-        XCTAssertEqual(end.outGain, 0.0, accuracy: 0.001)
-        XCTAssertEqual(end.inGain, 1.0, accuracy: 0.001)
+        let end = TransitionSpec.automixGains(progress: 1.0)
+        XCTAssertEqual(end.outgoing, 0.0, accuracy: 0.001)
+        XCTAssertEqual(end.incoming, 1.0, accuracy: 0.001)
 
         // Bass-swap midpoint (progress 0.50)
-        let mid = AudioPlayerService.calculateAutomixGains(progress: 0.50)
-        XCTAssertGreaterThan(mid.outGain, 0.5)
-        XCTAssertGreaterThan(mid.inGain, 0.5)
+        let mid = TransitionSpec.automixGains(progress: 0.50)
+        XCTAssertGreaterThan(mid.outgoing, 0.5)
+        XCTAssertGreaterThan(mid.incoming, 0.5)
 
         // Across all steps, headroom compensation guarantees total acoustic power never clips (> 1.0)
         for step in 0...20 {
             let p = Double(step) / 20.0
-            let (outCurve, inCurve) = AudioPlayerService.calculateAutomixGains(progress: p)
+            let (outCurve, inCurve) = TransitionSpec.automixGains(progress: p)
             let totalPower = (outCurve * outCurve) + (inCurve * inCurve)
             let headroom = totalPower > 1.0 ? (1.0 / sqrt(totalPower)) : 1.0
             let postPower = ((outCurve * headroom) * (outCurve * headroom)) + ((inCurve * headroom) * (inCurve * headroom))
@@ -223,30 +223,30 @@ final class AnotherMusicTests: XCTestCase {
 
     func testCrossfadeCurveWaitsForRealIncomingAudio() {
         // Cold deck: not ready, no buffer -> the blend must stay closed
-        XCTAssertFalse(AudioPlayerService.canOpenCrossfadeCurve(statusReady: false, bufferEmpty: true))
-        XCTAssertFalse(AudioPlayerService.canOpenCrossfadeCurve(statusReady: true, bufferEmpty: true),
+        XCTAssertFalse(TransitionSpec.canOpenCrossfadeCurve(statusReady: false, bufferEmpty: true))
+        XCTAssertFalse(TransitionSpec.canOpenCrossfadeCurve(statusReady: true, bufferEmpty: true),
                        "A ready item with an empty buffer means the stream is starving, not ready")
-        XCTAssertFalse(AudioPlayerService.canOpenCrossfadeCurve(statusReady: false, bufferEmpty: false))
+        XCTAssertFalse(TransitionSpec.canOpenCrossfadeCurve(statusReady: false, bufferEmpty: false))
         // Deck is ready and has buffered audio -> open the curve
-        XCTAssertTrue(AudioPlayerService.canOpenCrossfadeCurve(statusReady: true, bufferEmpty: false))
+        XCTAssertTrue(TransitionSpec.canOpenCrossfadeCurve(statusReady: true, bufferEmpty: false))
     }
 
     func testCrossfadeVolumeSmoothingNeverStepsAudibly() {
         // A late timer tick jumps the target, the smoothed value must only creep toward it
-        let stepped = AudioPlayerService.smoothVolumeStep(current: 0.8, target: 0.0, factor: 0.4)
+        let stepped = TransitionSpec.smoothVolumeStep(current: 0.8, target: 0.0, factor: 0.4)
         XCTAssertEqual(stepped, 0.48, accuracy: 0.0001)
         XCTAssertGreaterThan(stepped, 0.0, "Smoothing must not cut the deck to zero in one tick")
 
         // Repeated ticks still converge on the target
         var value: Float = 0.0
         for _ in 0..<80 {
-            value = AudioPlayerService.smoothVolumeStep(current: value, target: 1.0, factor: 0.4)
+            value = TransitionSpec.smoothVolumeStep(current: value, target: 1.0, factor: 0.4)
         }
         XCTAssertEqual(value, 1.0, accuracy: 0.001)
 
         // Factor is clamped, so a bad factor cannot overshoot
-        XCTAssertEqual(AudioPlayerService.smoothVolumeStep(current: 0.5, target: 1.0, factor: 5.0), 1.0, accuracy: 0.0001)
-        XCTAssertEqual(AudioPlayerService.smoothVolumeStep(current: 0.5, target: 1.0, factor: -1.0), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(TransitionSpec.smoothVolumeStep(current: 0.5, target: 1.0, factor: 5.0), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(TransitionSpec.smoothVolumeStep(current: 0.5, target: 1.0, factor: -1.0), 0.5, accuracy: 0.0001)
     }
     @MainActor
     func testManualNextFadesOutBeforeSwitchingTrack() async throws {
@@ -435,23 +435,23 @@ final class AnotherMusicTests: XCTestCase {
 
     func testPauseFadeVolumeSmoothstepCurve() {
         // At progress 0.0 (moment pause is pressed): gain is full (1.0)
-        XCTAssertEqual(AudioPlayerService.calculatePauseFadeGain(progress: 0.0), 1.0, accuracy: 0.001)
+        XCTAssertEqual(TransitionSpec.pauseFadeGain(progress: 0.0), 1.0, accuracy: 0.001)
 
         // At midpoint 0.5: gain is exactly 0.50 (smooth ease)
-        XCTAssertEqual(AudioPlayerService.calculatePauseFadeGain(progress: 0.5), 0.50, accuracy: 0.001)
+        XCTAssertEqual(TransitionSpec.pauseFadeGain(progress: 0.5), 0.50, accuracy: 0.001)
 
         // At progress 1.0: gain reaches exact silence (0.0)
-        XCTAssertEqual(AudioPlayerService.calculatePauseFadeGain(progress: 1.0), 0.0, accuracy: 0.001)
+        XCTAssertEqual(TransitionSpec.pauseFadeGain(progress: 1.0), 0.0, accuracy: 0.001)
 
         // Verify gentle slope at start (no sudden drop): at 10% elapsed, volume only dropped by < 5%
-        let startDrop = 1.0 - AudioPlayerService.calculatePauseFadeGain(progress: 0.10)
+        let startDrop = 1.0 - TransitionSpec.pauseFadeGain(progress: 0.10)
         XCTAssertLessThan(startDrop, 0.05, "Pause fade must start gently without abrupt initial volume cliff")
 
         // Monotonic decrease across all steps
         var prev = 1.0
         for step in 1...20 {
             let p = Double(step) / 20.0
-            let g = AudioPlayerService.calculatePauseFadeGain(progress: p)
+            let g = TransitionSpec.pauseFadeGain(progress: p)
             XCTAssertLessThanOrEqual(g, prev)
             prev = g
         }

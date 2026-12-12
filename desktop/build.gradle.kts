@@ -52,6 +52,13 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+
+    testImplementation(kotlin("test"))
+}
+
+// the tests read shared/feature-spec.json, which sits next to this project
+tasks.withType<Test>().configureEach {
+    systemProperty("repoRoot", rootProject.projectDir.parentFile.absolutePath)
 }
 
 compose.desktop {

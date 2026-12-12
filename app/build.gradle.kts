@@ -505,3 +505,8 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
+
+// the tests read shared/feature-spec.json, which sits at the root of the repository
+tasks.withType<Test>().configureEach {
+    systemProperty("repoRoot", rootProject.projectDir.absolutePath)
+}
