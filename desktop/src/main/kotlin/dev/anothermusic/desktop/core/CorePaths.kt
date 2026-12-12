@@ -15,8 +15,11 @@ fun coreBinaryPath(): String {
         val beside = File(location).parentFile?.resolve("anotherMusicCoreService")
         if (beside != null && beside.exists()) return beside.absolutePath
     }
+    // the core sits in the project next door while developing, in either build
     val here = File(".").absoluteFile
-    val built = File(here, "../core-service/.build/debug/anotherMusicCoreService")
-    if (built.exists()) return built.absolutePath
+    for (kind in listOf("debug", "release")) {
+        val built = File(here, "../core-service/.build/$kind/anotherMusicCoreService")
+        if (built.exists()) return built.absolutePath
+    }
     return "anotherMusicCoreService"
 }
