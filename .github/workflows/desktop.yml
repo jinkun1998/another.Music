@@ -150,6 +150,7 @@ jobs:
 
       - name: Build the desktop app
         working-directory: desktop
+        shell: bash
         run: |
           for attempt in 1 2 3; do
             gradle --no-daemon build --console=plain && break
@@ -160,6 +161,7 @@ jobs:
 
       - name: Package the desktop app
         working-directory: desktop
+        shell: bash
         run: |
           for attempt in 1 2 3; do
             gradle --no-daemon packageDistributionForCurrentOS --console=plain && break
