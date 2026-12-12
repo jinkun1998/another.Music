@@ -59,7 +59,7 @@ fun DesktopApp() {
 
         if (state.isPlayerExpanded) {
             Box(
-                modifier = Modifier.fillMaxSize().background(Color(0xCC000000)).padding(40.dp),
+                modifier = Modifier.fillMaxSize().background(Color(0xF2000000)),
                 contentAlignment = Alignment.Center
             ) {
                 ExpandedPlayer(state)

@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 class AppState(val scope: CoroutineScope) {
     private val client = CoreClient(coreBinaryPath())
     val resolver = CoreResolver(client)
+    private val core = resolver
     private val libraryStore = CoreLibraryStore(client)
     private val settingsStore = CoreSettingsStore(client)
 
@@ -40,6 +41,9 @@ class AppState(val scope: CoroutineScope) {
     var duration by mutableStateOf(0.0)
     var blendSeconds by mutableStateOf(8.0)
     var transitionMode by mutableStateOf("Auto Mix")
+    var volume by mutableStateOf(0.8f)
+    var lyrics by mutableStateOf<List<Pair<Long, String>>>(emptyList())
+    var isTransitioning by mutableStateOf(false)
     private var nextSong: CoreSong? = null
     private var nextStream: ResolvedStream? = null
 
@@ -52,6 +56,7 @@ class AppState(val scope: CoroutineScope) {
             if (settings != null) {
                 transitionMode = settings.transitionMode
                 blendSeconds = settings.crossfadeDuration
+                volume = settings.volume
                 engine.transitionMode = settings.transitionMode
             }
             loadHome()
@@ -130,6 +135,28 @@ class AppState(val scope: CoroutineScope) {
         }
     }
 
+    /** Moves to the song before the current one. */
+    fun playPrevious() {
+        val previous = queue.lastOrNull { it.id != currentSong?.id }
+        if (previous != null) play(previous, queue)
+    }
+
+    /** Moves the playhead to a fraction of the song. */
+    fun seekToFraction(fraction: Double) {
+        val length = engine.currentDeck().durationSeconds() ?: duration
+        engine.currentDeck().seekTo(length * fraction.coerceIn(0.0, 1.0))
+    }
+
+    /** Cycles the transition mode the same way the macOS app does. */
+    fun cycleTransitionMode() {
+        val next = when (transitionMode) {
+            "Auto Mix" -> "Cross Fade"
+            "Cross Fade" -> "Off"
+            else -> "Auto Mix"
+        }
+        saveTransitionMode(next)
+    }
+
     fun playNext() {
         val next = queue.firstOrNull { it.id != currentSong?.id }
         if (next != null) play(next, queue)
@@ -160,12 +187,37 @@ class AppState(val scope: CoroutineScope) {
 
     fun isLiked(song: CoreSong): Boolean = library?.liked?.any { it.id == song.id } == true
 
+    fun changeVolume(value: Float) {
+        volume = value.coerceIn(0f, 1f)
+        engine.setVolume(volume)
+        scope.launch {
+            val current = settingsStore.read(settingsFile().path)
+            settingsStore.write(
+                settingsFile().path,
+                CoreSettings(
+                    transitionMode = transitionMode,
+                    crossfadeDuration = blendSeconds,
+                    volume = volume
+                )
+            )
+        }
+    }
+
+    /** Fetches the lyrics for the current song through the shared core. */
+    fun loadLyrics(song: CoreSong) {
+        scope.launch {
+            val lines = core.lyrics(song.id, song.title, song.artist, song.durationSeconds ?: 0)
+            if (currentSong?.id == song.id) lyrics = lines
+        }
+    }
+
     private fun tickPosition() {
         scope.launch {
             while (true) {
                 position = engine.currentDeck().positionSeconds() ?: 0.0
                 if (duration <= 0.0) duration = engine.currentDeck().durationSeconds() ?: 0.0
-                kotlinx.coroutines.delay(250)
+                isTransitioning = engine.isFading
+                kotlinx.coroutines.delay(100)
             }
         }
     }

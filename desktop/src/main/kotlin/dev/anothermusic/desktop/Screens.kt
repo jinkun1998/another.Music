@@ -251,7 +251,7 @@ fun Cover(song: CoreSong, size: Int) {
     }
 }
 
-private suspend fun loadCover(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
+suspend fun loadCover(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
     runCatching {
         val bytes = java.net.URI(url).toURL().openStream().use { it.readBytes() }
         Image.makeFromEncoded(bytes).toComposeImageBitmap()

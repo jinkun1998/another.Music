@@ -52,6 +52,14 @@ fun PlayerBar(state: AppState) {
     ) {
         state.currentSong?.let { song ->
             MiniPlayerInfo(song = song, state = state)
+            if (state.isTransitioning) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Theme.accent)
+                )
+            }
             Spacer(Modifier.width(14.dp))
             TransportControls(state)
             Spacer(Modifier.width(14.dp))
@@ -130,34 +138,6 @@ private fun Tabs(state: AppState) {
             ) {
                 Icon(tab.icon, tab.title, tint = if (selected) Color.White else Color.White.copy(alpha = 0.55f))
             }
-        }
-    }
-}
-
-/** The big player that opens over everything. */
-@Composable
-fun ExpandedPlayer(state: AppState) {
-    val song = state.currentSong ?: return
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(520.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(Theme.surfaceRaised)
-            .padding(28.dp)
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Cover(song, size = 260)
-            Spacer(Modifier.height(22.dp))
-            Text(song.title, style = MaterialTheme.typography.headlineSmall, color = Color.White)
-            Text(song.artist, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.55f))
-            Spacer(Modifier.height(18.dp))
-            LinearProgressIndicator(
-                progress = { if (state.duration > 0) (state.position / state.duration).toFloat().coerceIn(0f, 1f) else 0f },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(10.dp))
-            TransportControls(state)
         }
     }
 }

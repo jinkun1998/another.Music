@@ -92,6 +92,13 @@ class CrossfadeEngine(
 
     fun samples(): List<FadeSample> = samples.toList()
 
+    /** Sets the volume of the deck that is playing. */
+    fun setVolume(volume: Float) {
+        outgoing.setVolume(volume)
+        if (isFading) incoming.setVolume(volume)
+    }
+
+
     fun close() {
         fadeJob?.cancel()
         outgoing.close()

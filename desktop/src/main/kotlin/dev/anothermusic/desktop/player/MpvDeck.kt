@@ -42,6 +42,10 @@ class MpvDeck(userAgent: String) : PlayerEngine {
         Mpv.lib.mpv_set_property_string(handle, "volume", percent.toString())
     }
 
+    override fun seekTo(seconds: Double) {
+        Mpv.lib.mpv_command_string(handle, "seek ${seconds.coerceAtLeast(0.0)} absolute")
+    }
+
     override fun positionSeconds(): Double? = property("time-pos")?.toDoubleOrNull()
 
     override fun durationSeconds(): Double? = property("duration")?.toDoubleOrNull()

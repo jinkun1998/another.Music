@@ -15,6 +15,9 @@ interface PlayerEngine {
     /** 0..1 */
     fun setVolume(volume: Float)
 
+    /** Moves the playhead to a position in seconds. */
+    fun seekTo(seconds: Double)
+
     fun positionSeconds(): Double?
     fun durationSeconds(): Double?
 

@@ -78,9 +78,19 @@ swift build --package-path ../core-service
 
 Point the app at a different binary with `ANOTHERMUSIC_CORE=/path/to/anotherMusicCoreService`.
 
+## What the app does
+
+- Home, Search, Library, Account and Settings, all through the shared core
+- Plays through libmpv, fades with the same AutoMix curve the macOS app uses, and the
+  transition mode and blend length live in the shared settings file
+- The big player is laid out like the macOS one: the turning deck on the left with the
+  title, the transition toggle and the heart, the scrubber, the transport and the volume,
+  and the lyrics on the right
+- The library and the settings use the same files the macOS app writes
+
 ## What is still open
 
-- The ramp uses the plain equal-power curve. The AutoMix curve moves over in phase 2.
-- Only search, stream resolving and lyrics go through the core so far. The library and the
-  settings share their file format already, so the desktop app reads and writes them itself.
+- The screens are plain next to the macOS ones: the layout matches, the styling does not.
+- No tray, no media keys, no updater, no signing.
+- Windows and Linux were built on runners, never run on a real machine.
 - No tray, no media keys, no updater, no library, no settings. That is phase 3 and later.
