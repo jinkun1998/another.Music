@@ -54,16 +54,6 @@ jobs:
           $installer = Start-Process -FilePath "$env:RUNNER_TEMP\swift-installer.exe" `
             -ArgumentList "/quiet", "/norestart" -Wait -PassThru
           Write-Host "the installer returned $($installer.ExitCode)"
-          $programFilesSwift = "$env:LOCALAPPDATA\Programs\Swift"
-          if (Test-Path $programFilesSwift) {
-            Write-Host "the Swift folder holds:"
-            Get-ChildItem $programFilesSwift | ForEach-Object { Write-Host "  $($_.Name)" }
-          }
-          Get-ChildItem "$env:TEMP" -Filter "*.log" -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
-              Write-Host "--- $($_.Name) ---"
-              Get-Content $_.FullName -Tail 25 | ForEach-Object { Write-Host "  $_" }
-            }
           $roots = @(
             "C:\Library\Developer\Toolchains",
             "C:\Program Files\Swift",
@@ -93,15 +83,9 @@ jobs:
             & "$shim\swiftly.exe" use 6.2.0 2>&1 | ForEach-Object { Write-Host "  $_" }
           }
 
-          Write-Host "the toolchain folder holds:"
-          Get-ChildItem $swift.Directory.FullName | Select-Object -First 20 | ForEach-Object {
-            Write-Host "  $($_.Name)"
-          }
           $env:PATH = "$($swift.Directory.FullName);$env:PATH"
           $version = cmd /c "`"$($swift.FullName)`" --version 2>&1"
           Write-Host "the toolchain says: $version (exit $LASTEXITCODE)"
-          $version = cmd /c "`"$($swift.Directory.FullName)\swiftc.exe`" --version 2>&1"
-          Write-Host "the compiler says: $version (exit $LASTEXITCODE)"
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::warning::the Swift toolchain does not run on this runner, the core is not built for Windows here"
             "ok=false" >> $env:GITHUB_OUTPUT

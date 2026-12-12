@@ -441,3 +441,19 @@ Packaged and verified:
 - No tray, no media keys, no updater, no signing or notarisation.
 - Windows and Linux were never run: this machine only has macOS, so those builds are unproven.
 - The core binary has to be built for each platform and its runtime shipped with it.
+
+## The builds are checked on real runners
+
+`.github/workflows/desktop.yml` runs on Linux and Windows:
+
+| | Linux x86_64 | Windows x86_64 |
+|---|---|---|
+| core builds and its tests pass | yes | the toolchain will not start on the runner |
+| core service builds and answers | yes | same |
+| desktop app builds | yes | yes |
+| desktop app packages | yes | yes |
+
+Linux is fully green. On Windows the Swift installer puts a toolchain down, but its driver
+dies with `STATUS_DLL_NOT_FOUND`, so the core is not built there. That is a problem with the
+runner image, not with the code, but until a Windows machine builds it, the Windows core is
+unproven.
