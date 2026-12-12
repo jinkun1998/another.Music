@@ -53,6 +53,11 @@ jobs:
           $installer = Start-Process -FilePath "$env:RUNNER_TEMP\swift-installer.exe" `
             -ArgumentList "/quiet", "/norestart" -Wait -PassThru
           Write-Host "the installer returned $($installer.ExitCode)"
+          Get-ChildItem "$env:TEMP" -Filter "*.log" -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
+              Write-Host "--- $($_.Name) ---"
+              Get-Content $_.FullName -Tail 25 | ForEach-Object { Write-Host "  $_" }
+            }
           $roots = @(
             "C:\Library\Developer\Toolchains",
             "C:\Program Files\Swift",
@@ -61,12 +66,12 @@ jobs:
           foreach ($root in $roots) {
             if (Test-Path $root) { Write-Host "$root holds:"; Get-ChildItem $root | ForEach-Object { Write-Host "  $($_.Name)" } }
           }
-          $swift = Get-ChildItem -Path $roots -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue |
+          $swift = Get-ChildItem -Path $roots -Filter "swift.exe" -Recurse -Force -ErrorAction SilentlyContinue |
             Select-Object -First 1
           if (-not $swift) {
-            Write-Host "no swift.exe under the usual roots, searching the whole drive"
-            $swift = Get-ChildItem -Path "C:\" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue |
-              Select-Object -First 1
+            Write-Host "no swift.exe under the usual roots, searching the user folders"
+            $swift = Get-ChildItem -Path "$env:LOCALAPPDATA", "$env:USERPROFILE" -Filter "swift.exe" `
+              -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 1
           }
           if (-not $swift) { throw "the Swift toolchain did not install" }
           Write-Host "found $($swift.FullName)"
