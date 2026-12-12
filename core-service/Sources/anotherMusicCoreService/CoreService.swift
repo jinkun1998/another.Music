@@ -188,6 +188,32 @@ struct CoreService {
             let saved = LibraryFile.write(snapshot, to: URL(fileURLWithPath: payload.path))
             return .bool(saved)
 
+        case "settingsRead":
+            let payload = try decode(PathPayload.self, params)
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: payload.path)) else {
+                return .null
+            }
+            guard let settings = try? JSONDecoder().decode(SyncedSettings.self, from: data) else {
+                return .null
+            }
+            return try settingsJSON(settings)
+
+        case "settingsWrite":
+            let payload = try decode(SettingsWritePayload.self, params)
+            let settings = try decode(SyncedSettings.self, payload.settings)
+            let url = URL(fileURLWithPath: payload.path)
+            do {
+                try FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                let data = try JSONEncoder().encode(settings)
+                try data.write(to: url, options: .atomic)
+                return .bool(true)
+            } catch {
+                return .bool(false)
+            }
+
         case "accountInfo":
             let summary = await InnerTubeService.shared.fetchAccountInfo()
             guard let summary else { return .null }
@@ -209,6 +235,11 @@ struct CoreService {
         default:
             throw ServiceError.unknownMethod(method)
         }
+    }
+
+    private func settingsJSON(_ settings: SyncedSettings) throws -> JSONValue {
+        let data = try JSONEncoder().encode(settings)
+        return try JSONDecoder().decode(JSONValue.self, from: data)
     }
 
     private func libraryJSON(_ snapshot: LibrarySnapshot) throws -> JSONValue {

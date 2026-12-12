@@ -37,6 +37,7 @@ fun DesktopApp() {
                     "Search" -> SearchScreen(state)
                     "Library" -> LibraryScreen(state)
                     "Account" -> AccountScreen(state)
+                    "Settings" -> SettingsScreen(state)
                     else -> HomeScreen(state)
                 }
             }

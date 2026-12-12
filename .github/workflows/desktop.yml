@@ -53,6 +53,11 @@ jobs:
           $installer = Start-Process -FilePath "$env:RUNNER_TEMP\swift-installer.exe" `
             -ArgumentList "/quiet", "/norestart" -Wait -PassThru
           Write-Host "the installer returned $($installer.ExitCode)"
+          $programFilesSwift = "$env:LOCALAPPDATA\Programs\Swift"
+          if (Test-Path $programFilesSwift) {
+            Write-Host "the Swift folder holds:"
+            Get-ChildItem $programFilesSwift | ForEach-Object { Write-Host "  $($_.Name)" }
+          }
           Get-ChildItem "$env:TEMP" -Filter "*.log" -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending | Select-Object -First 2 | ForEach-Object {
               Write-Host "--- $($_.Name) ---"
@@ -76,6 +81,9 @@ jobs:
           if (-not $swift) { throw "the Swift toolchain did not install" }
           Write-Host "found $($swift.FullName)"
           Add-Content $env:GITHUB_PATH $swift.Directory.FullName
+          $version = & $swift.FullName --version 2>&1
+          Write-Host "the toolchain says: $version"
+          if ($LASTEXITCODE -ne 0) { throw "the Swift toolchain does not run" }
 
       - name: Build and test the shared core
         run: swift test --package-path core

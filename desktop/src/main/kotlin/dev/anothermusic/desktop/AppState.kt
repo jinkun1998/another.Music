@@ -4,14 +4,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.anothermusic.desktop.core.CoreClient
-import dev.anothermusic.desktop.core.CoreLibrary
 import dev.anothermusic.desktop.core.CoreLibraryStore
+import dev.anothermusic.desktop.core.CoreSettings
+import dev.anothermusic.desktop.core.CoreLibrary
+import dev.anothermusic.desktop.core.CoreSettingsStore
 import dev.anothermusic.desktop.core.CoreResolver
 import dev.anothermusic.desktop.core.CoreSection
 import dev.anothermusic.desktop.core.CoreSong
 import dev.anothermusic.desktop.core.ResolvedStream
 import dev.anothermusic.desktop.core.coreBinaryPath
 import dev.anothermusic.desktop.core.libraryFile
+import dev.anothermusic.desktop.core.settingsFile
 import dev.anothermusic.desktop.player.CrossfadeEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -21,6 +24,7 @@ class AppState(val scope: CoroutineScope) {
     private val client = CoreClient(coreBinaryPath())
     val resolver = CoreResolver(client)
     private val libraryStore = CoreLibraryStore(client)
+    private val settingsStore = CoreSettingsStore(client)
 
     var selectedTab by mutableStateOf("Home")
     var homeSections by mutableStateOf<List<CoreSection>>(emptyList())
@@ -35,6 +39,7 @@ class AppState(val scope: CoroutineScope) {
     var position by mutableStateOf(0.0)
     var duration by mutableStateOf(0.0)
     var blendSeconds by mutableStateOf(8.0)
+    var transitionMode by mutableStateOf("Auto Mix")
     private var nextSong: CoreSong? = null
     private var nextStream: ResolvedStream? = null
 
@@ -43,7 +48,45 @@ class AppState(val scope: CoroutineScope) {
     init {
         scope.launch {
             library = libraryStore.read(libraryFile().path)
+            val settings = settingsStore.read(settingsFile().path)
+            if (settings != null) {
+                transitionMode = settings.transitionMode
+                blendSeconds = settings.crossfadeDuration
+                engine.transitionMode = settings.transitionMode
+            }
             loadHome()
+        }
+    }
+
+    /** Saves the settings and puts the new mode straight into the player. */
+    fun saveTransitionMode(mode: String) {
+        transitionMode = mode
+        engine.transitionMode = mode
+        scope.launch {
+            val current = settingsStore.read(settingsFile().path)
+            settingsStore.write(
+                settingsFile().path,
+                CoreSettings(
+                    transitionMode = mode,
+                    crossfadeDuration = blendSeconds,
+                    volume = current?.volume ?: 0.8f
+                )
+            )
+        }
+    }
+
+    fun saveBlendDuration(seconds: Double) {
+        blendSeconds = seconds
+        scope.launch {
+            val current = settingsStore.read(settingsFile().path)
+            settingsStore.write(
+                settingsFile().path,
+                CoreSettings(
+                    transitionMode = transitionMode,
+                    crossfadeDuration = seconds,
+                    volume = current?.volume ?: 0.8f
+                )
+            )
         }
     }
 

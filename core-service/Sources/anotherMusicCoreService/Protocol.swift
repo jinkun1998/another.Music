@@ -124,6 +124,11 @@ struct LibraryWritePayload: Decodable {
     let snapshot: JSONValue
 }
 
+struct SettingsWritePayload: Decodable {
+    let path: String
+    let settings: JSONValue
+}
+
 struct LinkPayload: Decodable {
     let videoId: String
     let platform: StreamingPlatform

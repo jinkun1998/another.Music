@@ -19,3 +19,5 @@ fun dataDirectory(): File {
 }
 
 fun libraryFile(): File = File(dataDirectory(), "library.json")
+
+fun settingsFile(): File = File(dataDirectory(), "settings.json")

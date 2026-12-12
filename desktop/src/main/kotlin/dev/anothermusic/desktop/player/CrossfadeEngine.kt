@@ -47,6 +47,9 @@ class CrossfadeEngine(
     private val userAgent: String,
     private val tickMillis: Long = 33
 ) {
+    /** "Auto Mix", "Cross Fade" or "Off", the same names the macOS app uses. */
+    var transitionMode: String = "Auto Mix"
+
     private var outgoing = MpvDeck(userAgent)
     private var incoming = MpvDeck(userAgent)
     private var fadeJob: Job? = null
@@ -68,7 +71,7 @@ class CrossfadeEngine(
      * Starts the next track on the spare deck and fades it in over [seconds]. Returns when the
      * fade finished and the decks swapped.
      */
-    fun crossfadeTo(url: String, seconds: Double, automix: Boolean = true, onDone: () -> Unit = {}) {
+    fun crossfadeTo(url: String, seconds: Double, automix: Boolean = transitionMode == "Auto Mix", onDone: () -> Unit = {}) {
         fadeJob?.cancel()
         samples.clear()
         val from = outgoing
