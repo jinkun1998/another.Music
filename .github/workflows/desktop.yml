@@ -9,12 +9,16 @@ on:
       - "core/**"
       - "core-service/**"
       - "desktop/**"
+      - "macos/**"
+      - "shared/**"
       - ".github/workflows/desktop.yml"
   pull_request:
     paths:
       - "core/**"
       - "core-service/**"
       - "desktop/**"
+      - "macos/**"
+      - "shared/**"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
