@@ -3,6 +3,7 @@ package dev.anothermusic.desktop.core
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -21,16 +22,22 @@ data class CoreLibrary(
  */
 class CoreLibraryStore(private val client: CoreClient) {
 
+    /** The file as it was read, so writing back only touches what changed. */
+    private var lastSnapshot: JsonObject? = null
+
     suspend fun read(path: String): CoreLibrary? {
         val result = client.request("libraryRead", buildJsonObject { put("path", path) })
         val obj = result as? JsonObject ?: return null
+        lastSnapshot = obj
         val liked = (obj["likedSongs"] as? JsonArray)?.map { it.jsonObject.toSong() } ?: emptyList()
         val history = (obj["history"] as? JsonArray)?.map { it.jsonObject.toSong() } ?: emptyList()
-        return CoreLibrary(liked = liked, history = history, username = obj["username"]?.jsonPrimitive?.content)
+        return CoreLibrary(liked = liked, history = history, username = obj["username"]?.jsonPrimitive?.contentOrNull)
     }
 
     suspend fun write(path: String, library: CoreLibrary) {
+        // The file holds more than this app knows about, so only the two lists are replaced.
         val snapshot = buildJsonObject {
+            lastSnapshot?.forEach { (key, value) -> put(key, value) }
             put("schemaVersion", 2)
             put("username", library.username ?: "User")
             put("likedSongs", JsonArray(library.liked.map { it.toJson() }))
@@ -40,6 +47,7 @@ class CoreLibraryStore(private val client: CoreClient) {
             put("path", path)
             put("snapshot", snapshot)
         })
+        lastSnapshot = snapshot
     }
 }
 
