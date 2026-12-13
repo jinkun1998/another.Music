@@ -26,18 +26,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import dev.anothermusic.desktop.core.CoverImageImpl
+import dev.anothermusic.desktop.core.loadCoverImpl
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,26 +70,33 @@ import kotlin.math.absoluteValue
 fun ExpandedPlayer(state: AppState) {
     val song = state.currentSong ?: return
 
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Theme.background)
-            .padding(horizontal = 28.dp, vertical = 22.dp),
-        horizontalArrangement = Arrangement.spacedBy(24.dp)
-    ) {
-        Column(
-            modifier = Modifier.width(380.dp).fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Spacer(Modifier.height(4.dp))
-            Deck(song, state, Modifier.size(320.dp).align(Alignment.CenterHorizontally))
-            TrackHeader(song, state)
-            Scrubber(state, Modifier.fillMaxWidth())
-            Transport(state, Modifier.align(Alignment.CenterHorizontally))
-            Volume(state, Modifier.fillMaxWidth())
+    Box(modifier = Modifier.fillMaxSize().background(Theme.background)) {
+        // Cover art wash behind the top of the window
+        state.currentSong?.thumbnail?.let { thumb ->
+            coverWash(thumb)
         }
 
-        LyricsPanel(state, Modifier.weight(1f).fillMaxHeight())
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Theme.background)
+                .padding(horizontal = 28.dp, vertical = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp)
+        ) {
+            Column(
+                modifier = Modifier.width(380.dp).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Spacer(Modifier.height(4.dp))
+                Deck(state.currentSong!!, state, Modifier.size(320.dp).align(Alignment.CenterHorizontally))
+                TrackHeader(state.currentSong!!, state)
+                Scrubber(state, Modifier.fillMaxWidth())
+                Transport(state, Modifier.align(Alignment.CenterHorizontally))
+                Volume(state, Modifier.fillMaxWidth())
+            }
+
+            LyricsPanel(state, Modifier.weight(1f).fillMaxHeight())
+        }
     }
 }
 
@@ -95,7 +104,7 @@ fun ExpandedPlayer(state: AppState) {
 @Composable
 private fun Deck(song: CoreSong, state: AppState, modifier: Modifier = Modifier) {
     var image by remember(song.thumbnail) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(song.thumbnail) { image = song.thumbnail?.let { loadCover(it) } }
+    LaunchedEffect(song.thumbnail) { image = song.thumbnail?.let { loadCoverImpl(it) } }
     val spin = rememberInfiniteTransition(label = "deck")
     val angle by spin.animateFloat(
         initialValue = 0f,
@@ -221,7 +230,7 @@ private fun transitionIcon(mode: String) = when (mode) {
 }
 
 @Composable
-private fun Scrubber(state: AppState, modifier: Modifier = Modifier) {
+private fun Scrubber(state: AppState, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf(0f) }
     val progress = if (state.duration > 0) (state.position / state.duration).toFloat() else 0f
@@ -247,7 +256,7 @@ private fun Scrubber(state: AppState, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Transport(state: AppState, modifier: Modifier = Modifier) {
+private fun Transport(state: AppState, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -278,7 +287,7 @@ private fun Transport(state: AppState, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Volume(state: AppState, modifier: Modifier = Modifier) {
+private fun Volume(state: AppState, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Filled.VolumeDown, "Volume", tint = Theme.secondary, modifier = Modifier.size(16.dp))
         Slider(
@@ -293,7 +302,7 @@ private fun Volume(state: AppState, modifier: Modifier = Modifier) {
 
 /** The lyrics on the right, the line that is playing highlighted. */
 @Composable
-private fun LyricsPanel(state: AppState, modifier: Modifier = Modifier) {
+private fun LyricsPanel(state: AppState, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
     LaunchedEffect(state.currentSong?.id) {
         state.currentSong?.let { state.loadLyrics(it) }
     }

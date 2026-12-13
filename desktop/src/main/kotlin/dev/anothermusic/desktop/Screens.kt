@@ -47,6 +47,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.anothermusic.desktop.core.CoreSong
+import dev.anothermusic.desktop.core.loadCoverImpl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image
@@ -210,9 +211,9 @@ private fun SongRow(song: CoreSong, state: AppState) {
 }
 
 @Composable
-fun CoverImage(url: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
+fun CoverImageImpl(url: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
     var image by remember(url) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(url) { image = loadCover(url) }
+    LaunchedEffect(url) { image = loadCoverImpl(url) }
     val bitmap = image
     if (bitmap != null) {
         Image(
@@ -229,7 +230,7 @@ fun CoverImage(url: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
 fun Cover(song: CoreSong, size: Int) {
     var image by remember(song.thumbnail) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(song.thumbnail) {
-        image = song.thumbnail?.let { loadCover(it) }
+        image = song.thumbnail?.let { loadCoverImpl(it) }
     }
     Box(
         modifier = Modifier
@@ -251,9 +252,3 @@ fun Cover(song: CoreSong, size: Int) {
     }
 }
 
-suspend fun loadCover(url: String): ImageBitmap? = withContext(Dispatchers.IO) {
-    runCatching {
-        val bytes = java.net.URI(url).toURL().openStream().use { it.readBytes() }
-        Image.makeFromEncoded(bytes).toComposeImageBitmap()
-    }.getOrNull()
-}

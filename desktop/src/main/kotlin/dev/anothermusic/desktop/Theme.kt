@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -13,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import dev.anothermusic.desktop.core.CoverImageImpl
 
 /** The look of the macOS app, in one place. */
 object Theme {
@@ -42,7 +44,7 @@ fun Modifier.glassPanel(corner: androidx.compose.ui.unit.Dp = Theme.cornerLarge)
 fun BoxScope.coverWash(thumbnail: String?, modifier: Modifier = Modifier) {
     Box(modifier = modifier.matchParentSize()) {
         if (thumbnail != null) {
-            CoverImage(thumbnail, Modifier.matchParentSize(), alpha = 0.22f)
+            CoverImageImpl(urlString = thumbnail, modifier = Modifier.matchParentSize(), alpha = 0.22f)
         }
         Box(
             modifier = Modifier
