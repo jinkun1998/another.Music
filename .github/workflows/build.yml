@@ -59,7 +59,12 @@ jobs:
           DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
           ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
         run: |
-          ./gradlew assembleUniversalFossDebug --no-configuration-cache --console=plain --warning-mode summary
+          for attempt in 1 2 3; do
+            ./gradlew assembleUniversalFossDebug --no-configuration-cache --console=plain --warning-mode summary && break
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            echo "the build failed on a download, trying again"
+            sleep 20
+          done
 
       # the shared feature spec has to hold on every platform, so this one blocks
       - name: Check the shared feature spec
