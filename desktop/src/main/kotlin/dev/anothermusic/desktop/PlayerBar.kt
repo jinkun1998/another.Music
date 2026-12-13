@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.anothermusic.desktop.core.CoreSong
+import dev.anothermusic.desktop.core.CoverImageImpl
 
 /**
  * The bar at the bottom, laid out like the macOS app: the mini player on the left, the tabs on
@@ -52,6 +53,13 @@ fun PlayerBar(state: AppState) {
     ) {
         state.currentSong?.let { song ->
             MiniPlayerInfo(song = song, state = state)
+            if (state.isTransitioning && state.incomingSong != null) {
+                CoverImageImpl(
+                    urlString = state.incomingSong?.thumbnail,
+                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)),
+                    alpha = state.transitionProgress
+                )
+            }
             if (state.isTransitioning) {
                 Box(
                     modifier = Modifier

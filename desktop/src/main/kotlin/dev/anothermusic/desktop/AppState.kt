@@ -44,6 +44,8 @@ class AppState(val scope: CoroutineScope) {
     var volume by mutableStateOf(0.8f)
     var lyrics by mutableStateOf<List<Pair<Long, String>>>(emptyList())
     var isTransitioning by mutableStateOf(false)
+    var transitionProgress by mutableStateOf(0f)
+    var incomingSong: CoreSong? = null
     private var nextSong: CoreSong? = null
     private var nextStream: ResolvedStream? = null
 
@@ -217,6 +219,7 @@ class AppState(val scope: CoroutineScope) {
                 position = engine.currentDeck().positionSeconds() ?: 0.0
                 if (duration <= 0.0) duration = engine.currentDeck().durationSeconds() ?: 0.0
                 isTransitioning = engine.isFading
+                transitionProgress = engine.fadeProgress
                 kotlinx.coroutines.delay(100)
             }
         }

@@ -136,6 +136,16 @@ private fun Deck(song: CoreSong, state: AppState, modifier: Modifier = Modifier)
                             scaleY = if (state.isPlaying) 1f else 0.92f
                         }
                 )
+                // the incoming cover takes over while the blend runs
+                if (state.isTransitioning) {
+                    CoverImageImpl(
+                        urlString = state.incomingSong?.thumbnail,
+                        modifier = Modifier
+                            .size(296.dp)
+                            .clip(RoundedCornerShape(16.dp)),
+                        alpha = state.transitionProgress
+                    )
+                }
             } else {
                 Text(
                     song.title.take(1).uppercase(),
@@ -173,20 +183,53 @@ private fun TrackHeader(song: CoreSong, state: AppState) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                song.title,
-                color = Theme.primary,
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                song.artist,
-                color = Theme.secondary,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            val incoming = state.incomingSong
+            if (incoming != null && state.isTransitioning) {
+                // the incoming title takes over as the blend runs
+                Text(
+                    incoming.title,
+                    color = Theme.primary.copy(alpha = state.transitionProgress),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    incoming.artist,
+                    color = Theme.secondary.copy(alpha = state.transitionProgress),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    song.title,
+                    color = Theme.primary.copy(alpha = 1f - state.transitionProgress),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    song.artist,
+                    color = Theme.secondary.copy(alpha = 1f - state.transitionProgress),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    song.title,
+                    color = Theme.primary,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    song.artist,
+                    color = Theme.secondary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         // the transition toggle, the same place the macOS app keeps it
         Box(

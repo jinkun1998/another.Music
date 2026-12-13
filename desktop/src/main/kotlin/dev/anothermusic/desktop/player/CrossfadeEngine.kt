@@ -28,6 +28,13 @@ class CrossfadeEngine(
 
     val isFading: Boolean get() = fadeJob?.isActive == true
 
+    /** How far the blend has got, 0 at the start and 1 when the new song has taken over. */
+    val fadeProgress: Float
+        get() {
+            val last = samples.lastOrNull() ?: return 0f
+            return last.incoming.coerceIn(0f, 1f)
+        }
+
     fun currentDeck(): MpvDeck = outgoing
 
     fun play(url: String, streamUserAgent: String = userAgent) {
