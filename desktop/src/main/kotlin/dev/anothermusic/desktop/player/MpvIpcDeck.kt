@@ -26,6 +26,7 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import java.util.Locale
 
 /**
  * Drives mpv as a child process over its json ipc socket.
@@ -40,6 +41,7 @@ class MpvIpcDeck(
     private val audioOutput: String = "auto"
 ) : PlayerEngine {
     private val json = Json { ignoreUnknownKeys = true }
+    private val ipcLock = Any()
     private var process: Process? = null
     private var channel: SocketChannel? = null
     private var windowsPipe: WindowsPipe? = null
@@ -68,7 +70,8 @@ class MpvIpcDeck(
     }
 
     override fun setVolume(volume: Float) {
-        command("set", "volume", (volume.coerceIn(0f, 1f) * 100).toInt().toString())
+        val percent = volume.coerceIn(0f, 1f) * 100f
+        command("set", "volume", String.format(Locale.ROOT, "%.3f", percent))
     }
 
     override fun seekTo(seconds: Double) {
@@ -172,12 +175,10 @@ class MpvIpcDeck(
     }
 
     private fun command(vararg parts: String) {
-        val id = nextId++
         val payload = buildJsonObject {
             put("command", kotlinx.serialization.json.JsonArray(parts.map { JsonPrimitive(it) }))
-            put("request_id", JsonPrimitive(id))
         }
-        write(payload)
+        synchronized(ipcLock) { write(payload) }
     }
 
     private fun property(name: String): String? {
@@ -186,19 +187,20 @@ class MpvIpcDeck(
             put("command", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("get_property"), JsonPrimitive(name))))
             put("request_id", JsonPrimitive(id))
         }
-        write(payload)
-        // the answer comes back as an event, so read until the matching one shows up
-        repeat(50) {
-            val line = readLine() ?: return null
-            val parsed = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
-            if (parsed != null) {
-                val replyId = parsed["request_id"]?.jsonPrimitive?.content
-                if (replyId == id.toString()) {
-                    return parsed["data"]?.jsonPrimitive?.content
+        synchronized(ipcLock) {
+            write(payload)
+            // the answer comes back as an event, so read until the matching one shows up
+            while (true) {
+                val line = readLine() ?: return null
+                val parsed = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
+                if (parsed != null) {
+                    val replyId = parsed["request_id"]?.jsonPrimitive?.content
+                    if (replyId == id.toString()) {
+                        return parsed["data"]?.jsonPrimitive?.content
+                    }
                 }
             }
         }
-        return null
     }
 
     private fun write(payload: JsonObject) {
@@ -211,6 +213,7 @@ class MpvIpcDeck(
     }
 
     private fun readLine(): String? = reader?.readLine()
+
 }
 
 private data class IpcEndpoint(val argument: String, val windows: Boolean)

@@ -41,9 +41,9 @@ fun Modifier.glassPanel(corner: androidx.compose.ui.unit.Dp = Theme.cornerLarge)
 
 /** The dimmed artwork wash behind the top of the window. */
 @Composable
-fun BoxScope.coverWash(thumbnail: String?, modifier: Modifier = Modifier) {
+fun BoxScope.coverWash(thumbnail: String?, enabled: Boolean = true, modifier: Modifier = Modifier) {
     Box(modifier = modifier.matchParentSize()) {
-        if (thumbnail != null) {
+        if (enabled && thumbnail != null) {
             CoverImageImpl(urlString = thumbnail, modifier = Modifier.matchParentSize(), alpha = 0.22f)
         }
         Box(

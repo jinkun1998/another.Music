@@ -1,6 +1,7 @@
 package dev.anothermusic.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,38 +46,34 @@ import dev.anothermusic.desktop.core.CoverImageImpl
  */
 @Composable
 fun PlayerBar(state: AppState) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(32.dp))
-            .background(Theme.glass.copy(alpha = 0.92f))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        state.currentSong?.let { song ->
-            MiniPlayerInfo(song = song, state = state)
-            if (state.isTransitioning && state.incomingSong != null) {
-                CoverImageImpl(
-                    urlString = state.incomingSong?.thumbnail,
-                    modifier = Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)),
-                    alpha = state.transitionProgress
-                )
+    Box {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(32.dp))
+                .background(Theme.glass.copy(alpha = 0.92f))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(32.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            state.currentSong?.let { song ->
+                MiniPlayerInfo(song = song, state = state)
+                Spacer(Modifier.width(14.dp))
+                TransportControls(state)
+                Spacer(Modifier.width(14.dp))
+                Box(Modifier.width(1.dp).height(26.dp).background(Theme.hairline))
+                Spacer(Modifier.width(10.dp))
             }
-            if (state.isTransitioning) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(Theme.accent)
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            TransportControls(state)
-            Spacer(Modifier.width(14.dp))
-            Box(Modifier.width(1.dp).height(26.dp).background(Theme.hairline.copy(alpha = 2f)))
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.weight(1f))
+            Tabs(state)
         }
-        Spacer(Modifier.weight(1f))
-        Tabs(state)
+        if (state.currentSong != null && state.duration > 0.0) {
+            LinearProgressIndicator(
+                progress = { (state.position / state.duration).toFloat().coerceIn(0f, 1f) },
+                color = Color.White.copy(alpha = 0.82f),
+                trackColor = Color.Transparent,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)
+            )
+        }
     }
 }
 
@@ -88,25 +86,49 @@ private fun MiniPlayerInfo(song: CoreSong, state: AppState) {
             .clickable { state.isPlayerExpanded = true }
             .padding(end = 6.dp)
     ) {
-        Cover(song, size = 38)
+        Box(
+            modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center
+        ) {
+            CoverImageImpl(
+                urlString = song.thumbnail,
+                modifier = Modifier.fillMaxSize(),
+                alpha = if (state.isTransitioning) 1f - state.transitionProgress else 1f
+            )
+            if (state.isTransitioning) {
+                CoverImageImpl(
+                    urlString = state.incomingSong?.thumbnail,
+                    modifier = Modifier.fillMaxSize(),
+                    alpha = state.transitionProgress
+                )
+            }
+        }
         Spacer(Modifier.width(10.dp))
-        Column {
+        Column(modifier = Modifier.width(150.dp)) {
             Text(
                 song.title,
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(150.dp)
             )
-            Text(
-                song.artist,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.5f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(150.dp)
-            )
+            if (state.isTransitioning && state.incomingSong != null) {
+                Text(
+                    state.incomingSong?.artist.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.5f * state.transitionProgress),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    song.artist,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.5f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -114,7 +136,7 @@ private fun MiniPlayerInfo(song: CoreSong, state: AppState) {
 @Composable
 private fun TransportControls(state: AppState) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        IconButton(onClick = { state.playNext() }) {
+        IconButton(onClick = { state.playPrevious() }) {
             Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White.copy(alpha = 0.8f))
         }
         IconButton(onClick = { state.togglePlay() }) {

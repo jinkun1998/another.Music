@@ -4,7 +4,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.contentOrNull
@@ -18,9 +17,20 @@ data class ResolvedStream(
     val userAgent: String = ""
 )
 
+data class ResolvedLink(
+    val url: String,
+    val title: String? = null,
+    val artist: String? = null,
+    val exact: Boolean = false,
+    val via: String? = null,
+    val resolver: String? = null
+)
+
 data class CoreSection(
     val id: String,
     val title: String,
+    val label: String? = null,
+    val isTrackGrid: Boolean = false,
     val items: List<CoreSong>
 )
 
@@ -50,8 +60,10 @@ class CoreResolver(private val client: CoreClient) {
             val obj = element.jsonObject
             val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
             val title = obj["title"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            val label = obj["label"]?.jsonPrimitive?.contentOrNull
+            val isTrackGrid = obj["isTrackGrid"]?.jsonPrimitive?.contentOrNull?.toBoolean() ?: false
             val items = (obj["items"] as? JsonArray)?.map { it.jsonObject.toSong() } ?: emptyList()
-            CoreSection(id = id, title = title, items = items)
+            CoreSection(id = id, title = title, label = label, isTrackGrid = isTrackGrid, items = items)
         } ?: emptyList()
     }
 
@@ -79,6 +91,50 @@ class CoreResolver(private val client: CoreClient) {
             val obj = line.jsonObject
             (obj["timeMs"]?.jsonPrimitive?.longOrNull ?: 0L) to (obj["text"]?.jsonPrimitive?.content ?: "")
         } ?: emptyList()
+    }
+
+    suspend fun translateLyrics(
+        videoId: String,
+        lines: List<Pair<Long, String>>,
+        targetLanguage: String,
+        provider: String = "Google Translate"
+    ): List<String> {
+        if (lines.isEmpty()) return emptyList()
+        val payload = buildJsonObject {
+            put("trackId", videoId)
+            put("lines", kotlinx.serialization.json.JsonArray(lines.map { (timeMs, text) ->
+                buildJsonObject {
+                    put("timeMs", timeMs)
+                    put("text", text)
+                }
+            }))
+            put("targetLanguage", targetLanguage)
+            put("provider", provider)
+        }
+        val result = client.request("translate", payload)
+        return (result as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
+    }
+
+    suspend fun radio(videoId: String): List<CoreSong> {
+        val result = client.request("radio", buildJsonObject { put("videoId", videoId) })
+        return (result as? JsonArray)?.map { it.jsonObject.toSong() } ?: emptyList()
+    }
+
+    suspend fun resolveLink(videoId: String, platform: String): ResolvedLink? {
+        val result = client.request("linkResolve", buildJsonObject {
+            put("videoId", videoId)
+            put("platform", platform)
+        })
+        val obj = result as? JsonObject ?: return null
+        val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return null
+        return ResolvedLink(
+            url = url,
+            title = obj["title"]?.jsonPrimitive?.contentOrNull,
+            artist = obj["artist"]?.jsonPrimitive?.contentOrNull,
+            exact = obj["exact"]?.jsonPrimitive?.content?.toBoolean() ?: false,
+            via = obj["via"]?.jsonPrimitive?.contentOrNull,
+            resolver = obj["resolver"]?.jsonPrimitive?.contentOrNull
+        )
     }
 
     private fun JsonObject.toSong() = CoreSong(

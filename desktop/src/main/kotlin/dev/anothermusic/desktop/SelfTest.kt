@@ -9,6 +9,7 @@ import dev.anothermusic.desktop.player.checkFade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
@@ -108,6 +109,12 @@ private suspend fun checkLocalPlayback(): Int {
     println("the player is running, position ${"%.2f".format(position)}s")
 
     var faded = false
+    val positionReader = CoroutineScope(Dispatchers.Default).launch {
+        while (true) {
+            engine.currentDeck().positionSeconds()
+            delay(50)
+        }
+    }
     engine.crossfadeTo(secondTone.absolutePath, seconds = 6.0) { faded = true }
     while (!faded && System.currentTimeMillis() < deadline + 30_000) {
         delay(200)
@@ -117,8 +124,29 @@ private suspend fun checkLocalPlayback(): Int {
         engine.close()
         return 1
     }
+    positionReader.cancel()
 
     val problems = checkFade(engine.samples())
+    engine.pause()
+    delay(700)
+    val pausedPosition = engine.currentDeck().positionSeconds() ?: 0.0
+    delay(400)
+    val stillPausedPosition = engine.currentDeck().positionSeconds() ?: 0.0
+    engine.resume()
+    delay(700)
+    val resumedPosition = engine.currentDeck().positionSeconds() ?: 0.0
+    println("pause positions: $pausedPosition -> $stillPausedPosition -> $resumedPosition")
+    if (stillPausedPosition > pausedPosition + 0.2) {
+        println("FAIL: the player kept moving during the pause fade")
+        engine.close()
+        return 1
+    }
+    if (resumedPosition <= stillPausedPosition) {
+        println("FAIL: the player did not resume after the pause fade")
+        engine.close()
+        return 1
+    }
+    println("PASS: the pause fade stopped and resumed cleanly")
     engine.close()
     if (problems.isEmpty()) {
         println("PASS: the local blend was smooth")

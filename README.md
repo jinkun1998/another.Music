@@ -1,11 +1,11 @@
 # another.Music
 
-Modern, native music player for macOS and Android with intelligent AutoMix, turntable vinyl UI, and synced lyrics.
+Modern music player for macOS, Windows, Linux, and Android with intelligent AutoMix, turntable vinyl UI, and synced lyrics.
 
 [![Website](https://img.shields.io/badge/Website-another.Music-fa2d48?style=flat&logo=googlechrome&logoColor=white)](https://jinkun1998.github.io/another.Music/)
 [![Latest Release](https://img.shields.io/github/v/release/jinkun1998/another.Music?color=2997ff)](https://github.com/jinkun1998/another.Music/releases/latest)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Android-green.svg)](#features)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-green.svg)](#features)
 
 Website: **[https://jinkun1998.github.io/another.Music/](https://jinkun1998.github.io/another.Music/)**
 
@@ -13,7 +13,7 @@ Website: **[https://jinkun1998.github.io/another.Music/](https://jinkun1998.gith
 
 ## Highlights
 
-- **Dual Native Architecture**: 100% native Swift / SwiftUI / AVFoundation on macOS; Kotlin / Jetpack Compose / Media3 on Android. No heavy web runtimes.
+- **Multi-Platform Native Architecture**: Swift / SwiftUI / AVFoundation on macOS, Kotlin / Jetpack Compose / mpv on Windows and Linux, and Kotlin / Jetpack Compose / Media3 on Android. No heavy web runtimes.
 - **Intelligent AutoMix**: Beat-aligned transitions and 3-band EQ bass swaps between tracks, plus standard crossfade and gapless playback.
 - **Interactive Turntable Vinyl**: Realistic spinning record with direct tonearm needle scrubbing and haptic feedback.
 - **Foldable & Tablet Optimized**: Responsive dual-pane layouts tailored for inner/outer foldable displays and tablets.
@@ -30,6 +30,8 @@ Visit the [Website](https://jinkun1998.github.io/another.Music/) or download fro
 - **macOS**: `anotherMusic-macOS.dmg` or portable `.app` (macOS 14 Sonoma or later)
   *(If Gatekeeper blocks first launch: `xattr -cr /Applications/anotherMusic.app`)*
 - **Android**: `anotherMusic-android.apk` (Android 8.0 Oreo or later, optimized for foldables)
+- **Windows**: ARM64 and x86_64 MSI installers built from the shared desktop core
+- **Linux**: ARM64 and x86_64 packages built from the same shared desktop core
 
 ---
 
@@ -53,6 +55,14 @@ Visit the [Website](https://jinkun1998.github.io/another.Music/) or download fro
 
 # Assemble release APK
 ./gradlew assembleRelease
+```
+
+### Windows and Linux (JDK 17+)
+
+```bash
+swift build -c release --package-path core-service
+cd desktop
+gradle packageDistributionForCurrentOS
 ```
 
 ---

@@ -1,5 +1,7 @@
 # another.Music desktop (Linux + Windows)
 
+Built on top of Mochy Music by realidkroo: https://github.com/realidkroo/mochy-music
+
 The desktop app shares its music logic with the macOS and Android apps while keeping a
 platform-native visual style. Its self test proves the same player path used by the app:
 resolve two real tracks, play them through mpv, crossfade between them, and check that the
@@ -82,15 +84,33 @@ Point the app at a different binary with `ANOTHERMUSIC_CORE=/path/to/anotherMusi
 
 - Home, Search, Library, Account and Settings, all through the shared core
 - Plays through libmpv, fades with the same AutoMix curve the macOS app uses, and the
-  transition mode and blend length live in the shared settings file
-- The big player is laid out like the macOS one: the turning deck on the left with the
-  title, the transition toggle and the heart, the scrubber, the transport and the volume,
-  and the lyrics on the right
+  transition mode, blend length and volume live in the shared settings file
+- The mpv IPC reader keeps queued command replies separate from position reads, so the
+  progress ticker cannot block volume fades or the incoming track
+- Pausing fades to silence over the shared half-second pause curve, and resume restores the
+  saved volume without resetting it on later tracks
+- The Home screen keeps the macOS structure: greeting, hero picks, quick-pick columns and
+  track rows
+- The big player keeps the macOS layout: turning deck, title, transition toggle, heart,
+  scrubber, transport, shuffle, repeat, queue drawer, sleep timer, stream details, sharing,
+  volume and lyrics
+- Sharing resolves real Spotify, Apple Music, SoundCloud, Tidal and Deezer links through the
+  shared resolver instead of copying only the YouTube URL
+- The bottom bar keeps the macOS layout: current song, transport, progress and four tabs
+- The Library uses Liked and History filters, while Account keeps profile stats, top artists
+  and recently played cards
+- Autoplay can extend the queue with dynamic radio picks, and the queue drawer exposes the
+  same control
+- Player style, rotating disc, backdrop glow, lyrics translation language and recent searches
+  are shared with the macOS settings file without overwriting macOS-only options
 - The library and the settings use the same files the macOS app writes
 
 ## What is still open
 
-- The screens are plain next to the macOS ones: the layout matches, the styling does not.
+- Platform-native controls and rendering differ slightly from SwiftUI, but feature set and
+  screen structure stay aligned with the macOS app.
+- Romanization stays inside the macOS app because it uses the macOS Latin transliteration
+  service; translated lyrics use the shared core on every desktop platform.
 - Linux x86_64 runs on GitHub runners and Linux arm64 runs on a real Ubuntu VM. Windows x86_64
   runs on GitHub runners, while Windows arm64 was built and tested on a real Windows ARM64 VM.
-- No tray, no media keys, no updater, no signing, and no native installers for every target.
+- No tray, no media keys, no updater, and no signing.

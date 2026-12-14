@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -49,11 +50,11 @@ fun main(args: Array<String>) {
 private fun runDesktop() = application {
     Window(
         onCloseRequest = ::exitApplication,
-        title = "another.Music desktop — phase 0",
+        title = "another.Music",
         state = rememberWindowState(width = 1040.dp, height = 720.dp)
     ) {
         MaterialTheme {
-            Surface(modifier = Modifier.fillMaxWidth()) {
+            Surface(modifier = Modifier.fillMaxSize()) {
                 DesktopApp()
             }
         }

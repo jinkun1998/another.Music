@@ -1,6 +1,7 @@
 package dev.anothermusic.desktop.player
 
 import com.sun.jna.Pointer
+import java.util.Locale
 
 /** One libmpv instance: a single deck in the crossfade. */
 class MpvDeck(userAgent: String) : PlayerEngine {
@@ -39,8 +40,8 @@ class MpvDeck(userAgent: String) : PlayerEngine {
     }
 
     override fun setVolume(volume: Float) {
-        val percent = (volume.coerceIn(0f, 1f) * 100f).toInt()
-        Mpv.lib.mpv_set_property_string(handle, "volume", percent.toString())
+        val percent = volume.coerceIn(0f, 1f) * 100f
+        Mpv.lib.mpv_set_property_string(handle, "volume", String.format(Locale.ROOT, "%.3f", percent))
     }
 
     override fun seekTo(seconds: Double) {

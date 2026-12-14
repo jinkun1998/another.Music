@@ -12,12 +12,18 @@ import dev.anothermusic.desktop.core.CoreResolver
 import dev.anothermusic.desktop.core.CoreSection
 import dev.anothermusic.desktop.core.CoreSong
 import dev.anothermusic.desktop.core.ResolvedStream
+import dev.anothermusic.desktop.core.ResolvedLink
 import dev.anothermusic.desktop.core.coreBinaryPath
 import dev.anothermusic.desktop.core.libraryFile
 import dev.anothermusic.desktop.core.settingsFile
 import dev.anothermusic.desktop.player.CrossfadeEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /** Everything the desktop app shows, in one place. */
 class AppState(val scope: CoroutineScope) {
@@ -43,11 +49,35 @@ class AppState(val scope: CoroutineScope) {
     var transitionMode by mutableStateOf("Auto Mix")
     var volume by mutableStateOf(0.8f)
     var lyrics by mutableStateOf<List<Pair<Long, String>>>(emptyList())
+    var translatedLyrics by mutableStateOf<List<String>>(emptyList())
+    var isTranslatingLyrics by mutableStateOf(false)
+    var playerStyle by mutableStateOf("Vinyl")
+    var discRotatingAnimation by mutableStateOf(true)
+    var backgroundGlow by mutableStateOf(true)
+    var lyricsFontSize by mutableStateOf("Regular")
+    var lyricsDisplayMode by mutableStateOf("Original")
+    var lyricsTargetLanguage by mutableStateOf("en")
+    var lyricsTranslationProvider by mutableStateOf("Google Translate")
+    var recentSearches by mutableStateOf<List<String>>(emptyList())
+    var isAutoplay by mutableStateOf(true)
+    var dynamicUpNextEnabled by mutableStateOf(true)
     var isTransitioning by mutableStateOf(false)
     var transitionProgress by mutableStateOf(0f)
     var incomingSong: CoreSong? = null
-    private var nextSong: CoreSong? = null
-    private var nextStream: ResolvedStream? = null
+    var currentStreamUrl by mutableStateOf("")
+    var shareLinks by mutableStateOf<Map<String, ResolvedLink>>(emptyMap())
+    var isResolvingShareLinks by mutableStateOf(false)
+    var isShuffle by mutableStateOf(false)
+    var repeatMode by mutableStateOf("Off")
+    var sleepTimerOption by mutableStateOf("Off")
+    var sleepTimerRemainingSeconds by mutableStateOf(0)
+    private var queueIndex by mutableStateOf(-1)
+    private var originalQueue by mutableStateOf<List<CoreSong>>(emptyList())
+    private var sleepTimerJob: Job? = null
+    private var positionJob: Job? = null
+    private var searchJob: Job? = null
+    private val radioRequestedIds = mutableSetOf<String>()
+    private var trackEndHandled = false
 
     val engine = CrossfadeEngine(scope, resolver.userAgent)
 
@@ -60,6 +90,16 @@ class AppState(val scope: CoroutineScope) {
                 blendSeconds = settings.crossfadeDuration
                 volume = settings.volume
                 engine.transitionMode = settings.transitionMode
+                playerStyle = settings.defaultPlayerStyle
+                discRotatingAnimation = settings.discRotatingAnimation
+                backgroundGlow = settings.backgroundGlow
+                lyricsFontSize = settings.lyricsFontSize
+                lyricsDisplayMode = settings.lyricsDisplayMode
+                lyricsTargetLanguage = settings.lyricsTargetLanguage
+                lyricsTranslationProvider = settings.lyricsTranslationProvider
+                recentSearches = settings.recentSearches
+                isAutoplay = settings.isAutoplay
+                dynamicUpNextEnabled = settings.dynamicUpNextEnabled
             }
             loadHome()
         }
@@ -97,6 +137,98 @@ class AppState(val scope: CoroutineScope) {
         }
     }
 
+    fun savePlayerStyle(style: String) {
+        playerStyle = style
+        scope.launch {
+            settingsStore.writeDisplaySettings(
+                settingsFile().path,
+                playerStyle,
+                discRotatingAnimation,
+                backgroundGlow
+            )
+        }
+    }
+
+    fun saveDiscRotatingAnimation(enabled: Boolean) {
+        discRotatingAnimation = enabled
+        scope.launch {
+            settingsStore.writeDisplaySettings(
+                settingsFile().path,
+                playerStyle,
+                discRotatingAnimation,
+                backgroundGlow
+            )
+        }
+    }
+
+    fun saveBackgroundGlow(enabled: Boolean) {
+        backgroundGlow = enabled
+        scope.launch {
+            settingsStore.writeDisplaySettings(
+                settingsFile().path,
+                playerStyle,
+                discRotatingAnimation,
+                backgroundGlow
+            )
+        }
+    }
+
+    fun saveLyricsDisplayMode(mode: String) {
+        lyricsDisplayMode = mode
+        scope.launch {
+            settingsStore.writeLyricsSettings(settingsFile().path, mode, lyricsTargetLanguage)
+        }
+        currentSong?.let(::loadLyrics)
+    }
+
+    fun saveLyricsTargetLanguage(language: String) {
+        lyricsTargetLanguage = language
+        scope.launch {
+            settingsStore.writeLyricsSettings(settingsFile().path, lyricsDisplayMode, language)
+        }
+        currentSong?.let(::loadLyrics)
+    }
+
+    fun saveAutoplay(enabled: Boolean) {
+        isAutoplay = enabled
+        scope.launch {
+            settingsStore.writePlaybackSettings(
+                settingsFile().path,
+                isAutoplay,
+                dynamicUpNextEnabled
+            )
+        }
+    }
+
+    fun saveDynamicUpNext(enabled: Boolean) {
+        dynamicUpNextEnabled = enabled
+        scope.launch {
+            settingsStore.writePlaybackSettings(
+                settingsFile().path,
+                isAutoplay,
+                dynamicUpNextEnabled
+            )
+        }
+    }
+
+    fun loadShareLinks(song: CoreSong) {
+        if (isResolvingShareLinks) return
+        isResolvingShareLinks = true
+        shareLinks = emptyMap()
+        scope.launch {
+            val platforms = listOf("spotify", "appleMusic", "soundcloud", "tidal", "deezer")
+            val links = coroutineScope {
+                platforms.map { platform ->
+                    async {
+                        platform to runCatching { resolver.resolveLink(song.id, platform) }.getOrNull()
+                    }
+                }.awaitAll().mapNotNull { (platform, link) -> link?.let { platform to it } }.toMap()
+            }
+            shareLinks = links
+            isResolvingShareLinks = false
+        }
+    }
+
     fun loadHome() {
         scope.launch {
             status = "Loading your home…"
@@ -108,19 +240,38 @@ class AppState(val scope: CoroutineScope) {
 
     fun search(query: String) {
         searchQuery = query
+        searchJob?.cancel()
         if (query.isBlank()) {
             searchResults = emptyList()
             return
         }
-        scope.launch {
+        searchJob = scope.launch {
+            delay(300)
             status = "Searching…"
             searchResults = resolver.search(query)
             status = ""
+            recentSearches = (listOf(query) + recentSearches.filterNot { it.equals(query, ignoreCase = true) }).take(10)
+            scope.launch {
+                settingsStore.writeRecentSearches(settingsFile().path, recentSearches)
+            }
         }
     }
 
     fun play(song: CoreSong, queue: List<CoreSong> = listOf(song)) {
-        this.queue = queue
+        val requested = queue.ifEmpty { listOf(song) }
+        originalQueue = requested
+        this.queue = if (isShuffle) {
+            listOf(song) + requested.filter { it.id != song.id }.shuffled()
+        } else {
+            requested
+        }
+        queueIndex = this.queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        startCurrentQueueSong()
+    }
+
+    private fun startCurrentQueueSong() {
+        if (queueIndex !in queue.indices) return
+        val song = queue[queueIndex]
         scope.launch {
             status = "Playing ${song.title}…"
             val stream = resolver.resolve(song.id)
@@ -128,19 +279,51 @@ class AppState(val scope: CoroutineScope) {
                 status = "Could not play ${song.title}"
                 return@launch
             }
-            currentSong = song
-            engine.play(stream.url, stream.userAgent)
-            isPlaying = true
-            duration = stream.durationMillis / 1000.0
             status = ""
-            tickPosition()
+            recordPlay(song)
+            if (currentSong != null && isPlaying && transitionMode != "Off") {
+                incomingSong = song
+                engine.crossfadeTo(
+                    url = stream.url,
+                    seconds = blendSeconds,
+                    automix = transitionMode == "Auto Mix",
+                    streamUserAgent = stream.userAgent
+                ) {
+                    currentSong = song
+                    incomingSong = null
+                    currentStreamUrl = stream.url
+                    duration = stream.durationMillis / 1000.0
+                    isPlaying = true
+                    trackEndHandled = false
+                }
+            } else {
+                currentSong = song
+                currentStreamUrl = stream.url
+                engine.play(stream.url, stream.userAgent)
+                isPlaying = true
+                duration = stream.durationMillis / 1000.0
+                trackEndHandled = false
+                tickPosition()
+            }
+            extendQueueWithRadio(song)
         }
     }
 
     /** Moves to the song before the current one. */
     fun playPrevious() {
-        val previous = queue.lastOrNull { it.id != currentSong?.id }
-        if (previous != null) play(previous, queue)
+        if (position > 3.0) {
+            seekToFraction(0.0)
+            return
+        }
+        if (queueIndex > 0) {
+            queueIndex -= 1
+            startCurrentQueueSong()
+        } else if (repeatMode == "All" && queue.isNotEmpty()) {
+            queueIndex = queue.lastIndex
+            startCurrentQueueSong()
+        } else {
+            seekToFraction(0.0)
+        }
     }
 
     /** Moves the playhead to a fraction of the song. */
@@ -160,17 +343,143 @@ class AppState(val scope: CoroutineScope) {
     }
 
     fun playNext() {
-        val next = queue.firstOrNull { it.id != currentSong?.id }
-        if (next != null) play(next, queue)
+        if (repeatMode == "One" && currentSong != null) {
+            seekToFraction(0.0)
+            return
+        }
+        if (queueIndex + 1 in queue.indices) {
+            queueIndex += 1
+            startCurrentQueueSong()
+        } else if (repeatMode == "All" && queue.isNotEmpty()) {
+            queueIndex = 0
+            startCurrentQueueSong()
+        } else if (isAutoplay && currentSong != null) {
+            playRadioNext()
+        } else {
+            togglePlayPause(false)
+            seekToFraction(0.0)
+        }
+    }
+
+    private fun extendQueueWithRadio(seed: CoreSong) {
+        if (!isAutoplay || !dynamicUpNextEnabled) return
+        if (queue.size > 6 && queueIndex < queue.lastIndex - 1) return
+        if (!radioRequestedIds.add(seed.id)) return
+        scope.launch {
+            val additions = resolver.radio(seed.id).filter { candidate ->
+                candidate.id.isNotBlank() && queue.none { it.id == candidate.id }
+            }.take(20)
+            if (additions.isEmpty()) {
+                radioRequestedIds.remove(seed.id)
+            } else {
+                queue = queue + additions
+            }
+        }
+    }
+
+    private fun playRadioNext() {
+        val seed = currentSong ?: return
+        scope.launch {
+            val additions = resolver.radio(seed.id).filter { candidate ->
+                candidate.id.isNotBlank() && queue.none { it.id == candidate.id }
+            }.take(20)
+            if (additions.isEmpty()) {
+                togglePlayPause(false)
+                seekToFraction(0.0)
+                return@launch
+            }
+            queue = queue + additions
+            queueIndex += 1
+            startCurrentQueueSong()
+        }
     }
 
     fun togglePlay() {
+        togglePlayPause(null)
+    }
+
+    private fun togglePlayPause(playing: Boolean?) {
         if (currentSong == null) {
             if (searchResults.isNotEmpty()) play(searchResults.first(), searchResults)
             return
         }
-        isPlaying = !isPlaying
-        if (isPlaying) engine.currentDeck().resume() else engine.currentDeck().pause()
+        isPlaying = playing ?: !isPlaying
+        if (isPlaying) engine.resume() else engine.pause()
+    }
+
+    fun toggleShuffle() {
+        isShuffle = !isShuffle
+        val current = currentSong
+        if (current == null) return
+        if (isShuffle) {
+            if (originalQueue.isEmpty()) originalQueue = queue
+            queue = listOf(current) + queue.filter { it.id != current.id }.shuffled()
+        } else if (originalQueue.isNotEmpty()) {
+            queue = originalQueue
+        }
+        queueIndex = queue.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+    }
+
+    fun cycleRepeatMode() {
+        repeatMode = when (repeatMode) {
+            "Off" -> "All"
+            "All" -> "One"
+            else -> "Off"
+        }
+    }
+
+    fun cycleSleepTimer() {
+        val options = listOf("Off", "15 min", "30 min", "45 min", "60 min", "End of track")
+        val index = options.indexOf(sleepTimerOption).coerceAtLeast(0)
+        setSleepTimer(options[(index + 1) % options.size])
+    }
+
+    private fun setSleepTimer(option: String) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerOption = option
+        sleepTimerRemainingSeconds = 0
+        val minutes = option.substringBefore(" ").toIntOrNull()
+        if (minutes == null) return
+        sleepTimerRemainingSeconds = minutes * 60
+        sleepTimerJob = scope.launch {
+            while (sleepTimerRemainingSeconds > 0) {
+                delay(1_000)
+                sleepTimerRemainingSeconds -= 1
+            }
+            if (sleepTimerOption != "Off") {
+                togglePlayPause(false)
+                sleepTimerOption = "Off"
+            }
+        }
+    }
+
+    fun playAt(index: Int) {
+        if (index !in queue.indices) return
+        queueIndex = index
+        startCurrentQueueSong()
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index !in queue.indices) return
+        val removingCurrent = index == queueIndex
+        val removed = queue[index]
+        queue = queue.filterIndexed { itemIndex, _ -> itemIndex != index }
+        originalQueue = originalQueue.filter { it.id != removed.id }
+        if (queue.isEmpty()) {
+            queueIndex = -1
+            currentSong = null
+            isPlaying = false
+            isTransitioning = false
+            engine.stop()
+            return
+        }
+        if (removingCurrent) {
+            queueIndex = index.coerceAtMost(queue.lastIndex)
+            startCurrentQueueSong()
+        } else if (index < queueIndex) {
+            queueIndex -= 1
+        }
     }
 
     fun toggleLike(song: CoreSong) {
@@ -188,6 +497,15 @@ class AppState(val scope: CoroutineScope) {
     }
 
     fun isLiked(song: CoreSong): Boolean = library?.liked?.any { it.id == song.id } == true
+
+    private fun recordPlay(song: CoreSong) {
+        val current = library ?: CoreLibrary(emptyList(), emptyList(), null)
+        val updated = current.copy(history = (listOf(song) + current.history).distinctBy { it.id }.take(500))
+        library = updated
+        scope.launch {
+            libraryStore.write(libraryFile().path, updated)
+        }
+    }
 
     fun changeVolume(value: Float) {
         volume = value.coerceIn(0f, 1f)
@@ -209,18 +527,43 @@ class AppState(val scope: CoroutineScope) {
     fun loadLyrics(song: CoreSong) {
         scope.launch {
             val lines = core.lyrics(song.id, song.title, song.artist, song.durationSeconds ?: 0)
-            if (currentSong?.id == song.id) lyrics = lines
+            if (currentSong?.id != song.id) return@launch
+            lyrics = lines
+            translatedLyrics = emptyList()
+            if (lyricsDisplayMode == "Translate" || lyricsDisplayMode == "Both") {
+                isTranslatingLyrics = true
+                val translated = resolver.translateLyrics(
+                    videoId = song.id,
+                    lines = lines,
+                    targetLanguage = lyricsTargetLanguage,
+                    provider = "Google Translate"
+                )
+                if (currentSong?.id == song.id) translatedLyrics = translated
+                isTranslatingLyrics = false
+            }
         }
     }
 
     private fun tickPosition() {
-        scope.launch {
+        positionJob?.cancel()
+        positionJob = scope.launch {
             while (true) {
                 position = engine.currentDeck().positionSeconds() ?: 0.0
-                if (duration <= 0.0) duration = engine.currentDeck().durationSeconds() ?: 0.0
+                engine.currentDeck().durationSeconds()?.let { deckDuration ->
+                    if (deckDuration > 0.0) duration = deckDuration
+                }
                 isTransitioning = engine.isFading
                 transitionProgress = engine.fadeProgress
-                kotlinx.coroutines.delay(100)
+                if (isPlaying && !trackEndHandled && !engine.isFading && duration > 0.0 && position >= duration) {
+                    trackEndHandled = true
+                    if (sleepTimerOption == "End of track") {
+                        togglePlayPause(false)
+                        sleepTimerOption = "Off"
+                    } else {
+                        playNext()
+                    }
+                }
+                delay(100)
             }
         }
     }

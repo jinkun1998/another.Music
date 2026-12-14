@@ -16,6 +16,14 @@ let package = Package(
                 .product(name: "anotherMusicCore", package: "core")
             ],
             path: "Sources/anotherMusicCoreService"
+        ),
+        .testTarget(
+            name: "anotherMusicCoreServiceTests",
+            dependencies: [
+                "anotherMusicCoreService",
+                .product(name: "anotherMusicCore", package: "core")
+            ],
+            path: "Tests/anotherMusicCoreServiceTests"
         )
     ]
 )

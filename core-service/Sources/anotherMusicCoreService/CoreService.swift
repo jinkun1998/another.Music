@@ -200,14 +200,14 @@ struct CoreService {
 
         case "settingsWrite":
             let payload = try decode(SettingsWritePayload.self, params)
-            let settings = try decode(SyncedSettings.self, payload.settings)
             let url = URL(fileURLWithPath: payload.path)
             do {
                 try FileManager.default.createDirectory(
                     at: url.deletingLastPathComponent(),
                     withIntermediateDirectories: true
                 )
-                let data = try JSONEncoder().encode(settings)
+                let existing = try? Data(contentsOf: url)
+                let data = try mergedSettingsData(existing: existing, updates: payload.settings)
                 try data.write(to: url, options: .atomic)
                 return .bool(true)
             } catch {
@@ -237,11 +237,6 @@ struct CoreService {
         }
     }
 
-    private func settingsJSON(_ settings: SyncedSettings) throws -> JSONValue {
-        let data = try JSONEncoder().encode(settings)
-        return try JSONDecoder().decode(JSONValue.self, from: data)
-    }
-
     private func libraryJSON(_ snapshot: LibrarySnapshot) throws -> JSONValue {
         let data = try JSONEncoder().encode(snapshot)
         return try JSONDecoder().decode(JSONValue.self, from: data)
@@ -261,6 +256,26 @@ struct CoreService {
         line.append(0x0A)
         FileHandle.standardOutput.write(line)
     }
+}
+
+func mergedSettingsData(existing: Data?, updates: JSONValue) throws -> Data {
+    let current = existing.flatMap { try? JSONDecoder().decode(SyncedSettings.self, from: $0) } ?? SyncedSettings()
+    guard case .object(let currentFields) = try settingsJSON(current),
+          case .object(let updateFields) = updates else {
+        throw ServiceError.missingParams
+    }
+    var fields = currentFields
+    for (key, value) in updateFields {
+        fields[key] = value
+    }
+    let merged = try JSONEncoder().encode(JSONValue.object(fields))
+    let settings = try JSONDecoder().decode(SyncedSettings.self, from: merged)
+    return try JSONEncoder().encode(settings)
+}
+
+func settingsJSON(_ settings: SyncedSettings) throws -> JSONValue {
+    let data = try JSONEncoder().encode(settings)
+    return try JSONDecoder().decode(JSONValue.self, from: data)
 }
 
 enum ServiceError: LocalizedError {

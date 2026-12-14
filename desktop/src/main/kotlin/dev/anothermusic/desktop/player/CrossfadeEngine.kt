@@ -3,6 +3,7 @@ package dev.anothermusic.desktop.player
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -23,6 +24,7 @@ class CrossfadeEngine(
 
     private var outgoing: PlayerEngine = newDeck(userAgent)
     private var incoming: PlayerEngine = newDeck(userAgent)
+    private var outputVolume = 1f
 
     private fun newDeck(userAgent: String): PlayerEngine {
         // the windows build of mpv has no library, so there the program is driven over its ipc
@@ -34,6 +36,7 @@ class CrossfadeEngine(
         }
     }
     private var fadeJob: Job? = null
+    private var pauseJob: Job? = null
     private val samples = mutableListOf<FadeSample>()
 
     val isFading: Boolean get() = fadeJob?.isActive == true
@@ -41,6 +44,7 @@ class CrossfadeEngine(
     /** How far the blend has got, 0 at the start and 1 when the new song has taken over. */
     val fadeProgress: Float
         get() {
+            if (!isFading) return 0f
             val last = samples.lastOrNull() ?: return 0f
             return last.incoming.coerceIn(0f, 1f)
         }
@@ -52,6 +56,7 @@ class CrossfadeEngine(
         samples.clear()
         outgoing.close()
         outgoing = newDeck(streamUserAgent)
+        outgoing.setVolume(outputVolume)
         outgoing.play(url, streamUserAgent)
     }
 
@@ -59,13 +64,19 @@ class CrossfadeEngine(
      * Starts the next track on the spare deck and fades it in over [seconds]. Returns when the
      * fade finished and the decks swapped.
      */
-    fun crossfadeTo(url: String, seconds: Double, automix: Boolean = transitionMode == "Auto Mix", onDone: () -> Unit = {}) {
+    fun crossfadeTo(
+        url: String,
+        seconds: Double,
+        automix: Boolean = transitionMode == "Auto Mix",
+        streamUserAgent: String = userAgent,
+        onDone: () -> Unit = {}
+    ) {
         fadeJob?.cancel()
         samples.clear()
         val from = outgoing
         val to = incoming
         to.setVolume(0f)
-        to.play(url, userAgent)
+        to.play(url, streamUserAgent)
 
         fadeJob = scope.launch {
             // The incoming deck is a cold stream: let it roll before opening the curve.
@@ -85,12 +96,12 @@ class CrossfadeEngine(
                     val (outCurve, inCurve) = TransitionSpec.automixGains(progress)
                     val totalPower = outCurve * outCurve + inCurve * inCurve
                     val headroom = if (totalPower > 1.0) 1.0 / kotlin.math.sqrt(totalPower) else 1.0
-                    outVolume = (outCurve * headroom).toFloat()
-                    inVolume = (inCurve * headroom).toFloat()
+                    outVolume = (outCurve * headroom * outputVolume).toFloat()
+                    inVolume = (inCurve * headroom * outputVolume).toFloat()
                 } else {
                     val (outCurve, inCurve) = TransitionSpec.crossfadeGains(progress)
-                    outVolume = outCurve.toFloat()
-                    inVolume = inCurve.toFloat()
+                    outVolume = (outCurve * outputVolume).toFloat()
+                    inVolume = (inCurve * outputVolume).toFloat()
                 }
                 from.setVolume(outVolume)
                 to.setVolume(inVolume)
@@ -99,10 +110,12 @@ class CrossfadeEngine(
                 delay(tickMillis)
             }
 
+            ensureActive()
             from.stop()
             from.close()
             outgoing = to
             incoming = from
+            outgoing.setVolume(outputVolume)
             onDone()
         }
     }
@@ -111,12 +124,47 @@ class CrossfadeEngine(
 
     /** Sets the volume of the deck that is playing. */
     fun setVolume(volume: Float) {
-        outgoing.setVolume(volume)
-        if (isFading) incoming.setVolume(volume)
+        outputVolume = volume.coerceIn(0f, 1f)
+        if (!isFading && pauseJob?.isActive != true) outgoing.setVolume(outputVolume)
     }
 
+    fun pause(seconds: Double = TransitionSpec.PAUSE_FADE_SECONDS) {
+        pauseJob?.cancel()
+        fadeJob?.cancel()
+        samples.clear()
+        incoming.pause()
+        val deck = outgoing
+        pauseJob = scope.launch {
+            val started = System.currentTimeMillis()
+            val total = (seconds * 1000).toLong().coerceAtLeast(1)
+            while (isActive) {
+                val progress = ((System.currentTimeMillis() - started).toDouble() / total).coerceIn(0.0, 1.0)
+                deck.setVolume((outputVolume * TransitionSpec.pauseFadeGain(progress)).toFloat())
+                if (progress >= 1.0) break
+                delay(tickMillis)
+            }
+            ensureActive()
+            deck.pause()
+            deck.setVolume(outputVolume)
+        }
+    }
+
+    fun resume() {
+        pauseJob?.cancel()
+        outgoing.setVolume(outputVolume)
+        outgoing.resume()
+    }
+
+    fun stop() {
+        pauseJob?.cancel()
+        fadeJob?.cancel()
+        samples.clear()
+        outgoing.stop()
+        incoming.stop()
+    }
 
     fun close() {
+        pauseJob?.cancel()
         fadeJob?.cancel()
         outgoing.close()
         incoming.close()
