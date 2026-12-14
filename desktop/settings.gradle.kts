@@ -11,9 +11,11 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        // the androidx artifacts live on google's maven, which does not rate limit the
+        // shared runner addresses
+        google()
         maven { setUrl("https://maven.aliyun.com/repository/public") }
         mavenCentral()
-        google()
     }
 }
 

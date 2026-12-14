@@ -191,7 +191,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
         with:
-          cache-read-only: true
           cache-cleanup: on-success
 
       # linux needs libmpv, the audio engine the player talks to
