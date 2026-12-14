@@ -121,19 +121,19 @@ jobs:
               Write-Host "  $($_.Name)"
             }
             Write-Host "the visual c++ runtime in the system: $(Test-Path "$env:WINDIR\System32\vcruntime140.dll")"
-            # swift.exe needs the visual c++ runtime, which the runner keeps with visual studio
-            $redist = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Filter "vcruntime140.dll" `
-              -Recurse -ErrorAction SilentlyContinue |
-              Where-Object { $_.DirectoryName -like "*Microsoft.VC143.CRT*" } |
+            # the installer leaves the swift runtime libraries in the library folder, and the
+            # driver cannot start without them next to itself
+            $toolchain = Split-Path (Split-Path $swift.Directory.FullName -Parent) -Parent
+            $runtime = Get-ChildItem $toolchain -Filter "swiftCore.dll" -Recurse -ErrorAction SilentlyContinue |
               Select-Object -First 1
-            if ($redist) {
-              Write-Host "copying the runtime from $($redist.Directory.FullName)"
-              Copy-Item "$($redist.Directory.FullName)\*.dll" $swift.Directory.FullName -Force
-              $version = & $swift.FullName --version 2>&1
-              Write-Host "after the runtime copy: $version (exit $LASTEXITCODE)"
+            if ($runtime) {
+              Write-Host "the swift runtime is in $($runtime.Directory.FullName)"
+              Copy-Item "$($runtime.Directory.FullName)\*.dll" $swift.Directory.FullName -Force
             } else {
-              Write-Host "no visual c++ runtime found"
+              Write-Host "no swift runtime found under $toolchain"
             }
+            $version = & $swift.FullName --version 2>&1
+            Write-Host "after the runtime copy: $version (exit $LASTEXITCODE)"
           }
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::warning::the Swift toolchain does not run on this runner, the core is not built for Windows here"
