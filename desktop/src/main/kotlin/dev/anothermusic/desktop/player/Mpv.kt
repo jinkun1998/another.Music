@@ -3,6 +3,7 @@ package dev.anothermusic.desktop.player
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import java.io.File
 
 /** The slice of libmpv's C API the player needs. */
 internal interface MpvLibrary : Library {
@@ -47,6 +48,26 @@ internal object Mpv {
      * is what a build machine has.
      */
     val audioOutput: String = System.getenv("ANOTHERMUSIC_AUDIO_OUTPUT") ?: "auto"
+
+    /** True when the shared library is there, so the player can link to it. */
+    val hasLibrary: Boolean
+        get() = System.getenv("ANOTHERMUSIC_PLAYER") != "ipc" && runCatching { load() }.isSuccess
+
+    /** The mpv program, for the platforms that only ship that. */
+    val programPath: String?
+        get() {
+            val osName = System.getProperty("os.name").orEmpty()
+            val candidates = when {
+                osName.contains("Mac") -> listOf("/opt/homebrew/bin/mpv", "/usr/local/bin/mpv")
+                osName.contains("Windows") -> listOf("mpv.exe", "mpv")
+                else -> listOf("/usr/bin/mpv", "/usr/local/bin/mpv", "mpv")
+            }
+            return candidates.firstOrNull { path ->
+                if (path.contains("/") || path.contains("\\")) File(path).exists()
+                else System.getenv("PATH").orEmpty().split(File.pathSeparator)
+                    .any { File(it, path).exists() }
+            }
+        }
 
     private fun load(): MpvLibrary {
         val osName = System.getProperty("os.name").orEmpty()

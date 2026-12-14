@@ -18,6 +18,9 @@ interface PlayerEngine {
     /** Moves the playhead to a position in seconds. */
     fun seekTo(seconds: Double)
 
+    /** True once the deck is actually rolling, so the blend can wait for it. */
+    fun isPlaying(): Boolean
+
     fun positionSeconds(): Double?
     fun durationSeconds(): Double?
 

@@ -52,7 +52,7 @@ class MpvDeck(userAgent: String) : PlayerEngine {
     override fun durationSeconds(): Double? = property("duration")?.toDoubleOrNull()
 
     /** True once the stream actually has audio coming out, not just a loaded file. */
-    fun isPlaying(): Boolean {
+    override fun isPlaying(): Boolean {
         if (property("pause") == "yes") return false
         val position = positionSeconds() ?: return false
         return position > 0.0

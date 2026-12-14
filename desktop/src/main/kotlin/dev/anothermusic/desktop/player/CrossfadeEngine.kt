@@ -21,8 +21,18 @@ class CrossfadeEngine(
     /** "Auto Mix", "Cross Fade" or "Off", the same names the macOS app uses. */
     var transitionMode: String = "Auto Mix"
 
-    private var outgoing = MpvDeck(userAgent)
-    private var incoming = MpvDeck(userAgent)
+    private var outgoing: PlayerEngine = newDeck(userAgent)
+    private var incoming: PlayerEngine = newDeck(userAgent)
+
+    private fun newDeck(userAgent: String): PlayerEngine {
+        // the windows build of mpv has no library, so there the program is driven over its ipc
+        val program = Mpv.programPath
+        return if (Mpv.hasLibrary || program == null) {
+            MpvDeck(userAgent)
+        } else {
+            MpvIpcDeck(program, userAgent, Mpv.audioOutput)
+        }
+    }
     private var fadeJob: Job? = null
     private val samples = mutableListOf<FadeSample>()
 
@@ -35,7 +45,7 @@ class CrossfadeEngine(
             return last.incoming.coerceIn(0f, 1f)
         }
 
-    fun currentDeck(): MpvDeck = outgoing
+    fun currentDeck(): PlayerEngine = outgoing
 
     fun play(url: String, streamUserAgent: String = userAgent) {
         fadeJob?.cancel()
