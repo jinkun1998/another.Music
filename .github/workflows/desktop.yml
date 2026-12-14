@@ -78,6 +78,18 @@ jobs:
         id: swift
         shell: pwsh
         run: |
+          # the runner image may already carry a working toolchain
+          $ready = Get-ChildItem "C:\hostedtoolcache\windows\Swift" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($ready) {
+            Write-Host "the image already has swift at $($ready.FullName)"
+            & $ready.FullName --version
+            Add-Content $env:GITHUB_PATH $ready.Directory.FullName
+            "ok=true" >> $env:GITHUB_OUTPUT
+            "path=$($ready.FullName)" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          Write-Host "the image has no swift, installing one"
           $url = "https://download.swift.org/swift-6.2-release/windows10/swift-6.2-RELEASE/swift-6.2-RELEASE-windows10.exe"
           Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\swift-installer.exe"
           $installer = Start-Process -FilePath "$env:RUNNER_TEMP\swift-installer.exe" `
