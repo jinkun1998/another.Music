@@ -175,20 +175,18 @@ jobs:
           }
           exit 0
 
-      # the windows installer leaves a toolchain without its standard library, so the core
-      # is not built there yet and the job reports what it can prove
+      # the windows installer leaves a toolchain without its standard library, so the core is
+      # not built there yet and the job proves the rest instead
       - name: Build and test the shared core
-        if: runner.os == 'Linux' || steps.swift.outputs.ok == 'true'
-        continue-on-error: ${{ runner.os == 'Windows' }}
+        if: runner.os != 'Windows'
         run: swift test --package-path core
 
       - name: Build the core service
-        if: runner.os == 'Linux' || steps.swift.outputs.ok == 'true'
-        continue-on-error: ${{ runner.os == 'Windows' }}
+        if: runner.os != 'Windows'
         run: swift build -c release --package-path core-service
 
       - name: Ask the core a question
-        if: runner.os == 'Linux' || steps.swift.outputs.ok == 'true'
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           echo '{"id":"1","method":"ping"}' | ./core-service/.build/release/anotherMusicCoreService
