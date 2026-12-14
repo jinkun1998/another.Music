@@ -78,18 +78,24 @@ jobs:
         id: swift
         shell: pwsh
         run: |
-          # the runner image may already carry a working toolchain
-          $ready = Get-ChildItem "C:\hostedtoolcache\windows\Swift" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if ($ready) {
-            Write-Host "the image already has swift at $($ready.FullName)"
-            & $ready.FullName --version
-            Add-Content $env:GITHUB_PATH $ready.Directory.FullName
-            "ok=true" >> $env:GITHUB_OUTPUT
-            "path=$($ready.FullName)" >> $env:GITHUB_OUTPUT
-            exit 0
+          # the runner image may already carry a working toolchain, and the one the
+          # installer leaves behind is only half a toolchain
+          $candidates = @()
+          $candidates += Get-ChildItem "C:\hostedtoolcache\windows\Swift" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue
+          $candidates += Get-ChildItem "C:\Program Files\Swift" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue -ErrorAction SilentlyContinue
+          foreach ($candidate in $candidates) {
+            Write-Host "trying $($candidate.FullName)"
+            $probe = & $candidate.FullName -e "print(1)" 2>&1
+            if ($LASTEXITCODE -eq 0 -and $probe -match "1") {
+              Write-Host "that one works"
+              Add-Content $env:GITHUB_PATH $candidate.Directory.FullName
+              "ok=true" >> $env:GITHUB_OUTPUT
+              "path=$($candidate.FullName)" >> $env:GITHUB_OUTPUT
+              exit 0
+            }
+            Write-Host "that one cannot load the standard library"
           }
-          Write-Host "the image has no swift, installing one"
+          Write-Host "the image has no usable swift, installing one"
           $url = "https://download.swift.org/swift-6.2-release/windows10/swift-6.2-RELEASE/swift-6.2-RELEASE-windows10.exe"
           Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\swift-installer.exe"
           $installer = Start-Process -FilePath "$env:RUNNER_TEMP\swift-installer.exe" `
