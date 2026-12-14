@@ -133,16 +133,20 @@ jobs:
               Write-Host "  $($_.Name)"
             }
             Write-Host "the visual c++ runtime in the system: $(Test-Path "$env:WINDIR\System32\vcruntime140.dll")"
-            # the installer leaves the swift runtime libraries in the library folder, and the
-            # driver cannot start without them next to itself
-            $toolchain = Split-Path (Split-Path $swift.Directory.FullName -Parent) -Parent
-            $runtime = Get-ChildItem $toolchain -Filter "swiftCore.dll" -Recurse -ErrorAction SilentlyContinue |
+            # the installer leaves the swift runtime libraries in its own runtimes folder, and
+            # the driver cannot start without them next to itself
+            $roots = @(
+              "$env:LOCALAPPDATA\Programs\Swift",
+              "C:\Program Files\Swift",
+              (Split-Path (Split-Path $swift.Directory.FullName -Parent) -Parent)
+            )
+            $runtime = Get-ChildItem $roots -Filter "swiftCore.dll" -Recurse -ErrorAction SilentlyContinue |
               Select-Object -First 1
             if ($runtime) {
               Write-Host "the swift runtime is in $($runtime.Directory.FullName)"
               Copy-Item "$($runtime.Directory.FullName)\*.dll" $swift.Directory.FullName -Force
             } else {
-              Write-Host "no swift runtime found under $toolchain"
+              Write-Host "no swift runtime found under the install"
             }
             $version = & $swift.FullName --version 2>&1
             Write-Host "after the runtime copy: $version (exit $LASTEXITCODE)"
