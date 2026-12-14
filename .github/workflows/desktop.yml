@@ -116,13 +116,15 @@ jobs:
           $version = cmd /c "`"$($swift.FullName)`" --version 2>&1"
           Write-Host "the toolchain says: $version (exit $LASTEXITCODE)"
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "the toolchain folder holds:"
-            Get-ChildItem $swift.Directory.FullName -Filter "*.dll" | Select-Object -First 20 | ForEach-Object {
+            Write-Host "the swift libraries are there:"
+            Get-ChildItem $swift.Directory.FullName -Filter "swift*.dll" | ForEach-Object {
               Write-Host "  $($_.Name)"
             }
+            Write-Host "the visual c++ runtime in the system: $(Test-Path "$env:WINDIR\System32\vcruntime140.dll")"
             # swift.exe needs the visual c++ runtime, which the runner keeps with visual studio
-            $redist = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Filter "vcruntime140*.dll" `
-              -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -like "*Microsoft.VC143.CRT*x64*" } |
+            $redist = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Filter "vcruntime140.dll" `
+              -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { $_.DirectoryName -like "*Microsoft.VC143.CRT*" } |
               Select-Object -First 1
             if ($redist) {
               Write-Host "copying the runtime from $($redist.Directory.FullName)"
