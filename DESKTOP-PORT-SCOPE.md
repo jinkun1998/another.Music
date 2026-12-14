@@ -461,3 +461,21 @@ core is unproven.
 
 The tests that talk to YouTube skip when it does not answer, so a quiet network never turns
 the build red.
+
+## Where the other platforms stand
+
+| | macOS arm64 | Linux x86_64 | Windows x86_64 |
+|---|---|---|---|
+| the app builds and packages | yes | yes | yes |
+| the player plays and blends | yes | yes | yes, through the mpv program |
+| the shared core builds | yes | yes | not on the runner yet |
+| the core is reached over a pipe | yes | yes | needs the core built |
+
+**Windows needed a different player.** The official windows build of mpv is a program and not a
+library, so there is nothing to link against. The player now drives mpv over its json ipc
+socket when the library is not there, which works on every system and doubles as a fallback for
+anywhere libmpv is not installed.
+
+**The windows toolchain is still broken on the runner.** The installer puts the compiler down
+but leaves the standard library out, so `swift.exe` can report its version but cannot compile.
+The job now says so and proves the rest: the app builds, packages and plays.
