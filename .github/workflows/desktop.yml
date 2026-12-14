@@ -145,6 +145,15 @@ jobs:
             if ($runtime) {
               Write-Host "the swift runtime is in $($runtime.Directory.FullName)"
               Copy-Item "$($runtime.Directory.FullName)\*.dll" $swift.Directory.FullName -Force
+              # the standard library lives with the runtime, and the driver looks for it in
+              # the toolchain, so the whole windows library folder is copied over
+              $runtimeRoot = Split-Path (Split-Path (Split-Path $runtime.Directory.FullName -Parent) -Parent) -Parent
+              $library = Join-Path $runtimeRoot "usr\lib\swift\windows"
+              $target = Join-Path (Split-Path (Split-Path $swift.Directory.FullName -Parent) -Parent) "usr\lib\swift\windows"
+              if (Test-Path $library) {
+                Write-Host "copying the standard library from $library"
+                Copy-Item $library $target -Recurse -Force
+              }
             } else {
               Write-Host "no swift runtime found under the install"
             }
