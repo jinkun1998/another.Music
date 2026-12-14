@@ -6,6 +6,7 @@ import java.util.Locale
 /** One libmpv instance: a single deck in the crossfade. */
 class MpvDeck(userAgent: String) : PlayerEngine {
     private val handle: Pointer
+    private val lock = Any()
     private var closed = false
 
     init {
@@ -24,48 +25,65 @@ class MpvDeck(userAgent: String) : PlayerEngine {
     }
 
     override fun play(url: String, userAgent: String) {
-        Mpv.lib.mpv_command_string(handle, "loadfile ${quote(url)} replace")
+        synchronized(lock) {
+            if (!closed) Mpv.lib.mpv_command_string(handle, "loadfile ${quote(url)} replace")
+        }
     }
 
     override fun pause() {
-        Mpv.lib.mpv_command_string(handle, "set pause yes")
+        synchronized(lock) {
+            if (!closed) Mpv.lib.mpv_command_string(handle, "set pause yes")
+        }
     }
 
     override fun resume() {
-        Mpv.lib.mpv_command_string(handle, "set pause no")
+        synchronized(lock) {
+            if (!closed) Mpv.lib.mpv_command_string(handle, "set pause no")
+        }
     }
 
     override fun stop() {
-        Mpv.lib.mpv_command_string(handle, "stop")
+        synchronized(lock) {
+            if (!closed) Mpv.lib.mpv_command_string(handle, "stop")
+        }
     }
 
     override fun setVolume(volume: Float) {
         val percent = volume.coerceIn(0f, 1f) * 100f
-        Mpv.lib.mpv_set_property_string(handle, "volume", String.format(Locale.ROOT, "%.3f", percent))
+        synchronized(lock) {
+            if (!closed) Mpv.lib.mpv_set_property_string(handle, "volume", String.format(Locale.ROOT, "%.3f", percent))
+        }
     }
 
     override fun seekTo(seconds: Double) {
-        Mpv.lib.mpv_command_string(handle, "seek ${seconds.coerceAtLeast(0.0)} absolute")
+        synchronized(lock) {
+            if (!closed) Mpv.lib.mpv_command_string(handle, "seek ${seconds.coerceAtLeast(0.0)} absolute")
+        }
     }
 
-    override fun positionSeconds(): Double? = property("time-pos")?.toDoubleOrNull()
+    override fun positionSeconds(): Double? = synchronized(lock) { property("time-pos")?.toDoubleOrNull() }
 
-    override fun durationSeconds(): Double? = property("duration")?.toDoubleOrNull()
+    override fun durationSeconds(): Double? = synchronized(lock) { property("duration")?.toDoubleOrNull() }
 
     /** True once the stream actually has audio coming out, not just a loaded file. */
     override fun isPlaying(): Boolean {
-        if (property("pause") == "yes") return false
-        val position = positionSeconds() ?: return false
-        return position > 0.0
+        return synchronized(lock) {
+            if (property("pause") == "yes") return@synchronized false
+            val position = property("time-pos")?.toDoubleOrNull() ?: return@synchronized false
+            position > 0.0
+        }
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
-        Mpv.lib.mpv_destroy(handle)
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            Mpv.lib.mpv_destroy(handle)
+        }
     }
 
     private fun property(name: String): String? {
+        if (closed) return null
         val pointer = Mpv.lib.mpv_get_property_string(handle, name) ?: return null
         val value = pointer.getString(0)
         Mpv.lib.mpv_free(pointer)
