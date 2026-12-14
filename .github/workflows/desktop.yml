@@ -155,6 +155,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libmpv2
 
+      # youtube hands out streams only to a client that carries a visitor id, and a runner
+      # address is sometimes answered with a consent page instead
+      - name: Check the visitor id
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          curl -sS --max-time 20 -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Gecko/20100101 Firefox/140.0" \
+            https://music.youtube.com/sw.js_data | head -c 120
+          echo
+
       - name: Test the desktop app against the core
         if: runner.os == 'Linux'
         working-directory: desktop
