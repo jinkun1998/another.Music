@@ -174,6 +174,26 @@ jobs:
           ANOTHERMUSIC_AUDIO_OUTPUT: null
         run: gradle --no-daemon run --args=selftest --console=plain
 
+      # windows needs the mpv library, which is not on the machine by default
+      - name: Install mpv on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-13-55de5f1627/mpv-x86_64-20261213-git-55de5f1627.7z"
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\mpv.7z"
+          & 7z x "$env:RUNNER_TEMP\mpv.7z" "-o$env:RUNNER_TEMP\mpv" -y | Out-Null
+          $dll = Get-ChildItem "$env:RUNNER_TEMP\mpv" -Filter "mpv.dll" -Recurse | Select-Object -First 1
+          if (-not $dll) { throw "mpv.dll was not in the archive" }
+          Copy-Item $dll.Directory.FullName -Destination "$env:RUNNER_TEMP" -Recurse -Force
+          Add-Content $env:GITHUB_PATH $dll.Directory.FullName
+          Add-Content $env:GITHUB_ENV "ANOTHERMUSIC_AUDIO_OUTPUT=null"
+
+      - name: Test the player on Windows
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        shell: bash
+        run: gradle --no-daemon run --args=selftest --console=plain
+
       - name: Build the desktop app
         working-directory: desktop
         shell: bash

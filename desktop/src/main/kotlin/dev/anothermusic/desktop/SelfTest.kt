@@ -1,6 +1,7 @@
 package dev.anothermusic.desktop
 
 import dev.anothermusic.desktop.core.CoreClient
+import dev.anothermusic.desktop.core.writeToneWav
 import dev.anothermusic.desktop.core.coreBinaryPath
 import dev.anothermusic.desktop.core.CoreResolver
 import dev.anothermusic.desktop.player.CrossfadeEngine
@@ -16,8 +17,15 @@ import kotlinx.coroutines.withContext
  * second and check that the ramp stayed smooth.
  */
 fun runSelfTest(): Int = runBlocking {
-    println("== another.Music desktop phase 0 self test ==")
+    println("== another.Music desktop self test ==")
+
+    // the engine is checked first, with a file on disk, so it runs on a machine that cannot
+    // reach the music service
+    val localResult = checkLocalPlayback()
+    if (localResult != 0) return@runBlocking localResult
+
     val core = CoreResolver(CoreClient(coreBinaryPath()))
+    println("-- now against the music service --")
     val first = core.resolve(FIRST_TRACK)
     if (first == null) {
         // YouTube does not always answer a machine, so a quiet network skips instead of failing
@@ -71,4 +79,50 @@ fun runSelfTest(): Int = runBlocking {
     }
     engine.close()
     if (problems.isEmpty()) 0 else 1
+}
+
+
+/**
+ * Plays two local tones and blends between them. This proves the audio engine, the deck and
+ * the ramp on any machine, with or without a sound card or a network.
+ */
+private suspend fun checkLocalPlayback(): Int {
+    val directory = java.io.File(System.getProperty("java.io.tmpdir"), "anothermusic-selftest")
+    val firstTone = writeToneWav(java.io.File(directory, "one.wav"), seconds = 30.0, frequency = 440.0)
+    val secondTone = writeToneWav(java.io.File(directory, "two.wav"), seconds = 30.0, frequency = 660.0)
+
+    val engine = CrossfadeEngine(CoroutineScope(Dispatchers.Default), "")
+    engine.play(firstTone.absolutePath)
+    var position = 0.0
+    val deadline = System.currentTimeMillis() + 20_000
+    while (position <= 0.0 && System.currentTimeMillis() < deadline) {
+        delay(200)
+        position = engine.currentDeck().positionSeconds() ?: 0.0
+    }
+    if (position <= 0.0) {
+        println("FAIL: the player never started on a local file")
+        engine.close()
+        return 1
+    }
+    println("the player is running, position ${"%.2f".format(position)}s")
+
+    var faded = false
+    engine.crossfadeTo(secondTone.absolutePath, seconds = 6.0) { faded = true }
+    while (!faded && System.currentTimeMillis() < deadline + 30_000) {
+        delay(200)
+    }
+    if (!faded) {
+        println("FAIL: the blend never finished")
+        engine.close()
+        return 1
+    }
+
+    val problems = checkFade(engine.samples())
+    engine.close()
+    if (problems.isEmpty()) {
+        println("PASS: the local blend was smooth")
+        return 0
+    }
+    println("FAIL: " + problems.joinToString("; "))
+    return 1
 }
