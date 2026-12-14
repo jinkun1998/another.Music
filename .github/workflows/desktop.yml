@@ -82,7 +82,7 @@ jobs:
           # installer leaves behind is only half a toolchain
           $candidates = @()
           $candidates += Get-ChildItem "C:\hostedtoolcache\windows\Swift" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue
-          $candidates += Get-ChildItem "C:\Program Files\Swift" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue -ErrorAction SilentlyContinue
+          $candidates += Get-ChildItem "C:\Program Files\Swift" -Filter "swift.exe" -Recurse -ErrorAction SilentlyContinue
           foreach ($candidate in $candidates) {
             Write-Host "trying $($candidate.FullName)"
             $probe = & $candidate.FullName -e "print(1)" 2>&1
