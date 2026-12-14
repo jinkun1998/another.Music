@@ -1,8 +1,9 @@
 pluginManagement {
     repositories {
-        gradlePluginPortal()
-        // Maven Central rate limits the shared runner addresses, so a mirror goes first
+        // the plugin portal proxies to Maven Central, which rate limits the shared runner
+        // addresses, so the mirror is asked first
         maven { setUrl("https://maven.aliyun.com/repository/public") }
+        gradlePluginPortal()
         mavenCentral()
         google()
     }
