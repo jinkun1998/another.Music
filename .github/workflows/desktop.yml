@@ -116,6 +116,24 @@ jobs:
           $version = cmd /c "`"$($swift.FullName)`" --version 2>&1"
           Write-Host "the toolchain says: $version (exit $LASTEXITCODE)"
           if ($LASTEXITCODE -ne 0) {
+            Write-Host "the toolchain folder holds:"
+            Get-ChildItem $swift.Directory.FullName -Filter "*.dll" | Select-Object -First 20 | ForEach-Object {
+              Write-Host "  $($_.Name)"
+            }
+            # swift.exe needs the visual c++ runtime, which the runner keeps with visual studio
+            $redist = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Filter "vcruntime140*.dll" `
+              -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.DirectoryName -like "*Microsoft.VC143.CRT*x64*" } |
+              Select-Object -First 1
+            if ($redist) {
+              Write-Host "copying the runtime from $($redist.Directory.FullName)"
+              Copy-Item "$($redist.Directory.FullName)\*.dll" $swift.Directory.FullName -Force
+              $version = & $swift.FullName --version 2>&1
+              Write-Host "after the runtime copy: $version (exit $LASTEXITCODE)"
+            } else {
+              Write-Host "no visual c++ runtime found"
+            }
+          }
+          if ($LASTEXITCODE -ne 0) {
             Write-Host "::warning::the Swift toolchain does not run on this runner, the core is not built for Windows here"
             "ok=false" >> $env:GITHUB_OUTPUT
             exit 0
