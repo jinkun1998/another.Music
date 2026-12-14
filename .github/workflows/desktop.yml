@@ -154,9 +154,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::warning::the Swift toolchain does not run on this runner, the core is not built for Windows here"
             "ok=false" >> $env:GITHUB_OUTPUT
-            exit 0
+          } else {
+            "ok=true" >> $env:GITHUB_OUTPUT
           }
-          "ok=true" >> $env:GITHUB_OUTPUT
+          exit 0
 
       - name: Build and test the shared core
         if: runner.os == 'Linux' || steps.swift.outputs.ok == 'true'
