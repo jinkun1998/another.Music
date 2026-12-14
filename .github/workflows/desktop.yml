@@ -171,7 +171,7 @@ jobs:
         shell: bash
         env:
           # a build machine has no sound card, so the player writes to a null output
-          ANOTHERMUSIC_AUDIO_OUTPUT: null
+          ANOTHERMUSIC_AUDIO_OUTPUT: "null"
         run: gradle --no-daemon run --args=selftest --console=plain
 
       # windows needs the mpv library, which is not on the machine by default
