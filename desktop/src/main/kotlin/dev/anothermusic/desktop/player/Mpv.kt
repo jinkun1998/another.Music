@@ -62,10 +62,15 @@ internal object Mpv {
                 osName.contains("Windows") -> listOf("mpv.exe", "mpv")
                 else -> listOf("/usr/bin/mpv", "/usr/local/bin/mpv", "mpv")
             }
+            val search = System.getenv("PATH").orEmpty()
+                .split(File.pathSeparator)
+                .filter { it.isNotBlank() }
             return candidates.firstOrNull { path ->
                 if (path.contains("/") || path.contains("\\")) File(path).exists()
-                else System.getenv("PATH").orEmpty().split(File.pathSeparator)
-                    .any { File(it, path).exists() }
+                else search.any { directory ->
+                    val direct = File(directory, path)
+                    direct.exists() || direct.absolutePath.lowercase().endsWith(path.lowercase())
+                }
             }
         }
 

@@ -91,6 +91,7 @@ private suspend fun checkLocalPlayback(): Int {
     val firstTone = writeToneWav(java.io.File(directory, "one.wav"), seconds = 30.0, frequency = 440.0)
     val secondTone = writeToneWav(java.io.File(directory, "two.wav"), seconds = 30.0, frequency = 660.0)
 
+    println("the mpv program is at ${dev.anothermusic.desktop.player.Mpv.programPath}")
     val engine = CrossfadeEngine(CoroutineScope(Dispatchers.Default), "")
     engine.play(firstTone.absolutePath)
     var position = 0.0
