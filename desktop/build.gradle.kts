@@ -10,7 +10,8 @@ group = "dev.anothermusic"
 version = "0.1.0"
 
 kotlin {
-    jvmToolchain(17)
+    // a machine with another jdk can build with -PjvmToolchain=21
+    jvmToolchain(providers.gradleProperty("jvmToolchain").orNull?.toInt() ?: 17)
 }
 
 // The shared core travels with the app, so a shipped build carries it.

@@ -67,10 +67,7 @@ internal object Mpv {
                 .filter { it.isNotBlank() }
             return candidates.firstOrNull { path ->
                 if (path.contains("/") || path.contains("\\")) File(path).exists()
-                else search.any { directory ->
-                    val direct = File(directory, path)
-                    direct.exists() || direct.absolutePath.lowercase().endsWith(path.lowercase())
-                }
+                else search.any { directory -> File(directory, path).exists() }
             }
         }
 
