@@ -638,10 +638,9 @@ public final class LiveAudioAnalyzer: ObservableObject {
                     ctx.channels = ch
                     ctx.isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
                     ctx.isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
-                    let analyzer = ctx.analyzer
-                    Task { @MainActor [weak analyzer] in
-                        analyzer?.recordDecodedFormat(sampleRateHz: sr, channels: ch)
-                    }
+                    // this callback runs on the audio thread, so it must not reach for the
+                    // main actor: the hop deadlocked the audio pipeline and left the app
+                    // playing in silence. The format is published from the dsp queue instead.
                 },
                 unprepare: { _ in },
                 process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
@@ -736,7 +735,9 @@ public final class LiveAudioAnalyzer: ObservableObject {
             guard let self else { return }
             let frame = Self.analyzeFrame(left: left, right: right, sampleRate: sampleRate)
             Task { @MainActor [weak self] in
-                self?.applyFrameResult(frame, sampleRate: sampleRate, channels: channels)
+                guard let self else { return }
+                self.recordDecodedFormat(sampleRateHz: sampleRate, channels: channels)
+                self.applyFrameResult(frame, sampleRate: sampleRate, channels: channels)
             }
         }
     }
