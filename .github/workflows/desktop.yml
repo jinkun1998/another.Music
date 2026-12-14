@@ -152,7 +152,8 @@ jobs:
               $target = Join-Path (Split-Path (Split-Path $swift.Directory.FullName -Parent) -Parent) "usr\lib\swift\windows"
               if (Test-Path $library) {
                 Write-Host "copying the standard library from $library"
-                Copy-Item $library $target -Recurse -Force
+                New-Item -ItemType Directory -Force -Path $target | Out-Null
+                Copy-Item "$library\*" $target -Recurse -Force
               }
             } else {
               Write-Host "no swift runtime found under the install"
