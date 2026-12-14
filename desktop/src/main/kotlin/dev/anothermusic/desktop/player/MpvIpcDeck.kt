@@ -1,5 +1,10 @@
 package dev.anothermusic.desktop.player
 
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.WString
+import com.sun.jna.ptr.IntByReference
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -7,9 +12,20 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.BufferedReader
+import java.io.BufferedInputStream
+import java.io.BufferedWriter
+import java.io.IOException
+import java.io.InputStream
 import java.io.InputStreamReader
-import java.net.ServerSocket
-import java.net.Socket
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.Channels
+import java.nio.channels.SocketChannel
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
 
 /**
  * Drives mpv as a child process over its json ipc socket.
@@ -25,9 +41,13 @@ class MpvIpcDeck(
 ) : PlayerEngine {
     private val json = Json { ignoreUnknownKeys = true }
     private var process: Process? = null
-    private var socket: Socket? = null
-    private var writer: java.io.BufferedWriter? = null
+    private var channel: SocketChannel? = null
+    private var windowsPipe: WindowsPipe? = null
+    private var input: InputStream? = null
+    private var output: OutputStream? = null
+    private var writer: BufferedWriter? = null
     private var reader: BufferedReader? = null
+    private var endpointPath: String? = null
     private var nextId = 1
 
     override fun play(url: String, userAgent: String) {
@@ -66,52 +86,90 @@ class MpvIpcDeck(
 
     override fun close() {
         try {
-            socket?.close()
+            writer?.close()
+            reader?.close()
+            channel?.close()
+            windowsPipe?.close()
         } catch (_: Exception) {
         }
         process?.destroy()
-        socket = null
+        channel = null
+        windowsPipe = null
+        input = null
+        output = null
         process = null
         writer = null
         reader = null
+        endpointPath?.let { path ->
+            if (!path.startsWith("\\\\.\\pipe\\")) {
+                runCatching { Files.deleteIfExists(Path.of(path)) }
+            }
+        }
+        endpointPath = null
     }
 
     private fun start(userAgent: String) {
-        if (process != null && socket?.isConnected == true) return
+        if (process != null && (channel?.isConnected == true || windowsPipe != null)) return
         close()
-        val port = freePort()
+        val endpoint = ipcEndpoint()
+        endpointPath = endpoint.argument
         val started = ProcessBuilder(
             mpvPath,
             "--no-config",
             "--idle=yes",
-            "--no-terminal",
+            "--terminal=no",
             "--keep-open=yes",
-            "--input-ipc-server=127.0.0.1:$port",
+            "--input-ipc-server=${endpoint.argument}",
             "--ao=$audioOutput",
             "--user-agent=$userAgent",
             "--volume=0"
-        ).redirectErrorStream(false).start()
+        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
         process = started
 
-        val connected = waitForSocket(port)
-        socket = connected
-        writer = connected?.getOutputStream()?.bufferedWriter()
-        val stream: java.io.InputStream = connected?.getInputStream() ?: java.io.InputStream.nullInputStream()
-        reader = BufferedReader(InputStreamReader(stream))
+        if (!connect(endpoint)) {
+            close()
+            throw IOException("mpv did not open its IPC endpoint ${endpoint.argument}")
+        }
     }
 
-    private fun waitForSocket(port: Int): Socket? {
+    private fun connect(endpoint: IpcEndpoint): Boolean {
         repeat(100) {
             try {
-                return Socket("127.0.0.1", port).apply { soTimeout = 2000 }
+                if (endpoint.windows) {
+                    val pipe = WindowsPipe.open(endpoint.argument)
+                    windowsPipe = pipe
+                    input = BufferedInputStream(pipe.input)
+                    output = pipe.output
+                } else {
+                    val opened = SocketChannel.open(StandardProtocolFamily.UNIX)
+                    opened.connect(UnixDomainSocketAddress.of(endpoint.argument))
+                    channel = opened
+                    input = BufferedInputStream(Channels.newInputStream(opened))
+                    output = Channels.newOutputStream(opened)
+                }
+                writer = BufferedWriter(OutputStreamWriter(output!!, Charsets.UTF_8))
+                reader = BufferedReader(InputStreamReader(input!!, Charsets.UTF_8))
+                return true
             } catch (_: Exception) {
+                channel?.close()
+                channel = null
+                windowsPipe?.close()
+                windowsPipe = null
                 Thread.sleep(100)
             }
         }
-        return null
+        return false
     }
 
-    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+    private fun ipcEndpoint(): IpcEndpoint {
+        val id = UUID.randomUUID().toString()
+        val windows = System.getProperty("os.name").orEmpty().contains("Windows")
+        return if (windows) {
+            IpcEndpoint("\\\\.\\pipe\\anothermusic-$id", windows = true)
+        } else {
+            IpcEndpoint("/tmp/anothermusic-mpv-$id.sock", windows = false)
+        }
+    }
 
     private fun command(vararg parts: String) {
         val id = nextId++
@@ -153,4 +211,106 @@ class MpvIpcDeck(
     }
 
     private fun readLine(): String? = reader?.readLine()
+}
+
+private data class IpcEndpoint(val argument: String, val windows: Boolean)
+
+private interface WindowsPipeApi : Library {
+    fun CreateFileW(
+        fileName: WString,
+        desiredAccess: Int,
+        shareMode: Int,
+        securityAttributes: Pointer?,
+        creationDisposition: Int,
+        flagsAndAttributes: Int,
+        templateFile: Pointer?
+    ): Pointer?
+
+    fun ReadFile(
+        file: Pointer,
+        buffer: ByteArray?,
+        bytesToRead: Int,
+        bytesRead: IntByReference,
+        overlapped: Pointer?
+    ): Boolean
+
+    fun WriteFile(
+        file: Pointer,
+        buffer: ByteArray?,
+        bytesToWrite: Int,
+        bytesWritten: IntByReference,
+        overlapped: Pointer?
+    ): Boolean
+
+    fun CloseHandle(handle: Pointer): Boolean
+}
+
+private class WindowsPipe private constructor(
+    private val api: WindowsPipeApi,
+    private val handle: Pointer,
+    private val path: String
+) {
+    val input: InputStream = object : InputStream() {
+        private val buffer = ByteArray(8192)
+
+        override fun read(): Int {
+            val count = read(buffer, 0, 1)
+            return if (count < 0) -1 else buffer[0].toInt() and 0xff
+        }
+
+        override fun read(target: ByteArray, offset: Int, length: Int): Int {
+            if (length == 0) return 0
+            val count = IntByReference()
+            val readSize = minOf(length, buffer.size)
+            if (!api.ReadFile(handle, buffer, readSize, count, null)) return -1
+            val read = count.value
+            System.arraycopy(buffer, 0, target, offset, minOf(length, read))
+            return minOf(length, read)
+        }
+    }
+
+    val output: OutputStream = object : OutputStream() {
+        override fun write(value: Int) {
+            write(byteArrayOf(value.toByte()), 0, 1)
+        }
+
+        override fun write(source: ByteArray, offset: Int, length: Int) {
+            var writtenTotal = 0
+            while (writtenTotal < length) {
+                val count = IntByReference()
+                val chunk = source.copyOfRange(offset + writtenTotal, offset + length)
+                if (!api.WriteFile(handle, chunk, chunk.size, count, null)) {
+                    throw IOException(
+                        "could not write to the mpv pipe $path (handle $handle, Windows error ${Native.getLastError()})"
+                    )
+                }
+                if (count.value <= 0) throw IOException("the mpv pipe stopped accepting writes")
+                writtenTotal += count.value
+            }
+        }
+    }
+
+    fun close() {
+        api.CloseHandle(handle)
+    }
+
+    companion object {
+        private val api: WindowsPipeApi by lazy { Native.load("kernel32", WindowsPipeApi::class.java) }
+
+        fun open(path: String): WindowsPipe {
+            val handle = api.CreateFileW(
+                WString(path),
+                0xC0000000.toInt(),
+                0,
+                null,
+                3,
+                0x80,
+                null
+            )
+            if (handle == null || Pointer.nativeValue(handle) == -1L) {
+                throw IOException("could not open the mpv pipe $path (Windows error ${Native.getLastError()})")
+            }
+            return WindowsPipe(api, handle, path)
+        }
+    }
 }

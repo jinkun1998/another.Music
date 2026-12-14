@@ -9,17 +9,22 @@ import java.io.File
 fun coreBinaryPath(): String {
     val override = System.getenv("ANOTHERMUSIC_CORE")
     if (!override.isNullOrBlank()) return override
+    val executable = if (System.getProperty("os.name").orEmpty().contains("Windows")) {
+        "anotherMusicCoreService.exe"
+    } else {
+        "anotherMusicCoreService"
+    }
     // next to the jars of the running app, which is where a packaged build keeps it
     val location = runCatching { CoreClient::class.java.protectionDomain.codeSource.location.toURI() }.getOrNull()
     if (location != null) {
-        val beside = File(location).parentFile?.resolve("anotherMusicCoreService")
+        val beside = File(location).parentFile?.resolve(executable)
         if (beside != null && beside.exists()) return beside.absolutePath
     }
     // the core sits in the project next door while developing, in either build
     val here = File(".").absoluteFile
     for (kind in listOf("debug", "release")) {
-        val built = File(here, "../core-service/.build/$kind/anotherMusicCoreService")
+        val built = File(here, "../core-service/.build/$kind/$executable")
         if (built.exists()) return built.absolutePath
     }
-    return "anotherMusicCoreService"
+    return executable
 }

@@ -15,7 +15,21 @@ kotlin {
 }
 
 // The shared core travels with the app, so a shipped build carries it.
-val coreBinary = rootProject.file("../core-service/.build/release/anotherMusicCoreService")
+val coreBinaryName = if (System.getProperty("os.name").contains("Windows")) {
+    "anotherMusicCoreService.exe"
+} else {
+    "anotherMusicCoreService"
+}
+val coreBinary = rootProject.file("../core-service/.build/release/$coreBinaryName")
+val windowsSwiftRuntime = if (System.getProperty("os.name").contains("Windows")) {
+    val root = System.getenv("LOCALAPPDATA")?.let { File(it, "Programs/Swift/Runtimes") }
+    root?.listFiles()
+        ?.filter { File(it, "usr/bin/swiftCore.dll").exists() }
+        ?.maxByOrNull { it.lastModified() }
+        ?.resolve("usr/bin")
+} else {
+    null
+}
 
 tasks.matching { it.name.startsWith("package") }.configureEach {
     doLast {
@@ -24,9 +38,21 @@ tasks.matching { it.name.startsWith("package") }.configureEach {
         val appFolder = binaries.walkTopDown().firstOrNull {
             it.isDirectory && it.name == "app" && it.listFiles()?.any { file -> file.name.endsWith(".jar") } == true
         } ?: return@doLast
-        val target = File(appFolder, "anotherMusicCoreService")
+        val target = File(appFolder, coreBinaryName)
         coreBinary.copyTo(target, overwrite = true)
         target.setExecutable(true)
+        windowsSwiftRuntime?.listFiles { file -> file.extension.equals("dll", ignoreCase = true) }
+            ?.forEach { runtime -> runtime.copyTo(File(appFolder, runtime.name), overwrite = true) }
+        if (System.getProperty("os.name").contains("Windows")) {
+            val mpv = System.getenv("PATH").orEmpty()
+                .split(File.pathSeparator)
+                .asSequence()
+                .map { File(it, "mpv.exe") }
+                .firstOrNull { it.exists() }
+            mpv?.copyTo(File(appFolder, "mpv.exe"), overwrite = true)
+            mpv?.parentFile?.resolve("vulkan-1.dll")?.takeIf { it.exists() }
+                ?.copyTo(File(appFolder, "vulkan-1.dll"), overwrite = true)
+        }
     }
 }
 

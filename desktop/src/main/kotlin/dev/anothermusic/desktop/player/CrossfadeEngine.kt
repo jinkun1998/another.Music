@@ -51,7 +51,7 @@ class CrossfadeEngine(
         fadeJob?.cancel()
         samples.clear()
         outgoing.close()
-        outgoing = MpvDeck(streamUserAgent)
+        outgoing = newDeck(streamUserAgent)
         outgoing.play(url, streamUserAgent)
     }
 

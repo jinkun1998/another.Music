@@ -57,9 +57,16 @@ internal object Mpv {
     val programPath: String?
         get() {
             val osName = System.getProperty("os.name").orEmpty()
+            val codeDirectory = runCatching {
+                MpvIpcDeck::class.java.protectionDomain.codeSource.location.toURI()
+            }.getOrNull()?.let { location -> File(location).parentFile }
             val candidates = when {
                 osName.contains("Mac") -> listOf("/opt/homebrew/bin/mpv", "/usr/local/bin/mpv")
-                osName.contains("Windows") -> listOf("mpv.exe", "mpv")
+                osName.contains("Windows") -> listOfNotNull(
+                    codeDirectory?.resolve("mpv.exe")?.path,
+                    "mpv.exe",
+                    "mpv"
+                )
                 else -> listOf("/usr/bin/mpv", "/usr/local/bin/mpv", "mpv")
             }
             val search = System.getenv("PATH").orEmpty()

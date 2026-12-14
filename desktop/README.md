@@ -1,10 +1,9 @@
-# another.Music desktop (Linux + Windows) — phase 0
+# another.Music desktop (Linux + Windows)
 
-The spike that decides whether a desktop app is worth building. It answers one question:
-can a desktop app play YouTube Music streams and crossfade between them smoothly?
-
-**Answer: yes.** The self test resolves two real tracks, plays them through libmpv and
-crossfades between them, then checks that the ramp stayed smooth.
+The desktop app shares its music logic with the macOS and Android apps while keeping a
+platform-native visual style. Its self test proves the same player path used by the app:
+resolve two real tracks, play them through mpv, crossfade between them, and check that the
+ramp stayed smooth.
 
 ## Run it
 
@@ -36,6 +35,7 @@ The core ends up next to the jars inside the app bundle, and the app starts it f
 | `player/PlayerEngine.kt` | The contract every audio backend fills. The macOS app plays through AVPlayer, this plays through libmpv. |
 | `player/Mpv.kt` | The JNA binding for libmpv, plus the C locale mpv insists on. |
 | `player/MpvDeck.kt` | One libmpv instance: a single deck in the crossfade. |
+| `player/MpvIpcDeck.kt` | Drives the mpv program over a Unix socket or Windows named pipe. |
 | `player/CrossfadeEngine.kt` | Two decks and the equal-power ramp between them. |
 | `SelfTest.kt` | Resolves, plays, crossfades and checks the ramp. |
 
@@ -48,7 +48,7 @@ dependency is libmpv:
 |---|---|---|---|
 | macOS | yes | yes | `brew install mpv` |
 | Linux | yes | yes | `apt install libmpv2`, `dnf install libmpv` |
-| Windows | yes | needs a build | `mpv.dll` from the mpv.io builds, next to the launcher |
+| Windows | yes | yes | bundled native `mpv.exe`, driven over its JSON IPC named pipe |
 
 Skiko, the Compose Desktop renderer, ships native binaries for all three operating
 systems and both architectures, so nothing else is architecture specific.
@@ -91,6 +91,6 @@ Point the app at a different binary with `ANOTHERMUSIC_CORE=/path/to/anotherMusi
 ## What is still open
 
 - The screens are plain next to the macOS ones: the layout matches, the styling does not.
-- No tray, no media keys, no updater, no signing.
-- Windows and Linux were built on runners, never run on a real machine.
-- No tray, no media keys, no updater, no library, no settings. That is phase 3 and later.
+- Linux x86_64 runs on GitHub runners and Linux arm64 runs on a real Ubuntu VM. Windows x86_64
+  runs on GitHub runners, while Windows arm64 was built and tested on a real Windows ARM64 VM.
+- No tray, no media keys, no updater, no signing, and no native installers for every target.
