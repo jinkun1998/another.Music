@@ -18,6 +18,7 @@ class MpvDeck(userAgent: String) : PlayerEngine {
         // googlevideo rejects requests without a browser user agent
         Mpv.lib.mpv_set_option_string(handle, "user-agent", userAgent)
         Mpv.lib.mpv_set_option_string(handle, "volume", "0")
+        Mpv.lib.mpv_set_option_string(handle, "ao", Mpv.audioOutput)
         check(Mpv.lib.mpv_initialize(handle) >= 0) { "mpv_initialize failed" }
     }
 

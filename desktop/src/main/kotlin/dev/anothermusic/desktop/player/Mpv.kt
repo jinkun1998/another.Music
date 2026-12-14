@@ -42,16 +42,36 @@ internal object Mpv {
 
     private const val LC_NUMERIC = 4
 
+    /**
+     * The audio output to use. "auto" picks the system device, "null" plays without one, which
+     * is what a build machine has.
+     */
+    val audioOutput: String = System.getenv("ANOTHERMUSIC_AUDIO_OUTPUT") ?: "auto"
+
     private fun load(): MpvLibrary {
         val osName = System.getProperty("os.name").orEmpty()
+        // a packaged app carries the library next to itself
+        val appDirectory = System.getProperty("compose.application.dir")
+            ?.let { java.io.File(it) }
         val candidates = when {
-            osName.contains("Mac") -> listOf(
+            osName.contains("Mac") -> listOfNotNull(
+                appDirectory?.resolve("lib/libmpv.dylib")?.path,
+                appDirectory?.resolve("libmpv.dylib")?.path,
                 "/opt/homebrew/lib/libmpv.dylib",
                 "/usr/local/lib/libmpv.dylib",
                 "/opt/homebrew/lib/libmpv.2.dylib"
             )
-            osName.contains("Windows") -> listOf("mpv.dll")
-            else -> listOf("libmpv.so.2", "libmpv.so")
+            osName.contains("Windows") -> listOfNotNull(
+                appDirectory?.resolve("mpv.dll")?.path,
+                appDirectory?.resolve("lib/mpv.dll")?.path,
+                "mpv.dll"
+            )
+            else -> listOfNotNull(
+                appDirectory?.resolve("lib/libmpv.so.2")?.path,
+                appDirectory?.resolve("libmpv.so.2")?.path,
+                "libmpv.so.2",
+                "libmpv.so"
+            )
         }
         for (path in candidates) {
             try {

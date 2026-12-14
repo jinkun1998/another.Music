@@ -148,6 +148,22 @@ jobs:
           cache-read-only: true
           cache-cleanup: on-success
 
+      # linux needs libmpv, the audio engine the player talks to
+      - name: Install libmpv
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv2
+
+      - name: Test the desktop app against the core
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        shell: bash
+        env:
+          # a build machine has no sound card, so the player writes to a null output
+          ANOTHERMUSIC_AUDIO_OUTPUT: null
+        run: gradle --no-daemon run --args=selftest --console=plain
+
       - name: Build the desktop app
         working-directory: desktop
         shell: bash
