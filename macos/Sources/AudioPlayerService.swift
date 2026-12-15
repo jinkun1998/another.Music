@@ -87,6 +87,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     private var isSeekingInProgress: Bool = false
     private var resolveTask: Task<Void, Never>?
     private var originalQueue: [SongItem] = []
+    private let streamResourceLoader = StreamAssetResourceLoader()
 
     @Published public var currentTrack: SongItem?
     @Published public private(set) var currentStreamInfo: StreamFormatInfo? = nil
@@ -221,7 +222,9 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         if let v = UserDefaults.standard.object(forKey: "playerVolume") as? NSNumber {
             self.volume = min(max(v.floatValue, 0), 1)
         }
+#if !DEBUG
         setupRemoteCommands()
+#endif
         restoreLastTrack()
     }
 
@@ -346,10 +349,8 @@ public final class AudioPlayerService: NSObject, ObservableObject {
             let resolved = await InnerTubeService.shared.resolveStreamDetailed(videoId: song.id)
             guard !Task.isCancelled else { return }
             guard let stream = resolved else {
-                // ponytail: skip unplayable track; stops when queue ends
                 self.currentStreamInfo = nil
                 self.isPlaying = false
-                if self.currentIndex + 1 < self.queue.count { self.next(autoAdvance: true) }
                 return
             }
 
@@ -596,8 +597,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
         statusObservation = nil
 
-        let headers = ["User-Agent": playbackUserAgent]
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let asset = streamResourceLoader.makeAsset(remoteURL: url)
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .timeDomain
 
@@ -1353,6 +1353,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
     }
 
     private func updateNowPlaying() {
+#if !DEBUG
         guard let track = currentTrack else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
@@ -1378,6 +1379,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
+#endif
     }
 
     // Uses the artwork cache so the cover still shows while offline. Exposes it to the system Now Playing (notch apps, Control Center)

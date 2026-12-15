@@ -63,7 +63,7 @@ enum AnotherAppsFamily {
             subtitle: "Sleek music player with notch controls, synced lyrics & AutoMix",
             symbolName: "music.note.house.fill",
             accentColor: .pink,
-            bundleIdentifiers: ["com.jinkun1998.anothermusic"],
+            bundleIdentifiers: ["com.jinkun1998.anothermusic", "com.jinkun1998.anothermusic.debug"],
             applicationPaths: ["/Applications/anotherMusic.app"],
             downloadURL: URL(string: "https://github.com/jinkun1998/another.Music/releases/latest")!
         ),

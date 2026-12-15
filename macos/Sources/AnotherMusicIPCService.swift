@@ -8,9 +8,19 @@ import Combine
 public final class AnotherMusicIPCService: NSObject {
     public static let shared = AnotherMusicIPCService()
 
-    public static let commandNotification = Notification.Name("com.jinkun1998.anothermusic.command")
-    public static let stateNotification = Notification.Name("com.jinkun1998.anothermusic.playbackState")
-    public static let bundleIdentifier = "com.jinkun1998.anothermusic"
+    public static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "com.jinkun1998.anothermusic"
+    public static let commandNotification = Notification.Name("\(bundleIdentifier).command")
+    public static let stateNotification = Notification.Name("\(bundleIdentifier).playbackState")
+    public static let urlScheme: String = {
+        if let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]],
+           let schemes = urlTypes.first?["CFBundleURLSchemes"] as? [String],
+           let scheme = schemes.first {
+            return scheme
+        }
+        return bundleIdentifier == "com.jinkun1998.anothermusic.debug"
+            ? "anothermusic-debug"
+            : "anothermusic"
+    }()
 
     private var isStarted = false
     private var lastBroadcastTime: Date = .distantPast
@@ -177,9 +187,9 @@ public final class AnotherMusicIPCService: NSObject {
         )
     }
 
-    // MARK: - URL Handler (anothermusic://)
+    // MARK: - URL Handler
     public func handleURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "anothermusic" else { return }
+        guard url.scheme?.lowercased() == Self.urlScheme.lowercased() else { return }
 
         let host = url.host?.lowercased() ?? ""
         let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()

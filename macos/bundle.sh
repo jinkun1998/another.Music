@@ -20,10 +20,18 @@ echo "==> Target Version: ${APP_VERSION} (build ${APP_BUILD})"
 CONFIG="release"
 CONFIG_ARG="-c release"
 CONFIG_DIR="Release"
+BUNDLE_IDENTIFIER="com.jinkun1998.anothermusic"
+URL_SCHEME="anothermusic"
+DISPLAY_NAME="anotherMusic"
+AUTOMATIC_UPDATES="true"
 if [ "$1" == "debug" ] || [ "$2" == "debug" ]; then
     CONFIG="debug"
     CONFIG_ARG=""
     CONFIG_DIR="Debug"
+    BUNDLE_IDENTIFIER="com.jinkun1998.anothermusic.debug"
+    URL_SCHEME="anothermusic-debug"
+    DISPLAY_NAME="anotherMusic Debug"
+    AUTOMATIC_UPDATES="false"
 fi
 
 echo "==> Building native macOS binary (${CONFIG})..."
@@ -77,13 +85,13 @@ cat << PLIST > "$APP/Contents/Info.plist"
     <key>CFBundleExecutable</key>
     <string>anotherMusic</string>
     <key>CFBundleIdentifier</key>
-    <string>com.jinkun1998.anothermusic</string>
+    <string>${BUNDLE_IDENTIFIER}</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleName</key>
     <string>anotherMusic</string>
     <key>CFBundleDisplayName</key>
-    <string>anotherMusic</string>
+    <string>${DISPLAY_NAME}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -103,10 +111,10 @@ cat << PLIST > "$APP/Contents/Info.plist"
     <array>
         <dict>
             <key>CFBundleURLName</key>
-            <string>com.jinkun1998.anothermusic</string>
+            <string>${BUNDLE_IDENTIFIER}</string>
             <key>CFBundleURLSchemes</key>
             <array>
-                <string>anothermusic</string>
+                <string>${URL_SCHEME}</string>
             </array>
         </dict>
     </array>
@@ -115,7 +123,7 @@ cat << PLIST > "$APP/Contents/Info.plist"
     <key>SUPublicEDKey</key>
     <string>FqZ1FB+qUIACSl4kcOPplkb3Pr4Ri7WEOGZX2L127Js=</string>
     <key>SUEnableAutomaticChecks</key>
-    <true/>
+    <${AUTOMATIC_UPDATES}/>
 </dict>
 </plist>
 PLIST

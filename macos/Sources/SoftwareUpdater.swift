@@ -27,9 +27,14 @@ public final class SoftwareUpdater: ObservableObject {
 
     @Published public var canCheckForUpdates: Bool = false
 
+    private static var isRunningUnitTests: Bool {
+        NSClassFromString("XCTestCase") != nil ||
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
     private init() {
         self.updaterController = SPUStandardUpdaterController(
-            startingUpdater: true,
+            startingUpdater: !Self.isRunningUnitTests,
             updaterDelegate: SoftwareUpdateDelegate.shared,
             userDriverDelegate: nil
         )
@@ -39,6 +44,7 @@ public final class SoftwareUpdater: ObservableObject {
     }
 
     public func checkForUpdates() {
+        guard !Self.isRunningUnitTests else { return }
         updater.checkForUpdates()
     }
 }

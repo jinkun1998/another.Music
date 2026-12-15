@@ -10,10 +10,10 @@ final class AudioOutputTests: XCTestCase {
         let analyzer = LiveAudioAnalyzer.shared
         analyzer.resetTrackStats()
 
-        let resolved = await InnerTubeService.shared.resolveStreamDetailed(videoId: "dQw4w9WgXcQ")
+        let resolved = await InnerTubeService.shared.resolveStreamDetailed(videoId: "HMQlkbXjSTM")
         let stream = try XCTUnwrap(resolved)
-        let headers = ["User-Agent": playbackUserAgent]
-        let asset = AVURLAsset(url: URL(string: stream.url)!, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let resourceLoader = StreamAssetResourceLoader()
+        let asset = resourceLoader.makeAsset(remoteURL: URL(string: stream.url)!)
         let item = AVPlayerItem(asset: asset)
         await analyzer.attachTap(to: item).value
         XCTAssertNotNil(item.audioMix, "the tap should be installed")

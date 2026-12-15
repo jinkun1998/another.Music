@@ -1039,18 +1039,44 @@ public final class InnerTubeService: Sendable {
 
     public func resolveStreamDetailed(videoId: String) async -> StreamFormatInfo? {
         guard let url = URL(string: "https://music.youtube.com/youtubei/v1/player") else { return nil }
-        let visitor = await ensureVisitorData()
+        let auth = await InnerTubeService.authProvider?.currentAuthSnapshot()
+        let visitor: String?
+        if let authVisitor = auth?.visitorData {
+            visitor = authVisitor
+        } else {
+            visitor = await ensureVisitorData()
+        }
 
         let clients: [[String: String]] = [
             [
                 "clientName": "VISIONOS",
-                "clientVersion": "0.1",
+                "clientVersion": "1.02",
                 "clientId": "101",
                 "osName": "visionOS",
-                "osVersion": "1.3.21O771",
+                "osVersion": "26.5.23O471",
                 "deviceMake": "Apple",
-                "deviceModel": "RealityDevice14,1",
-                "userAgent": playbackUserAgent
+                "deviceModel": "RealityDevice17,1",
+                "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+            ],
+            [
+                "clientName": "ANDROID",
+                "clientVersion": "20.10.38",
+                "clientId": "3",
+                "osName": "Android",
+                "osVersion": "14",
+                "deviceMake": "Google",
+                "deviceModel": "sdk_gphone64",
+                "userAgent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US)"
+            ],
+            [
+                "clientName": "IOS",
+                "clientVersion": "20.10.4",
+                "clientId": "5",
+                "osName": "iOS",
+                "osVersion": "18.3.2",
+                "deviceMake": "Apple",
+                "deviceModel": "iPhone16,2",
+                "userAgent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             ],
             [
                 "clientName": "ANDROID_VR",
@@ -1071,6 +1097,14 @@ public final class InnerTubeService: Sendable {
             request.setValue(client["userAgent"]!, forHTTPHeaderField: "User-Agent")
             request.setValue(client["clientId"]!, forHTTPHeaderField: "X-YouTube-Client-Name")
             request.setValue(client["clientVersion"]!, forHTTPHeaderField: "X-YouTube-Client-Version")
+            if let auth {
+                request.setValue(auth.cookie, forHTTPHeaderField: "Cookie")
+                request.setValue(makeSapisidHashHeader(sapisid: auth.sapisid), forHTTPHeaderField: "Authorization")
+                request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+                request.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
+                request.setValue("https://music.youtube.com", forHTTPHeaderField: "X-Origin")
+                request.setValue("0", forHTTPHeaderField: "X-Goog-AuthUser")
+            }
             if let visitor {
                 request.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id")
             }

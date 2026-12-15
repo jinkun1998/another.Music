@@ -2,6 +2,25 @@ import XCTest
 @testable import anotherMusic
 
 final class AnotherMusicTests: XCTestCase {
+    func testStreamResolverHandlesBotRestrictedMusicTrack() async throws {
+        let stream = await InnerTubeService.shared.resolveStreamDetailed(videoId: "HMQlkbXjSTM")
+        try XCTSkipIf(stream == nil, "YouTube did not hand out a stream for the bot-restricted track")
+        XCTAssertTrue(["VISIONOS", "ANDROID", "IOS"].contains(stream?.clientName ?? ""))
+    }
+
+    @MainActor
+    func testFailedStreamResolutionDoesNotSkipToNextTrack() async throws {
+        let player = AudioPlayerService.shared
+        let failedTrack = SongItem(id: "not-a-valid-video-id", title: "Failed", artist: "Test", kind: .song)
+        let nextTrack = SongItem(id: "dQw4w9WgXcQ", title: "Next", artist: "Test", kind: .song)
+
+        player.play(song: failedTrack, newQueue: [failedTrack, nextTrack])
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+
+        XCTAssertEqual(player.currentTrack?.id, failedTrack.id)
+        XCTAssertFalse(player.isPlaying)
+    }
+
     func testInnerTubeStreamResolutionAndRangeProbe() async throws {
         let seed = SongItem(id: "4NRXx6U8ABQ", title: "Blinding Lights", artist: "The Weeknd", kind: .song)
         let home = await InnerTubeService.shared.fetchHome(history: [seed], liked: [seed])
