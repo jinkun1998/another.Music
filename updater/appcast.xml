@@ -5,6 +5,22 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.2.1</title>
+            <pubDate>Tue, 15 Dec 2026 02:11:42 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases</link>
+            <sparkle:version>83</sparkle:version>
+            <sparkle:shortVersionString>10.2.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.2.1</h3></div>
+<ul>
+<li><strong>Music Playback Fix</strong>: YouTube stream resolution now uses current clients and your signed-in session when available. A native ranged-stream loader lets AVPlayer play the full audio instead of failing with HTTP 403.</li>
+<li><strong>No Runaway Song Skipping</strong>: When stream resolution fails, the app now stops on that track instead of automatically advancing through the queue.</li>
+<li><strong>Debug App Isolation</strong>: The macOS debug build now has its own bundle ID, URL scheme, settings, IPC channel, and update preference. It can run beside the installed app without interrupting playback.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.2.1/anotherMusic-10.2.1-macos.dmg" length="5973228" type="application/octet-stream" sparkle:edSignature="n51TWxMxlodkl4Roe/bbMlJPcn4XTVVk82yQAeJ1btsYQ/02Dcnm9ER9hTVkIE1yMXeCrG4MiG07hefnIKHbCA=="/>
+        </item>
+        <item>
             <title>10.2.0</title>
             <pubDate>Thu, 10 Dec 2026 03:28:47 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases</link>
