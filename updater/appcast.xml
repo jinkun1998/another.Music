@@ -5,6 +5,28 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.3.0-beta.1</title>
+            <pubDate>Thu, 17 Dec 2026 14:35:00 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.3.0-beta.1</link>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:version>84</sparkle:version>
+            <sparkle:shortVersionString>10.3.0-beta.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.3.0-beta.1</h3></div>
+<ul>
+<li><strong>Cross-Platform Desktop Beta</strong>: Native Windows and Linux apps now share the macOS music core, playback rules, Home and Search layouts, About screen, random-play behavior, and updater logic.</li>
+<li><strong>Reliable Playback</strong>: Fixed stream resolution, UTF-8 metadata, seeking, previous/next transitions, pause fades, AutoMix, and Windows mpv IPC across supported platforms.</li>
+<li><strong>Correct Unicode</strong>: Desktop builds bundle Inter fonts so Vietnamese and other Unicode text renders correctly.</li>
+<li><strong>Desktop Updates</strong>: Added architecture-aware in-app checks for Windows MSI and Linux Debian packages on x86_64 and ARM64.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.1/anotherMusic-10.3.0-beta.1-macos.dmg" length="5979255" type="application/octet-stream" sparkle:edSignature="5m7uXfkdLqbArmU19KPne/q4UY5cRs3jnYBc46rfxFByVrqmL3HNFPFEBtwaE28Tj94c4TDyVNPuJZl/a7m4CQ=="/>
+            <another:artifact platform="windows-x86_64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.1/anotherMusic-10.3.0-beta.1-windows-x86_64.msi" length="177940982" />
+            <another:artifact platform="windows-arm64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.1/anotherMusic-10.3.0-beta.1-windows-arm64.msi" length="151420298" />
+            <another:artifact platform="linux-x86_64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.1/anotherMusic-10.3.0-beta.1-linux-x86_64.deb" length="95748580" />
+            <another:artifact platform="linux-arm64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.1/anotherMusic-10.3.0-beta.1-linux-arm64.deb" length="95290074" />
+        </item>
+        <item>
             <title>10.2.1</title>
             <pubDate>Tue, 15 Dec 2026 02:11:42 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases</link>
