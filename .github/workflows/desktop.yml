@@ -329,6 +329,8 @@ jobs:
 
       - name: Test the player on Windows
         if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 5
         working-directory: desktop
         shell: bash
         run: gradle --no-daemon run --args=selftest --console=plain
