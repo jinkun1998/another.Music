@@ -158,6 +158,18 @@ jobs:
           Write-Host "found $($swift.FullName)"
           Add-Content $env:GITHUB_PATH $swift.Directory.FullName
 
+          # the Windows toolchain keeps its standard library in the matching platform SDK
+          $platform = Get-ChildItem "$env:LOCALAPPDATA\Programs\Swift\Platforms" -Directory -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($platform) {
+            $sdkRoot = Join-Path $platform.FullName "Windows.platform\Developer\SDKs\Windows.sdk"
+            if (Test-Path $sdkRoot) {
+              Write-Host "the Swift platform SDK is in $sdkRoot"
+              $env:SDKROOT = $sdkRoot
+              "SDKROOT=$sdkRoot" >> $env:GITHUB_ENV
+            }
+          }
+
           # the installer lays the toolchain down through swiftly, so the shim has to be
           # on the path and the version has to be picked before the driver will start
           $shim = "$env:USERPROFILE\.swiftly\bin"
