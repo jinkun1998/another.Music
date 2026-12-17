@@ -451,6 +451,7 @@ private struct SearchResultRow: View {
         let subtitle: String = {
             switch item.kind {
             case .song: return item.artist
+            case .video: return "Video" + (item.artist.isEmpty ? "" : " • \(item.artist)")
             case .album: return "Album" + (item.artist.isEmpty ? "" : " • \(item.artist)")
             case .playlist: return "Playlist"
             case .artist: return "Artist"
@@ -460,6 +461,7 @@ private struct SearchResultRow: View {
         let iconName: String = {
             switch item.kind {
             case .song: return "music.note"
+            case .video: return "play.rectangle.fill"
             case .album: return "square.stack.fill"
             case .playlist: return "music.note.list"
             case .artist: return "person.crop.circle"
@@ -471,6 +473,8 @@ private struct SearchResultRow: View {
         Button(action: {
             switch item.kind {
             case .song:
+                onPlay(item, [item])
+            case .video:
                 onPlay(item, [item])
             case .album:
                 onNavigateAlbum?(item.browseId ?? item.id)

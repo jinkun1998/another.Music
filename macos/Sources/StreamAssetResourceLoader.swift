@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
+import anotherMusicCore
 
 final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     // ponytail: YouTube caps compatible ranged requests at 1 MB; use its advertised chunk size if that changes.
@@ -8,13 +9,20 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
     private let queue = DispatchQueue(label: "com.jinkun1998.anothermusic.stream-loader")
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    func makeAsset(remoteURL: URL) -> AVURLAsset {
+    func makeAsset(remoteURL: URL, userAgent: String = playbackUserAgent) -> AVURLAsset {
         let encoded = Data(remoteURL.absoluteString.utf8)
             .base64EncodedString()
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "=", with: "")
-        let localURL = URL(string: "anothermusic-stream://audio/\(encoded)")!
+        var components = URLComponents()
+        components.scheme = "anothermusic-stream"
+        components.host = "audio"
+        components.path = "/\(encoded)"
+        components.queryItems = [URLQueryItem(name: "userAgent", value: userAgent)]
+        guard let localURL = components.url else {
+            preconditionFailure("Could not create stream asset URL")
+        }
         let asset = AVURLAsset(url: localURL)
         asset.resourceLoader.setDelegate(self, queue: queue)
         return asset
@@ -24,7 +32,7 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
         _ resourceLoader: AVAssetResourceLoader,
         shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
     ) -> Bool {
-        guard let remoteURL = remoteURL(for: loadingRequest.request.url) else {
+        guard let remoteRequest = remoteRequest(for: loadingRequest.request.url) else {
             loadingRequest.finishLoading(with: URLError(.badURL))
             return false
         }
@@ -51,7 +59,8 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
                     try Task.checkCancellation()
                     let chunkEnd = min(currentOffset + Self.maximumRangeSize - 1, targetEnd)
                     let (data, response) = try await Self.fetch(
-                        remoteURL: remoteURL,
+                        remoteURL: remoteRequest.url,
+                        userAgent: remoteRequest.userAgent,
                         offset: currentOffset,
                         end: chunkEnd
                     )
@@ -93,8 +102,10 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
         tasks.removeValue(forKey: requestID)?.cancel()
     }
 
-    private func remoteURL(for localURL: URL?) -> URL? {
-        guard let encoded = localURL?.lastPathComponent, !encoded.isEmpty else { return nil }
+    private func remoteRequest(for localURL: URL?) -> (url: URL, userAgent: String)? {
+        guard let localURL else { return nil }
+        let encoded = localURL.lastPathComponent
+        guard !encoded.isEmpty else { return nil }
         var base64 = encoded
             .replacingOccurrences(of: "_", with: "/")
             .replacingOccurrences(of: "-", with: "+")
@@ -102,7 +113,12 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
         base64 += padding
         guard let data = Data(base64Encoded: base64),
               let value = String(data: data, encoding: .utf8) else { return nil }
-        return URL(string: value)
+        guard let remoteURL = URL(string: value) else { return nil }
+        let userAgent = URLComponents(url: localURL, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name == "userAgent" })?
+            .value ?? playbackUserAgent
+        return (remoteURL, userAgent)
     }
 
     private static func totalLength(from response: HTTPURLResponse) -> Int64 {
@@ -114,9 +130,14 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
         return response.expectedContentLength
     }
 
-    private static func fetch(remoteURL: URL, offset: Int, end: Int) async throws -> (Data, HTTPURLResponse) {
+    private static func fetch(
+        remoteURL: URL,
+        userAgent: String,
+        offset: Int,
+        end: Int
+    ) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: remoteURL)
-        request.setValue(playbackUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let httpResponse = response as? HTTPURLResponse,

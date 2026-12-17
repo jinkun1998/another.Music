@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.BufferedReader
@@ -51,9 +52,13 @@ class MpvIpcDeck(
     private var reader: BufferedReader? = null
     private var endpointPath: String? = null
     private var nextId = 1
+    @Volatile private var requestedVolume = 0f
+    @Volatile private var processExitCode: Int? = null
+    @Volatile private var processError = ""
 
     override fun play(url: String, userAgent: String) {
         start(userAgent)
+        command("set", "user-agent", userAgent)
         command("loadfile", url, "replace")
     }
 
@@ -71,7 +76,10 @@ class MpvIpcDeck(
 
     override fun setVolume(volume: Float) {
         val percent = volume.coerceIn(0f, 1f) * 100f
-        command("set", "volume", String.format(Locale.ROOT, "%.3f", percent))
+        requestedVolume = volume.coerceIn(0f, 1f)
+        if (process != null) {
+            command("set", "volume", String.format(Locale.ROOT, "%.3f", percent))
+        }
     }
 
     override fun seekTo(seconds: Double) {
@@ -88,6 +96,7 @@ class MpvIpcDeck(
     override fun durationSeconds(): Double? = property("duration")?.toDoubleOrNull()
 
     override fun close() {
+        processExitCode = processExitCode ?: process?.let { runCatching { it.exitValue() }.getOrNull() }
         try {
             writer?.close()
             reader?.close()
@@ -116,30 +125,64 @@ class MpvIpcDeck(
         close()
         val endpoint = ipcEndpoint()
         endpointPath = endpoint.argument
-        val started = ProcessBuilder(
-            mpvPath,
-            "--no-config",
-            "--idle=yes",
-            "--terminal=no",
-            "--keep-open=yes",
-            "--input-ipc-server=${endpoint.argument}",
-            "--ao=$audioOutput",
-            "--user-agent=$userAgent",
-            "--volume=0"
-        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
-        process = started
-
-        if (!connect(endpoint)) {
-            close()
-            throw IOException("mpv did not open its IPC endpoint ${endpoint.argument}")
+        val started = try {
+            ProcessBuilder(
+                mpvPath,
+                "--no-config",
+                "--idle=yes",
+                "--terminal=no",
+                "--video=no",
+                "--audio-display=no",
+                "--ytdl=no",
+                "--demuxer=lavf",
+                "--keep-open=yes",
+                "--input-ipc-server=${endpoint.argument}",
+                "--ao=$audioOutput",
+                "--user-agent=$userAgent",
+                "--volume=${String.format(Locale.ROOT, "%.3f", requestedVolume * 100f)}"
+            ).redirectError(ProcessBuilder.Redirect.PIPE).start()
+        } catch (error: Exception) {
+            throw error
         }
+        process = started
+        started.onExit().thenAccept { finished -> processExitCode = finished.exitValue() }
+        Thread {
+            runCatching {
+                started.errorStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    reader.forEachLine { line ->
+                        if (processError.length < 8_192) {
+                            processError += if (processError.isEmpty()) line else "\n$line"
+                        }
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            name = "mpv-error-reader"
+            start()
+        }
+
+        try {
+            connect(endpoint)
+        } catch (error: Exception) {
+            val exitCode = runCatching { started.exitValue() }.getOrNull()
+            val detail = processError.trim()
+            close()
+            throw IOException(
+                listOfNotNull(error.message, detail.takeIf { it.isNotBlank() }, exitCode?.let { "mpv exit $it" })
+                    .joinToString(": "),
+                error
+            )
+        }
+        setVolume(requestedVolume)
     }
 
     private fun connect(endpoint: IpcEndpoint): Boolean {
+        var lastError: Exception? = null
         repeat(100) {
             try {
                 if (endpoint.windows) {
-                    val pipe = WindowsPipe.open(endpoint.argument)
+                    val pipe = WindowsPipe.connect(endpoint.argument)
                     windowsPipe = pipe
                     input = BufferedInputStream(pipe.input)
                     output = pipe.output
@@ -153,7 +196,8 @@ class MpvIpcDeck(
                 writer = BufferedWriter(OutputStreamWriter(output!!, Charsets.UTF_8))
                 reader = BufferedReader(InputStreamReader(input!!, Charsets.UTF_8))
                 return true
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                lastError = error
                 channel?.close()
                 channel = null
                 windowsPipe?.close()
@@ -161,7 +205,7 @@ class MpvIpcDeck(
                 Thread.sleep(100)
             }
         }
-        return false
+        throw IOException("mpv did not open its IPC endpoint ${endpoint.argument}", lastError)
     }
 
     private fun ipcEndpoint(): IpcEndpoint {
@@ -175,32 +219,52 @@ class MpvIpcDeck(
     }
 
     private fun command(vararg parts: String) {
-        val payload = buildJsonObject {
-            put("command", kotlinx.serialization.json.JsonArray(parts.map { JsonPrimitive(it) }))
+        if (parts.firstOrNull() != "loadfile") {
+            val payload = buildJsonObject {
+                put("command", kotlinx.serialization.json.JsonArray(parts.map { JsonPrimitive(it) }))
+                put("async", JsonPrimitive(true))
+            }
+            synchronized(ipcLock) { write(payload) }
+            return
         }
-        synchronized(ipcLock) { write(payload) }
+        val response = request(parts.toList()) ?: return
+        val error = response["error"]?.jsonPrimitive?.contentOrNull
+        if (!error.isNullOrBlank() && error != "success") {
+            throw IOException("mpv rejected ${parts.firstOrNull().orEmpty()}: $error")
+        }
     }
 
-    private fun property(name: String): String? {
+    private fun request(parts: List<String>): JsonObject? {
+        if (writer == null || process == null) return null
         val id = nextId++
         val payload = buildJsonObject {
-            put("command", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive("get_property"), JsonPrimitive(name))))
+            put("command", kotlinx.serialization.json.JsonArray(parts.map { JsonPrimitive(it) }))
             put("request_id", JsonPrimitive(id))
         }
-        synchronized(ipcLock) {
-            write(payload)
-            // the answer comes back as an event, so read until the matching one shows up
-            while (true) {
-                val line = readLine() ?: return null
-                val parsed = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
-                if (parsed != null) {
-                    val replyId = parsed["request_id"]?.jsonPrimitive?.content
-                    if (replyId == id.toString()) {
-                        return parsed["data"]?.jsonPrimitive?.content
+        try {
+            synchronized(ipcLock) {
+                write(payload)
+                while (true) {
+                    val line = readLine() ?: return null
+                    val parsed = runCatching { json.parseToJsonElement(line).jsonObject }.getOrNull()
+                    if (parsed != null && parsed["request_id"]?.jsonPrimitive?.contentOrNull == id.toString()) {
+                        return parsed
                     }
                 }
             }
+        } catch (error: IOException) {
+            if (writer == null || process == null) return null
+            val exit = processExitCode?.let { "mpv exit $it" }
+            val detail = processError.trim().takeIf { it.isNotBlank() }
+            throw IOException(
+                listOfNotNull(error.message, exit, detail).joinToString(": "),
+                error
+            )
         }
+    }
+
+    private fun property(name: String): String? {
+        return request(listOf("get_property", name))?.get("data")?.jsonPrimitive?.contentOrNull
     }
 
     private fun write(payload: JsonObject) {
@@ -267,6 +331,7 @@ private class WindowsPipe private constructor(
             val readSize = minOf(length, buffer.size)
             if (!api.ReadFile(handle, buffer, readSize, count, null)) return -1
             val read = count.value
+            if (read == 0) return -1
             System.arraycopy(buffer, 0, target, offset, minOf(length, read))
             return minOf(length, read)
         }
@@ -284,7 +349,7 @@ private class WindowsPipe private constructor(
                 val chunk = source.copyOfRange(offset + writtenTotal, offset + length)
                 if (!api.WriteFile(handle, chunk, chunk.size, count, null)) {
                     throw IOException(
-                        "could not write to the mpv pipe $path (handle $handle, Windows error ${Native.getLastError()})"
+                        "could not write to the mpv pipe $path (Windows error ${Native.getLastError()})"
                     )
                 }
                 if (count.value <= 0) throw IOException("the mpv pipe stopped accepting writes")
@@ -300,20 +365,21 @@ private class WindowsPipe private constructor(
     companion object {
         private val api: WindowsPipeApi by lazy { Native.load("kernel32", WindowsPipeApi::class.java) }
 
-        fun open(path: String): WindowsPipe {
-            val handle = api.CreateFileW(
+        fun connect(path: String): WindowsPipe {
+            val client = api.CreateFileW(
                 WString(path),
                 0xC0000000.toInt(),
-                0,
+                3,
                 null,
                 3,
-                0x80,
+                0,
                 null
             )
-            if (handle == null || Pointer.nativeValue(handle) == -1L) {
-                throw IOException("could not open the mpv pipe $path (Windows error ${Native.getLastError()})")
+            if (client == null || Pointer.nativeValue(client) == -1L) {
+                throw IOException("could not connect the mpv pipe $path (Windows error ${Native.getLastError()})")
             }
-            return WindowsPipe(api, handle, path)
+            return WindowsPipe(api, client, path)
         }
+
     }
 }

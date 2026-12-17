@@ -674,7 +674,7 @@ public final class InnerTubeService: Sendable {
             guard let shelf else { continue }
             for c in shelf["contents"] as? [[String: Any]] ?? [] {
                 if let item = c["musicResponsiveListItemRenderer"] as? [String: Any],
-                   let parsed = parseResponsiveItem(item, fallbackArtist: artist, fallbackThumbnail: thumbnail),
+                   let parsed = parseResponsiveItem(item, fallbackArtist: artist, fallbackThumbnail: thumbnail, allowAnyVideo: true),
                    parsed.kind == .song {
                     tracks.append(parsed)
                 }
@@ -1038,8 +1038,15 @@ public final class InnerTubeService: Sendable {
     }
 
     public func resolveStreamDetailed(videoId: String) async -> StreamFormatInfo? {
-        guard let url = URL(string: "https://music.youtube.com/youtubei/v1/player") else { return nil }
+        if let anonymous = await resolveStreamDetailed(videoId: videoId, auth: nil) {
+            return anonymous
+        }
         let auth = await InnerTubeService.authProvider?.currentAuthSnapshot()
+        return await resolveStreamDetailed(videoId: videoId, auth: auth)
+    }
+
+    private func resolveStreamDetailed(videoId: String, auth: YouTubeAuthSnapshot?) async -> StreamFormatInfo? {
+        guard let url = URL(string: "https://music.youtube.com/youtubei/v1/player") else { return nil }
         let visitor: String?
         if let authVisitor = auth?.visitorData {
             visitor = authVisitor
@@ -1050,13 +1057,13 @@ public final class InnerTubeService: Sendable {
         let clients: [[String: String]] = [
             [
                 "clientName": "VISIONOS",
-                "clientVersion": "1.02",
+                "clientVersion": "0.1",
                 "clientId": "101",
                 "osName": "visionOS",
-                "osVersion": "26.5.23O471",
+                "osVersion": "1.3.21O771",
                 "deviceMake": "Apple",
-                "deviceModel": "RealityDevice17,1",
-                "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+                "deviceModel": "RealityDevice14,1",
+                "userAgent": playbackUserAgent
             ],
             [
                 "clientName": "ANDROID",
@@ -1181,7 +1188,8 @@ public final class InnerTubeService: Sendable {
                     contentLengthBytes: contentLength,
                     audioQualityLabel: qualityLabel,
                     loudnessDb: loudnessDb,
-                    clientName: client["clientName"] ?? "VISIONOS"
+                    clientName: client["clientName"] ?? "VISIONOS",
+                    userAgent: client["userAgent"] ?? playbackUserAgent
                 )
             }
         }
@@ -1213,10 +1221,11 @@ public final class InnerTubeService: Sendable {
         return nil
     }
 
-    private func parseResponsiveItem(
+    func parseResponsiveItem(
         _ item: [String: Any],
         fallbackArtist: String? = nil,
-        fallbackThumbnail: String? = nil
+        fallbackThumbnail: String? = nil,
+        allowAnyVideo: Bool = false
     ) -> SongItem? {
         let flex = item["flexColumns"] as? [[String: Any]] ?? []
         guard !flex.isEmpty else { return nil }
@@ -1227,12 +1236,14 @@ public final class InnerTubeService: Sendable {
 
         let firstNav = firstRuns?.first?["navigationEndpoint"] as? [String: Any]
         var vid = (firstNav?["watchEndpoint"] as? [String: Any])?["videoId"] as? String
+        var playbackNav = firstNav
 
         if vid == nil {
             let overlay = item["overlay"] as? [String: Any]
             let thumbOverlay = overlay?["musicItemThumbnailOverlayRenderer"] as? [String: Any]
             let btn = (thumbOverlay?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any]
             let playNav = btn?["playNavigationEndpoint"] as? [String: Any]
+            playbackNav = playNav
             let watch = playNav?["watchEndpoint"] as? [String: Any]
             vid = watch?["videoId"] as? String
         }
@@ -1260,7 +1271,14 @@ public final class InnerTubeService: Sendable {
         }
 
         if let vid {
-            return SongItem(id: vid, title: title, artist: artist, duration: duration, thumbnail: thumb, kind: .song)
+            let kind: MediaItemKind
+            if allowAnyVideo {
+                kind = .song
+            } else {
+                guard let parsedKind = Self.responsiveItemKind(item, navigationEndpoint: playbackNav) else { return nil }
+                kind = parsedKind
+            }
+            return SongItem(id: vid, title: title, artist: artist, duration: duration, thumbnail: thumb, kind: kind)
         }
 
         let browse = extractBrowse(from: item["navigationEndpoint"] as? [String: Any]) ?? extractBrowse(from: firstNav)
@@ -1269,6 +1287,33 @@ public final class InnerTubeService: Sendable {
         }
 
         return nil
+    }
+
+    nonisolated static func responsiveItemKind(_ item: [String: Any], navigationEndpoint: [String: Any]?) -> MediaItemKind? {
+        if let videoType = musicVideoType(from: navigationEndpoint) {
+            switch videoType {
+            case "MUSIC_VIDEO_TYPE_ATV": return .song
+            case "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC": return .video
+            default: return nil
+            }
+        }
+
+        let flex = item["flexColumns"] as? [[String: Any]] ?? []
+        guard flex.count >= 2 else { return nil }
+        let runs = (flex[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any]
+        let label = (runs?["runs"] as? [[String: Any]])?.first?["text"] as? String
+        switch label {
+        case "Song": return .song
+        case "Video": return .video
+        default: return nil
+        }
+    }
+
+    nonisolated private static func musicVideoType(from endpoint: [String: Any]?) -> String? {
+        let watch = endpoint?["watchEndpoint"] as? [String: Any]
+        let configs = watch?["watchEndpointMusicSupportedConfigs"] as? [String: Any]
+        let musicConfig = configs?["watchEndpointMusicConfig"] as? [String: Any]
+        return musicConfig?["musicVideoType"] as? String
     }
 
     private func parseTwoRowItem(_ twoRow: [String: Any]) -> SongItem? {

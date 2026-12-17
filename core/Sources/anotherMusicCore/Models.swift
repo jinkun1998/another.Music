@@ -2,6 +2,7 @@ import Foundation
 
 public enum MediaItemKind: String, Codable, Sendable {
     case song
+    case video
     case album
     case playlist
     case artist

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:another="https://github.com/jinkun1998/another.Music/appcast" version="2.0">
     <channel>
         <title>anotherMusic</title>
         <link>https://github.com/jinkun1998/another.Music/releases</link>

@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import anotherMusicCore
 
 public enum SettingsCategory: String, CaseIterable, Identifiable {
     case customisation = "Customisation"
@@ -647,7 +648,7 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
     // MARK: - About (Clean, Minimal, using App Icon)
     private var aboutSection: some View {
         VStack(alignment: .leading, spacing: 20) {
-            sectionHeader(title: "About", subtitle: "anotherMusic")
+            sectionHeader(title: "About", subtitle: AppIdentity.displayName)
 
             SettingsGroupCard {
                 HStack(spacing: 20) {
@@ -666,7 +667,7 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("anotherMusic")
+                        Text(AppIdentity.displayName)
                             .font(.system(size: 22, weight: .bold, design: .rounded))
                             .foregroundColor(.white)
 
@@ -674,7 +675,11 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
                             .font(.system(size: 13, weight: .medium, design: .monospaced))
                             .foregroundColor(.white.opacity(0.55))
 
-                        Text("Compatible with Mochy Music & YouTube InnerTube")
+                        Text(AppIdentity.tagline)
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.45))
+
+                        Text(AppMetadata.compatibility)
                             .font(.system(size: 12))
                             .foregroundColor(.white.opacity(0.45))
                             .padding(.top, 2)
@@ -735,7 +740,7 @@ public enum SettingsCategory: String, CaseIterable, Identifiable {
                     SettingsRow(
                         icon: "heart.fill",
                         title: "GitHub Sponsors",
-                        subtitle: "Support anotherMusic and open-source development"
+                        subtitle: "Support \(AppIdentity.displayName) and open-source development"
                     ) {
                         Button {
                             if let url = URL(string: "https://github.com/sponsors/jinkun1998") {

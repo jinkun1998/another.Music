@@ -1,10 +1,20 @@
 import XCTest
 @testable import anotherMusic
+import anotherMusicCore
 
 /// Checks this app against `shared/feature-spec.json`, the file every app agrees on. If a curve
 /// or a setting changes in one app and not in the others, this test says so.
 final class FeatureSpecTests: XCTestCase {
     private struct Spec: Decodable {
+        struct Identity: Decodable {
+            let displayName: String
+            let familyName: String
+            let tagline: String
+            let navigationSections: [String]
+            let repeatModes: [String]
+            let sleepTimerOptions: [String]
+            let searchFilters: [String]
+        }
         struct Transition: Decodable {
             struct Blend: Decodable {
                 let defaultSeconds: Double
@@ -39,6 +49,7 @@ final class FeatureSpecTests: XCTestCase {
             let userAgent: String
             let visitorDataUrl: String
         }
+        let identity: Identity
         let transitions: Transition
         let linkResolver: Resolver
         let stream: Stream
@@ -60,6 +71,17 @@ final class FeatureSpecTests: XCTestCase {
     func testTransitionModesMatch() throws {
         let spec = try spec()
         XCTAssertEqual(TransitionSpec.modeNames, spec.transitions.modes)
+    }
+
+    func testIdentityAndNavigationMatch() throws {
+        let spec = try spec()
+        XCTAssertEqual(AppIdentity.displayName, spec.identity.displayName)
+        XCTAssertEqual(AppIdentity.familyName, spec.identity.familyName)
+        XCTAssertEqual(AppIdentity.tagline, spec.identity.tagline)
+        XCTAssertEqual(AppIdentity.navigationSections, spec.identity.navigationSections)
+        XCTAssertEqual(RepeatMode.allCases.map(\.rawValue), spec.identity.repeatModes)
+        XCTAssertEqual(SleepTimerOption.allCases.map(\.rawValue), spec.identity.sleepTimerOptions)
+        XCTAssertEqual(SearchFilterType.allCases.map(\.rawValue), spec.identity.searchFilters)
     }
 
     func testAutoMixCurveMatches() throws {

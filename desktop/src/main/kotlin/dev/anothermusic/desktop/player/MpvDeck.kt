@@ -17,6 +17,7 @@ class MpvDeck(userAgent: String) : PlayerEngine {
         Mpv.lib.mpv_set_option_string(handle, "video", "no")
         Mpv.lib.mpv_set_option_string(handle, "audio-display", "no")
         Mpv.lib.mpv_set_option_string(handle, "idle", "yes")
+        Mpv.lib.mpv_set_option_string(handle, "ytdl", "no")
         // googlevideo rejects requests without a browser user agent
         Mpv.lib.mpv_set_option_string(handle, "user-agent", userAgent)
         Mpv.lib.mpv_set_option_string(handle, "volume", "0")
@@ -26,7 +27,10 @@ class MpvDeck(userAgent: String) : PlayerEngine {
 
     override fun play(url: String, userAgent: String) {
         synchronized(lock) {
-            if (!closed) Mpv.lib.mpv_command_string(handle, "loadfile ${quote(url)} replace")
+            if (!closed) {
+                Mpv.lib.mpv_set_property_string(handle, "user-agent", userAgent)
+                Mpv.lib.mpv_command_string(handle, "loadfile ${quote(url)} replace")
+            }
         }
     }
 

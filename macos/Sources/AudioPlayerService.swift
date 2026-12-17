@@ -1,29 +1,13 @@
-public enum SleepTimerOption: String, CaseIterable, Sendable {
-    case off = "Off"
-    case min15 = "15 min"
-    case min30 = "30 min"
-    case min45 = "45 min"
-    case min60 = "60 min"
-    case endOfTrack = "End of track"
-}
-
+import anotherMusicCore
 import Foundation
 import AVFoundation
 import MediaPlayer
 import Combine
 import AppKit
 
-public enum TransitionMode: String, CaseIterable, Sendable {
-    case automix = "Auto Mix"
-    case crossfade = "Cross Fade"
-    case off = "Off"
-}
-
-public enum RepeatMode: String, CaseIterable, Sendable {
-    case off
-    case all
-    case one
-}
+public typealias SleepTimerOption = anotherMusicCore.SleepTimerOption
+public typealias TransitionMode = anotherMusicCore.TransitionMode
+public typealias RepeatMode = anotherMusicCore.RepeatMode
 
 /// What macOS asks the app to do from the Control Center, AirPods or keyboard.
 /// AirPods going into their case sends `.pause`, so a pause must never be treated as
@@ -597,7 +581,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
         }
         statusObservation = nil
 
-        let asset = streamResourceLoader.makeAsset(remoteURL: url)
+        let asset = streamResourceLoader.makeAsset(remoteURL: url, userAgent: streamInfo.userAgent)
         let item = AVPlayerItem(asset: asset)
         item.audioTimePitchAlgorithm = .timeDomain
 
@@ -774,7 +758,7 @@ public final class AudioPlayerService: NSObject, ObservableObject {
                 self.preloadTask = nil
                 return
             }
-            let headers = ["User-Agent": playbackUserAgent]
+            let headers = ["User-Agent": stream.userAgent]
             let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
             let item = AVPlayerItem(asset: asset)
             item.audioTimePitchAlgorithm = .timeDomain

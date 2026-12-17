@@ -1,14 +1,18 @@
 package dev.anothermusic.desktop
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -26,15 +30,18 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.anothermusic.desktop.core.CoreSong
@@ -42,37 +49,28 @@ import dev.anothermusic.desktop.core.CoverImageImpl
 
 /**
  * The bar at the bottom, laid out like the macOS app: the mini player on the left, the tabs on
- * the right, and a progress line along the bottom.
+ * the right.
  */
 @Composable
 fun PlayerBar(state: AppState) {
-    Box {
+    Box(contentAlignment = Alignment.Center) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(32.dp))
-                .background(Theme.glass.copy(alpha = 0.92f))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(32.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .background(Theme.glass.copy(alpha = 0.88f))
+                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(32.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             state.currentSong?.let { song ->
                 MiniPlayerInfo(song = song, state = state)
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 TransportControls(state)
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Box(Modifier.width(1.dp).height(26.dp).background(Theme.hairline))
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(6.dp))
             }
-            Spacer(Modifier.weight(1f))
             Tabs(state)
-        }
-        if (state.currentSong != null && state.duration > 0.0) {
-            LinearProgressIndicator(
-                progress = { (state.position / state.duration).toFloat().coerceIn(0f, 1f) },
-                color = Color.White.copy(alpha = 0.82f),
-                trackColor = Color.Transparent,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)
-            )
         }
     }
 }
@@ -82,12 +80,12 @@ private fun MiniPlayerInfo(song: CoreSong, state: AppState) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable { state.isPlayerExpanded = true }
-            .padding(end = 6.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(role = Role.Button) { state.isPlayerExpanded = true }
+                .padding(end = 4.dp)
     ) {
         Box(
-            modifier = Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center
         ) {
             CoverImageImpl(
@@ -103,11 +101,12 @@ private fun MiniPlayerInfo(song: CoreSong, state: AppState) {
                 )
             }
         }
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.width(150.dp)) {
+        Spacer(Modifier.width(9.dp))
+        Column(modifier = Modifier.width(140.dp)) {
             Text(
                 song.title,
                 style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
                 color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -135,38 +134,100 @@ private fun MiniPlayerInfo(song: CoreSong, state: AppState) {
 
 @Composable
 private fun TransportControls(state: AppState) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        IconButton(onClick = { state.playPrevious() }) {
-            Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White.copy(alpha = 0.8f))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        TransportButton(
+            size = 30.dp,
+            onClick = { state.playPrevious() }
+        ) {
+            Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White.copy(alpha = 0.78f))
         }
-        IconButton(onClick = { state.togglePlay() }) {
+        TransportButton(
+            size = 36.dp,
+            emphasized = true,
+            onClick = { state.togglePlay() }
+        ) {
             Icon(
                 if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 if (state.isPlaying) "Pause" else "Play",
                 tint = Color.White,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
-        IconButton(onClick = { state.playNext() }) {
+        TransportButton(
+            size = 30.dp,
+            onClick = { state.playNext() }
+        ) {
             Icon(Icons.Filled.SkipNext, "Next", tint = Color.White.copy(alpha = 0.8f))
         }
     }
 }
 
 @Composable
+private fun TransportButton(
+    size: androidx.compose.ui.unit.Dp,
+    emphasized: Boolean = false,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f),
+        label = "transport-press"
+    )
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (emphasized) Color.White.copy(alpha = 0.15f) else Color.Transparent)
+            .then(if (emphasized) Modifier.border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape) else Modifier)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(interactionSource = interactionSource, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
 private fun Tabs(state: AppState) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (tab in DesktopTabs.entries) {
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        for (tab in DesktopTabs.entries.filter { it.title in state.appMetadata.navigationSections }) {
             val selected = state.selectedTab == tab.title
+            val interactionSource = remember(tab) { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+            val scale by animateFloatAsState(
+                targetValue = if (pressed) 0.88f else 1f,
+                animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f),
+                label = "tab-press"
+            )
+            val selectionAlpha by animateFloatAsState(
+                targetValue = if (selected) 0.18f else 0f,
+                animationSpec = tween(160),
+                label = "tab-selection"
+            )
             Box(
                 modifier = Modifier
-                    .size(width = 46.dp, height = 40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(if (selected) Color.White.copy(alpha = 0.20f) else Color.Transparent)
-                    .clickable { state.selectedTab = tab.title },
+                    .size(width = 44.dp, height = 38.dp)
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(Color.White.copy(alpha = selectionAlpha))
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clickable(interactionSource = interactionSource, role = Role.Tab) { state.selectedTab = tab.title },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(tab.icon, tab.title, tint = if (selected) Color.White else Color.White.copy(alpha = 0.55f))
+                Icon(
+                    tab.icon,
+                    tab.title,
+                    tint = if (selected) Color.White else Color.White.copy(alpha = 0.52f),
+                    modifier = Modifier.size(19.dp)
+                )
             }
         }
     }

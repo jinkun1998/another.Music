@@ -22,14 +22,17 @@ class CrossfadeEngine(
     /** "Auto Mix", "Cross Fade" or "Off", the same names the macOS app uses. */
     var transitionMode: String = "Auto Mix"
 
-    private var outgoing: PlayerEngine = newDeck(userAgent)
-    private var incoming: PlayerEngine = newDeck(userAgent)
+    private var outgoing: PlayerEngine? = null
+    private var incoming: PlayerEngine? = null
     private var outputVolume = 1f
 
     private fun newDeck(userAgent: String): PlayerEngine {
         // the windows build of mpv has no library, so there the program is driven over its ipc
         val program = Mpv.programPath
-        return if (Mpv.hasLibrary || program == null) {
+        val linux = System.getProperty("os.name").orEmpty().contains("Linux")
+        return if (linux && program != null) {
+            MpvIpcDeck(program, userAgent, Mpv.audioOutput)
+        } else if (Mpv.hasLibrary || program == null) {
             MpvDeck(userAgent)
         } else {
             MpvIpcDeck(program, userAgent, Mpv.audioOutput)
@@ -49,15 +52,21 @@ class CrossfadeEngine(
             return last.incoming.coerceIn(0f, 1f)
         }
 
-    fun currentDeck(): PlayerEngine = outgoing
+    fun currentDeck(): PlayerEngine? = outgoing
 
     fun play(url: String, streamUserAgent: String = userAgent) {
         fadeJob?.cancel()
+        pauseJob?.cancel()
         samples.clear()
-        outgoing.close()
-        outgoing = newDeck(streamUserAgent)
-        outgoing.setVolume(outputVolume)
-        outgoing.play(url, streamUserAgent)
+        outgoing?.close()
+        incoming?.close()
+        outgoing = null
+        incoming = null
+        newDeck(streamUserAgent).also { deck ->
+            outgoing = deck
+            deck.setVolume(outputVolume)
+            deck.play(url, streamUserAgent)
+        }
     }
 
     /**
@@ -73,8 +82,8 @@ class CrossfadeEngine(
     ) {
         fadeJob?.cancel()
         samples.clear()
-        val from = outgoing
-        val to = incoming
+        val from = outgoing ?: newDeck(userAgent).also { outgoing = it }
+        val to = incoming ?: newDeck(streamUserAgent).also { incoming = it }
         to.setVolume(0f)
         to.play(url, streamUserAgent)
 
@@ -111,11 +120,11 @@ class CrossfadeEngine(
             }
 
             ensureActive()
+            outgoing = to
+            incoming = null
             from.stop()
             from.close()
-            outgoing = to
-            incoming = from
-            outgoing.setVolume(outputVolume)
+            to.setVolume(outputVolume)
             onDone()
         }
     }
@@ -125,15 +134,15 @@ class CrossfadeEngine(
     /** Sets the volume of the deck that is playing. */
     fun setVolume(volume: Float) {
         outputVolume = volume.coerceIn(0f, 1f)
-        if (!isFading && pauseJob?.isActive != true) outgoing.setVolume(outputVolume)
+        if (!isFading && pauseJob?.isActive != true) outgoing?.setVolume(outputVolume)
     }
 
     fun pause(seconds: Double = TransitionSpec.PAUSE_FADE_SECONDS) {
         pauseJob?.cancel()
         fadeJob?.cancel()
         samples.clear()
-        incoming.pause()
-        val deck = outgoing
+        incoming?.pause()
+        val deck = outgoing ?: return
         pauseJob = scope.launch {
             val started = System.currentTimeMillis()
             val total = (seconds * 1000).toLong().coerceAtLeast(1)
@@ -151,23 +160,25 @@ class CrossfadeEngine(
 
     fun resume() {
         pauseJob?.cancel()
-        outgoing.setVolume(outputVolume)
-        outgoing.resume()
+        outgoing?.setVolume(outputVolume)
+        outgoing?.resume()
     }
 
     fun stop() {
         pauseJob?.cancel()
         fadeJob?.cancel()
         samples.clear()
-        outgoing.stop()
-        incoming.stop()
+        outgoing?.stop()
+        incoming?.stop()
     }
 
     fun close() {
         pauseJob?.cancel()
         fadeJob?.cancel()
-        outgoing.close()
-        incoming.close()
+        outgoing?.close()
+        incoming?.close()
+        outgoing = null
+        incoming = null
     }
 }
 

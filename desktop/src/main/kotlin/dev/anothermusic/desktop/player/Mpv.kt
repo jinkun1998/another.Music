@@ -47,7 +47,14 @@ internal object Mpv {
      * The audio output to use. "auto" picks the system device, "null" plays without one, which
      * is what a build machine has.
      */
-    val audioOutput: String = System.getenv("ANOTHERMUSIC_AUDIO_OUTPUT") ?: "auto"
+    val audioOutput: String = System.getenv("ANOTHERMUSIC_AUDIO_OUTPUT") ?: run {
+        val osName = System.getProperty("os.name").orEmpty()
+        when {
+            osName.contains("Windows") -> "wasapi"
+            osName.contains("Linux") -> "pulse"
+            else -> "auto"
+        }
+    }
 
     /** True when the shared library is there, so the player can link to it. */
     val hasLibrary: Boolean
@@ -72,10 +79,18 @@ internal object Mpv {
             val search = System.getenv("PATH").orEmpty()
                 .split(File.pathSeparator)
                 .filter { it.isNotBlank() }
-            return candidates.firstOrNull { path ->
-                if (path.contains("/") || path.contains("\\")) File(path).exists()
-                else search.any { directory -> File(directory, path).exists() }
+            candidates.firstOrNull { path ->
+                path.contains("/") || path.contains("\\")
+            }?.let { path ->
+                if (File(path).exists()) return path
             }
+            candidates.forEach { candidate ->
+                search.forEach { directory ->
+                    val resolved = File(directory, candidate)
+                    if (resolved.exists()) return resolved.absolutePath
+                }
+            }
+            return null
         }
 
     private fun load(): MpvLibrary {

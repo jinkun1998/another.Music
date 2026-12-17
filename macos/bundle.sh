@@ -119,7 +119,7 @@ cat << PLIST > "$APP/Contents/Info.plist"
         </dict>
     </array>
     <key>SUFeedURL</key>
-    <string>https://raw.githubusercontent.com/jinkun1998/another.Music/macos-native/updater/appcast.xml</string>
+    <string>https://raw.githubusercontent.com/jinkun1998/another.Music/macos-window-linux-support/updater/appcast.xml</string>
     <key>SUPublicEDKey</key>
     <string>FqZ1FB+qUIACSl4kcOPplkb3Pr4Ri7WEOGZX2L127Js=</string>
     <key>SUEnableAutomaticChecks</key>

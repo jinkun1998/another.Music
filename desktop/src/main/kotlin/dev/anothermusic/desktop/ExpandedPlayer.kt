@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.anothermusic.desktop.core.CoreSong
+import kotlinx.coroutines.delay
 import kotlin.math.absoluteValue
 
 /**
@@ -366,12 +367,16 @@ private fun TrackHeader(song: CoreSong, state: AppState) {
             }
         }
         // the transition toggle, the same place the macOS app keeps it
-        val pulse by rememberInfiniteTransition(label = "transition-pulse").animateFloat(
-            initialValue = 0.95f,
-            targetValue = 1.10f,
-            animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse),
-            label = "transition-scale"
-        )
+        var pulse by remember { mutableStateOf(1f) }
+        LaunchedEffect(state.isTransitioning) {
+            pulse = 1f
+            while (state.isTransitioning) {
+                pulse = 1.10f
+                delay(325)
+                pulse = 0.95f
+                delay(325)
+            }
+        }
         Box(
             modifier = Modifier
                 .size(36.dp)
@@ -424,6 +429,7 @@ private fun Scrubber(state: AppState, modifier: androidx.compose.ui.Modifier = a
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf(0f) }
     val progress = if (state.duration > 0) (state.position / state.duration).toFloat() else 0f
+    val displayedPosition = if (dragging) state.duration * dragValue else state.position
 
     Column(modifier = modifier) {
         Slider(
@@ -439,7 +445,7 @@ private fun Scrubber(state: AppState, modifier: androidx.compose.ui.Modifier = a
             valueRange = 0f..1f
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatTime(state.position), color = Theme.tertiary, style = MaterialTheme.typography.bodySmall)
+            Text(formatTime(displayedPosition), color = Theme.tertiary, style = MaterialTheme.typography.bodySmall)
             Text(formatTime(state.duration), color = Theme.tertiary, style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -642,7 +648,7 @@ private fun ShareDialog(state: AppState, song: CoreSong, onCopy: (String) -> Uni
                 )
                 ShareRow("YouTube Music", url = "https://music.youtube.com/watch?v=${song.id}", onCopy = onCopy)
                 if (state.isResolvingShareLinks) {
-                    Text("Resolving links…", color = Theme.tertiary, style = MaterialTheme.typography.bodySmall)
+                    Text("Resolving links...", color = Theme.tertiary, style = MaterialTheme.typography.bodySmall)
                 } else if (state.shareLinks.isEmpty()) {
                     Text("No streaming links found", color = Theme.tertiary, style = MaterialTheme.typography.bodySmall)
                 } else {
@@ -749,7 +755,7 @@ private fun LyricsPanel(state: AppState, modifier: androidx.compose.ui.Modifier 
         }
         if (state.isTranslatingLyrics) {
             Text(
-                "Translating…",
+                "Translating...",
                 color = Theme.secondary,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.align(Alignment.TopCenter)

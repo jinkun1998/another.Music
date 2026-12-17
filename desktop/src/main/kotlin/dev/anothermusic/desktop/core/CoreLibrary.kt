@@ -55,7 +55,8 @@ private fun CoreSong.toJson(): JsonObject = buildJsonObject {
     put("id", id)
     put("title", title)
     put("artist", artist)
-    put("kind", "song")
+    put("kind", kind)
+    browseId?.let { put("browseId", it) }
     album?.let { put("album", it) }
     durationSeconds?.let { put("duration", it) }
     thumbnail?.let { put("thumbnail", it) }
@@ -67,5 +68,7 @@ private fun JsonObject.toSong() = CoreSong(
     artist = this["artist"]?.jsonPrimitive?.contentOrNull.orEmpty(),
     album = this["album"]?.jsonPrimitive?.contentOrNull,
     durationSeconds = this["duration"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
-    thumbnail = this["thumbnail"]?.jsonPrimitive?.contentOrNull
+    thumbnail = this["thumbnail"]?.jsonPrimitive?.contentOrNull,
+    kind = this["kind"]?.jsonPrimitive?.contentOrNull ?: "song",
+    browseId = this["browseId"]?.jsonPrimitive?.contentOrNull
 )

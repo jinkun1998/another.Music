@@ -22,9 +22,12 @@ fun coreBinaryPath(): String {
     }
     // the core sits in the project next door while developing, in either build
     val here = File(".").absoluteFile
-    for (kind in listOf("debug", "release")) {
-        val built = File(here, "../core-service/.build/$kind/$executable")
-        if (built.exists()) return built.absolutePath
+    val roots = generateSequence(here) { it.parentFile }.take(6)
+    for (root in roots) {
+        for (kind in listOf("release", "debug")) {
+            val built = File(root, "core-service/.build/$kind/$executable")
+            if (built.exists()) return built.absolutePath
+        }
     }
     return executable
 }

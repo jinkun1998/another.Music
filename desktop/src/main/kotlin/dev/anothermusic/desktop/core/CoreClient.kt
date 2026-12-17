@@ -2,7 +2,9 @@ package dev.anothermusic.desktop.core
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -27,6 +29,8 @@ class CoreClient(private val coreBinary: String) {
 
     private var process: Process? = null
     private var reader: Thread? = null
+    private var errorReader: Thread? = null
+    @Volatile private var lastError: String = ""
 
     @Synchronized
     fun start() {
@@ -36,18 +40,28 @@ class CoreClient(private val coreBinary: String) {
         val started = builder.start()
         process = started
         reader = Thread {
-            BufferedReader(InputStreamReader(started.inputStream)).use { input ->
+            BufferedReader(InputStreamReader(started.inputStream, Charsets.UTF_8)).use { input ->
                 while (true) {
                     val line = input.readLine() ?: break
                     handle(line)
                 }
             }
             // the core is gone, so nothing is going to answer
-            pending.values.forEach { it.completeExceptionally(IllegalStateException("the core stopped")) }
+            val detail = lastError.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+            pending.values.forEach { it.completeExceptionally(IllegalStateException("the core stopped$detail")) }
             pending.clear()
         }.apply {
             isDaemon = true
             name = "core-reader"
+            start()
+        }
+        errorReader = Thread {
+            BufferedReader(InputStreamReader(started.errorStream, Charsets.UTF_8)).use { input ->
+                input.forEachLine { line -> lastError = line }
+            }
+        }.apply {
+            isDaemon = true
+            name = "core-error-reader"
             start()
         }
     }
@@ -57,6 +71,7 @@ class CoreClient(private val coreBinary: String) {
         process?.destroy()
         process = null
         reader = null
+        errorReader = null
     }
 
     suspend fun request(method: String, params: JsonObject = buildJsonObject { }): JsonElement {
@@ -69,13 +84,24 @@ class CoreClient(private val coreBinary: String) {
             put("method", method)
             put("params", params)
         }
-        val payload = json.encodeToString(JsonElement.serializer(), request) + "\n"
+        val payload = (json.encodeToString(JsonElement.serializer(), request) + "\n").toByteArray(Charsets.UTF_8)
         val process = process ?: error("the core is not running")
-        synchronized(process) {
-            process.outputStream.write(payload.toByteArray())
-            process.outputStream.flush()
+        try {
+            synchronized(process) {
+                process.outputStream.write(payload)
+                process.outputStream.flush()
+            }
+        } catch (error: Exception) {
+            pending.remove(id)?.completeExceptionally(error)
+            val exitCode = runCatching { process.exitValue() }.getOrNull()
+            throw IllegalStateException("cannot talk to the shared core at $coreBinary (exit $exitCode)", error)
         }
-        return deferred.await()
+        return try {
+            withTimeout(30_000) { deferred.await() }
+        } catch (error: TimeoutCancellationException) {
+            pending.remove(id)
+            throw IllegalStateException("the shared core did not answer $method within 30 seconds", error)
+        }
     }
 
     private fun handle(line: String) {

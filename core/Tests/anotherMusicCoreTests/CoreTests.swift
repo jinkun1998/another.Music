@@ -2,11 +2,68 @@ import XCTest
 @testable import anotherMusicCore
 
 final class CoreTests: XCTestCase {
+    private func responsiveItem(videoType: String?, kindLabel: String) -> [String: Any] {
+        var watchEndpoint: [String: Any] = ["videoId": "video-id"]
+        if let videoType {
+            watchEndpoint["watchEndpointMusicSupportedConfigs"] = [
+                "watchEndpointMusicConfig": ["musicVideoType": videoType]
+            ]
+        }
+        return [
+            "flexColumns": [
+                [
+                    "musicResponsiveListItemFlexColumnRenderer": [
+                        "text": [
+                            "runs": [
+                                [
+                                    "text": "Track title",
+                                    "navigationEndpoint": ["watchEndpoint": watchEndpoint]
+                                ]
+                            ]
+                        ]
+                    ]
+                ],
+                [
+                    "musicResponsiveListItemFlexColumnRenderer": [
+                        "text": ["runs": [["text": kindLabel]]]
+                    ]
+                ]
+            ]
+        ]
+    }
+
     func testSongItemRoundTrips() throws {
         let song = SongItem(id: "abc", title: "Song", artist: "Band")
         let data = try JSONEncoder().encode(song)
         let decoded = try JSONDecoder().decode(SongItem.self, from: data)
         XCTAssertEqual(decoded, song)
+    }
+
+    func testStreamFormatInfoCarriesMatchingUserAgent() {
+        let defaultStream = StreamFormatInfo(url: "https://example.com/audio", durationMs: 1_000)
+        XCTAssertEqual(defaultStream.userAgent, playbackUserAgent)
+
+        let androidStream = StreamFormatInfo(
+            url: "https://example.com/audio",
+            durationMs: 1_000,
+            clientName: "ANDROID",
+            userAgent: "com.google.android.youtube/19.29.37"
+        )
+        XCTAssertEqual(androidStream.userAgent, "com.google.android.youtube/19.29.37")
+    }
+
+    func testRandomPlaybackCandidatesAreSharedAndLimited() {
+        let history = SongItem(id: "history", title: "History", artist: "Artist", thumbnail: "cover")
+        let liked = SongItem(id: "liked", title: "Liked", artist: "Artist", thumbnail: "cover")
+        let album = SongItem(id: "album", title: "Album", artist: "Artist", thumbnail: "cover", kind: .album)
+        let blocked = SongItem(id: "blocked", title: "Blocked", artist: "Blocked Artist", thumbnail: "cover")
+        let candidates = buildRandomPlaybackCandidates(
+            history: [history],
+            liked: [liked],
+            recommendations: [album, blocked],
+            avoidArtists: ["blocked artist"]
+        )
+        XCTAssertEqual(candidates.map { $0.id }, ["history", "liked"])
     }
 
     func testSha1MatchesKnownVectors() {
@@ -38,6 +95,50 @@ final class CoreTests: XCTestCase {
 
         XCTAssertTrue(isArtistBlocked("A feat. B", avoidArtists: ["b"]))
         XCTAssertFalse(isArtistBlocked("A feat. B", avoidArtists: ["c"]))
+    }
+
+    func testAppFamilyMetadataIsShared() {
+        XCTAssertEqual(AppMetadata.anotherApps.map(\.id), [
+            "another.notch",
+            "another.music",
+            "another.messenger",
+            "another.mqtt"
+        ])
+        XCTAssertTrue(AppMetadata.anotherApps.allSatisfy { $0.downloadURL.hasPrefix("https://") })
+        XCTAssertTrue(AppMetadata.mochyURL.contains("realidkroo/mochy-music"))
+    }
+
+    func testResponsiveSongIsAccepted() {
+        let item = responsiveItem(videoType: "MUSIC_VIDEO_TYPE_ATV", kindLabel: "Song")
+        let parsed = InnerTubeService.shared.parseResponsiveItem(item)
+        XCTAssertEqual(parsed?.kind, .song)
+        XCTAssertEqual(parsed?.id, "video-id")
+    }
+
+    func testResponsiveVideoIsTypedAndEpisodeIsRejected() {
+        let video = responsiveItem(videoType: "MUSIC_VIDEO_TYPE_UGC", kindLabel: "Video")
+        let episode = responsiveItem(videoType: nil, kindLabel: "Episode")
+        XCTAssertEqual(InnerTubeService.shared.parseResponsiveItem(video)?.kind, .video)
+        XCTAssertNil(InnerTubeService.shared.parseResponsiveItem(episode))
+    }
+
+    func testCollectionTrackAcceptsPlaylistVideoType() {
+        let item = responsiveItem(videoType: "MUSIC_VIDEO_TYPE_OMV", kindLabel: "Video")
+        let parsed = InnerTubeService.shared.parseResponsiveItem(item, allowAnyVideo: true)
+        XCTAssertEqual(parsed?.kind, .song)
+        XCTAssertEqual(parsed?.id, "video-id")
+    }
+
+    func testHomeSectionsPreserveCollectionNavigation() {
+        let song = SongItem(id: "song", title: "Song", artist: "Artist", kind: .song)
+        let album = SongItem(id: "album", title: "Album", artist: "Artist", kind: .album)
+        let sections = InnerTubeService.assembleTieredHomeSections(
+            usualShelves: [],
+            ytPersonalShelves: [],
+            relatedShelves: [],
+            discoveryShelves: [HomeSection(title: "Albums", items: [album, song])]
+        )
+        XCTAssertEqual(sections.flatMap(\.items).map(\.id), ["album", "song"])
     }
 
     func testUsualListensRankingPutsFrequentSongsFirst() {

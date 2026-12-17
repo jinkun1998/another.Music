@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import anotherMusicCore
 
 @main
 @MainActor struct AnotherMusicApp: App {
@@ -66,7 +67,7 @@ import AppKit
             }
 
             CommandGroup(after: .windowArrangement) {
-                Button("anotherMusic") {
+                Button(AppIdentity.displayName) {
                     AppDelegate.shared.reopenMainWindow()
                 }
                 .keyboardShortcut("0", modifiers: .command)
@@ -108,7 +109,7 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
     @State private var streamingShareSong: SongItem? = nil
 
     private func handle(_ song: SongItem, _ queue: [SongItem]) {
-        if song.kind == .song {
+        if song.kind == .song || song.kind == .video {
             withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                 player.play(song: song, newQueue: queue)
             }

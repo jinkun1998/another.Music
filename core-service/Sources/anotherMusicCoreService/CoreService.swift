@@ -10,13 +10,13 @@ import anotherMusicCore
 // It runs over stdin and stdout rather than a socket, so there is no port to pick, no
 // firewall prompt and nothing to authenticate.
 
-struct Request: Decodable {
+struct Request: Decodable, Sendable {
     let id: String
     let method: String
     let params: JSONValue?
 }
 
-struct Response: Encodable {
+struct Response: Encodable, Sendable {
     let id: String
     let result: JSONValue?
     let error: String?
@@ -30,13 +30,18 @@ struct CoreService {
     }
 
     private func run() async {
-        while let line = readLine(strippingNewline: true), !line.isEmpty {
-            guard let data = line.data(using: .utf8),
-                  let request = try? JSONDecoder().decode(Request.self, from: data) else {
-                continue
+        let writer = ResponseWriter()
+        await withTaskGroup(of: Void.self) { group in
+            while let line = readLine(strippingNewline: true), !line.isEmpty {
+                guard let data = line.data(using: .utf8),
+                      let request = try? JSONDecoder().decode(Request.self, from: data) else {
+                    continue
+                }
+                group.addTask {
+                    let response = await handle(request)
+                    await writer.write(response)
+                }
             }
-            let response = await handle(request)
-            write(response)
         }
     }
 
@@ -54,6 +59,33 @@ struct CoreService {
         case "ping":
             return .string("pong")
 
+        case "appMetadata":
+            return .object([
+                "name": .string(AppIdentity.displayName),
+                "tagline": .string(AppIdentity.tagline),
+                "familyName": .string(AppIdentity.familyName),
+                "navigationSections": .array(AppIdentity.navigationSections.map { .string($0) }),
+                "transitionModes": .array(TransitionMode.allCases.map { .string($0.rawValue) }),
+                "repeatModes": .array(RepeatMode.allCases.map { .string($0.rawValue) }),
+                "sleepTimerOptions": .array(SleepTimerOption.allCases.map { .string($0.rawValue) }),
+                "searchFilters": .array(SearchFilterType.allCases.map { .string($0.rawValue) }),
+                "compatibility": .string(AppMetadata.compatibility),
+                "mochyCredit": .string(AppMetadata.mochyCredit),
+                "mochyURL": .string(AppMetadata.mochyURL),
+                "sponsorURL": .string(AppMetadata.sponsorURL),
+                "releasesURL": .string(AppMetadata.releasesURL),
+                "apps": .array(AppMetadata.anotherApps.map { app in
+                    .object([
+                        "id": .string(app.id),
+                        "name": .string(app.name),
+                        "subtitle": .string(app.subtitle),
+                        "symbolName": .string(app.symbolName),
+                        "accentHex": .string(app.accentHex),
+                        "downloadURL": .string(app.downloadURL)
+                    ])
+                })
+            ])
+
         case "setAuth":
             let auth = try decode(AuthPayload.self, params)
             let snapshot = YouTubeAuthSnapshot(
@@ -68,6 +100,15 @@ struct CoreService {
         case "search":
             let payload = try decode(SearchPayload.self, params)
             return .array(await InnerTubeService.shared.search(query: payload.query, params: payload.params).map { .song($0) })
+
+        case "searchSuggestions":
+            let payload = try decode(SearchPayload.self, params)
+            return .array(await InnerTubeService.shared.getSearchSuggestions(query: payload.query).map { .string($0) })
+
+        case "searchParams":
+            let payload = try decode(SearchParamsPayload.self, params)
+            guard let filter = SearchFilterType(rawValue: payload.filter) else { return .null }
+            return filter.params.map { .string($0) } ?? .null
 
         case "home":
             let payload = try decode(HomePayload.self, params)
@@ -92,6 +133,15 @@ struct CoreService {
                 ]))
             }
             return .array(result)
+
+        case "randomCandidates":
+            let payload = try decode(RandomCandidatesPayload.self, params)
+            let candidates = buildRandomPlaybackCandidates(
+                history: payload.history,
+                liked: payload.liked,
+                recommendations: payload.recommendations
+            )
+            return .array(candidates.map { .song($0) })
 
         case "browse":
             let payload = try decode(BrowsePayload.self, params)
@@ -127,7 +177,7 @@ struct CoreService {
             fields["audioQualityLabel"] = stream.audioQualityLabel.map { JSONValue.string($0) } ?? JSONValue.null
             fields["loudnessDb"] = stream.loudnessDb.map { JSONValue.double($0) } ?? JSONValue.null
             fields["clientName"] = .string(stream.clientName)
-            fields["userAgent"] = .string(playbackUserAgent)
+            fields["userAgent"] = .string(stream.userAgent)
             return .object(fields)
 
         case "lyrics":
@@ -250,7 +300,10 @@ struct CoreService {
         return try JSONDecoder().decode(type, from: data)
     }
 
-    private func write(_ response: Response) {
+}
+
+private actor ResponseWriter {
+    func write(_ response: Response) {
         guard let data = try? JSONEncoder().encode(response) else { return }
         var line = data
         line.append(0x0A)

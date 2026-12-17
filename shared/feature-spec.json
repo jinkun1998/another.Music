@@ -1,6 +1,15 @@
 {
-  "version": 1,
+  "version": 2,
   "note": "The numbers every app has to agree on. Each app has a test that checks its own code against this file.",
+  "identity": {
+    "displayName": "anotherMusic",
+    "familyName": "another.*",
+    "tagline": "Sleek music player with synced lyrics & AutoMix",
+    "navigationSections": ["Home", "Search", "Library", "Account"],
+    "repeatModes": ["Off", "All", "One"],
+    "sleepTimerOptions": ["Off", "15 min", "30 min", "45 min", "60 min", "End of track"],
+    "searchFilters": ["All", "Songs", "Videos", "Albums", "Artists", "Playlists"]
+  },
   "transitions": {
     "modes": [
       "Auto Mix",

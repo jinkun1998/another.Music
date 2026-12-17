@@ -1,9 +1,14 @@
 package dev.anothermusic.desktop
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,8 +36,12 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -41,22 +50,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.anothermusic.desktop.core.CoreSong
 import dev.anothermusic.desktop.core.loadCoverImpl
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image
 
@@ -74,13 +90,13 @@ fun HomeScreen(state: AppState) {
         val picks = mutableListOf<Pair<CoreSong, String>>()
         val seen = mutableSetOf<String>()
         fun add(song: CoreSong?, label: String) {
-            if (song != null && song.id.isNotBlank() && seen.add(song.id)) picks += song to label
+            if (song != null && song.kind == "song" && song.id.isNotBlank() && seen.add(song.id)) picks += song to label
         }
         add(state.currentSong, "Now playing")
         state.library?.history.orEmpty().take(3).forEach { add(it, "On repeat") }
         state.library?.liked.orEmpty().take(2).forEach { add(it, "Because you like") }
         state.homeSections.flatMap { it.items }.forEach { add(it, "You may also like") }
-        picks.take(6)
+            picks.take(4)
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -94,38 +110,72 @@ fun HomeScreen(state: AppState) {
             ) {
                 Text(
                     greeting(state.library?.username),
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = Theme.primary
+                    style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                    color = Color.White
                 )
                 Spacer(Modifier.weight(1f))
                 if (!state.library?.history.isNullOrEmpty() || !state.library?.liked.isNullOrEmpty()) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(RoundedCornerShape(50))
                             .background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
                             .clickable { showRecap = true }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Filled.AutoAwesome, "Rewrap", tint = Theme.primary, modifier = Modifier.size(14.dp))
-                        Text("Rewrap", color = Theme.primary, style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Filled.AutoAwesome, "Rewrap", tint = Color.White, modifier = Modifier.size(14.dp))
+                        Text("Rewrap", color = Color.White, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
         }
-        if (state.homeSections.isEmpty()) {
-            item { Text("Loading…", color = Theme.secondary, modifier = Modifier.padding(horizontal = 36.dp)) }
+        if (state.homeSections.isEmpty() && state.isHomeLoading) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+                    Text("Loading recommendations...", color = Theme.secondary)
+                }
+            }
         }
-        if (heroPicks.isNotEmpty()) {
+        if (state.homeSections.isEmpty() && !state.isHomeLoading && state.homeError.isNotBlank()) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(state.homeError, color = Theme.secondary)
+                    Text(
+                        "Retry",
+                        color = Theme.primary,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { state.loadHome() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+        if (heroPicks.isNotEmpty() || state.randomCandidates.size >= 2) {
             item {
                 LazyRow(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(heroPicks) { (song, label) ->
-                        HeroCard(song, label, state, Modifier.width(300.dp).height(176.dp))
+                        HeroCard(song, label, state, Modifier.width(420.dp).height(220.dp))
+                    }
+                    if (state.randomCandidates.size >= 2) {
+                        item {
+                            RandomPlayCard(state, Modifier.width(260.dp).height(220.dp))
+                        }
                     }
                 }
             }
@@ -143,7 +193,7 @@ fun HomeScreen(state: AppState) {
                     Text(
                         section.title,
                         color = Theme.primary,
-                        style = MaterialTheme.typography.headlineSmall
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                     )
                 }
                 if (section.isTrackGrid) {
@@ -162,8 +212,55 @@ fun HomeScreen(state: AppState) {
         }
     }
 
-    if (showRecap) {
-        RecapDialog(state, onDismiss = { showRecap = false })
+}
+
+@Composable
+private fun RandomPlayCard(state: AppState, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    var rolling by remember { mutableStateOf(false) }
+    var rotation by remember { mutableStateOf(0f) }
+    val animatedRotation by animateFloatAsState(
+        targetValue = rotation,
+        animationSpec = tween(850, easing = FastOutSlowInEasing),
+        label = "random-dice"
+    )
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF343044), Color(0xFF1E2838))
+                )
+            )
+            .clickable(enabled = !rolling) {
+                rolling = true
+                rotation += 1080f
+                scope.launch {
+                    delay(850)
+                    state.playRandom()
+                    rolling = false
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                Icons.Filled.Casino,
+                "Roll dice",
+                tint = Color.White,
+                modifier = Modifier.size(54.dp).graphicsLayer { rotationZ = animatedRotation }
+            )
+            Text("Random plays", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (rolling) "Rolling..." else "Roll the dice",
+                color = Color.White.copy(alpha = 0.62f),
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
     }
 }
 
@@ -172,6 +269,7 @@ private fun HeroCard(song: CoreSong, label: String, state: AppState, modifier: M
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
+            .background(Color.White.copy(alpha = 0.06f))
             .clickable { state.play(song, state.homeSections.flatMap { it.items }) }
     ) {
         CoverImageImpl(song.thumbnail, Modifier.matchParentSize())
@@ -185,8 +283,8 @@ private fun HeroCard(song: CoreSong, label: String, state: AppState, modifier: M
             )
         )
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier.align(Alignment.BottomStart).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Text(
                 label.uppercase(),
@@ -196,7 +294,7 @@ private fun HeroCard(song: CoreSong, label: String, state: AppState, modifier: M
             Text(
                 song.title,
                 color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -211,25 +309,20 @@ private fun HeroCard(song: CoreSong, label: String, state: AppState, modifier: M
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(14.dp)
-                .size(40.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color.White.copy(alpha = 0.18f)),
+                .padding(16.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                if (state.currentSong?.id == song.id && state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                "Play",
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
-            )
+            Icon(Icons.Filled.PlayArrow, "Play", tint = Color.White)
         }
     }
 }
 
 @Composable
 private fun QuickPicks(items: List<CoreSong>, state: AppState) {
-    val columns = items.chunked(4)
+    val columns = items.filter { it.kind == "song" || it.kind == "video" }.chunked(4)
     LazyRow(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -250,7 +343,6 @@ private fun QuickPickRow(song: CoreSong, state: AppState) {
         modifier = Modifier
             .width(300.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.05f))
             .clickable { state.play(song, state.homeSections.flatMap { it.items }) }
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -280,18 +372,30 @@ private fun QuickPickRow(song: CoreSong, state: AppState) {
 private fun SongCard(song: CoreSong, state: AppState, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.clickable { state.play(song, state.homeSections.flatMap { it.items }) },
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Cover(song, size = 150)
+        Box(
+            modifier = Modifier
+                .size(150.dp)
+                .shadow(10.dp, RoundedCornerShape(16.dp))
+        ) {
+            Cover(song, size = 150)
+        }
         Text(
             song.title,
             color = Theme.primary,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            song.artist,
+            when (song.kind) {
+                "album" -> "Album"
+                "playlist" -> "Playlist"
+                "artist" -> "Artist"
+                "video" -> "Video"
+                else -> song.artist
+            },
             color = Theme.secondary,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
@@ -365,35 +469,379 @@ private fun greeting(username: String?): String {
 
 @Composable
 fun SearchScreen(state: AppState) {
-    Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Search", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-        OutlinedTextField(
-            value = state.searchQuery,
-            onValueChange = { state.search(it) },
-            label = { Text("Songs, artists, albums") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        if (state.searchQuery.isBlank() && state.recentSearches.isNotEmpty()) {
-            Text("Recent Searches", color = Theme.primary, style = MaterialTheme.typography.titleMedium)
-            for (recent in state.recentSearches.take(6)) {
-                Text(
-                    recent,
-                    color = Theme.secondary,
-                    style = MaterialTheme.typography.bodyMedium,
+    Column(
+        modifier = Modifier.fillMaxSize().padding(top = 38.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 36.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Search, "Search", tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(12.dp))
+            OutlinedTextField(
+                value = state.searchQuery,
+                onValueChange = { state.updateSearch(it) },
+                placeholder = { Text("Search...", color = Color.White.copy(alpha = 0.4f)) },
+                singleLine = true,
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color.White
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { state.submitSearch() }),
+                modifier = Modifier.weight(1f)
+            )
+            if (state.searchQuery.isNotEmpty()) {
+                Icon(
+                    Icons.Filled.Close,
+                    "Clear",
+                    tint = Color.White.copy(alpha = 0.45f),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .clickable { state.search(recent) }
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .size(20.dp)
+                        .clickable {
+                            state.updateSearch("")
+                        }
                 )
             }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(state.searchResults) { song ->
-                SongRow(song, state, state.searchResults)
+
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(state.appMetadata.searchFilters) { filter ->
+                val selected = state.searchFilter == filter
+                Text(
+                    filter,
+                    color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, Color.White.copy(alpha = if (selected) 0.28f else 0.08f), RoundedCornerShape(50))
+                        .clickable { state.selectSearchFilter(filter) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                )
             }
         }
+
+        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            when {
+                state.searchQuery.isBlank() && state.recentSearches.isNotEmpty() -> {
+                    LazyColumn(
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item { SearchSectionHeader("Recent Searches") }
+                        items(state.recentSearches.take(6)) { recent ->
+                            SearchSuggestionRow(
+                                text = recent,
+                                icon = Icons.Filled.Search,
+                                onClick = {
+                                    state.updateSearch(recent)
+                                    state.submitSearch()
+                                }
+                            )
+                        }
+                    }
+                }
+                state.searchQuery.isBlank() -> {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Search, null, tint = Color.White.copy(alpha = 0.22f), modifier = Modifier.size(38.dp))
+                        Text("Search songs, artists, albums, or playlists", color = Color.White.copy(alpha = 0.45f))
+                    }
+                }
+                state.searchResults.isEmpty() && state.searchSuggestions.isNotEmpty() -> {
+                    LazyColumn(
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item { SearchSectionHeader("Suggestions") }
+                        items(state.searchSuggestions) { suggestion ->
+                            SearchSuggestionRow(
+                                text = suggestion,
+                                icon = Icons.Filled.Search,
+                                onClick = {
+                                    state.updateSearch(suggestion)
+                                    state.submitSearch()
+                                }
+                            )
+                        }
+                    }
+                }
+                state.searchResults.isEmpty() && state.status == "Searching..." -> {
+                    Box(modifier = Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(30.dp))
+                    }
+                }
+                state.searchResults.isEmpty() && state.status != "Searching..." -> {
+                    Text(
+                        "No results",
+                        color = Color.White.copy(alpha = 0.5f),
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+                else -> {
+                    val topResult = state.searchResults.firstOrNull()
+                    val remaining = state.searchResults.drop(1)
+                    LazyColumn(
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        topResult?.let { item ->
+                            item { SearchSectionHeader("Top Result") }
+                            item {
+                                SearchResultRow(
+                                    item = item,
+                                    topResult = true,
+                                    state = state,
+                                    queue = state.searchResults.filter { it.kind == "song" || it.kind == "video" },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        for ((title, kind) in listOf(
+                            "Songs" to "song",
+                            "Videos" to "video",
+                            "Albums" to "album",
+                            "Artists" to "artist",
+                            "Playlists" to "playlist"
+                        )) {
+                            val sectionItems = remaining.filter { it.kind == kind }
+                            if (sectionItems.isNotEmpty()) {
+                                item { SearchSectionHeader(title) }
+                                items(sectionItems.chunked(2)) { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        rowItems.forEach { result ->
+                                            SearchResultRow(
+                                                item = result,
+                                                topResult = false,
+                                                state = state,
+                                    queue = remaining.filter { it.kind == "song" || it.kind == "video" },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchSectionHeader(title: String) {
+    Text(
+        title,
+        color = Theme.primary,
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+    )
+}
+
+@Composable
+private fun SearchSuggestionRow(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.04f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = Color.White.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SearchResultRow(
+    item: CoreSong,
+    topResult: Boolean,
+    state: AppState,
+    queue: List<CoreSong>,
+    modifier: Modifier = Modifier
+) {
+    val subtitle = when (item.kind) {
+        "album" -> "Album${if (item.artist.isNotBlank()) " • ${item.artist}" else ""}"
+        "playlist" -> "Playlist"
+        "artist" -> "Artist"
+        "video" -> "Video${if (item.artist.isNotBlank()) " • ${item.artist}" else ""}"
+        else -> item.artist
+    }
+    val thumbSize = if (topResult) 64 else 52
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.04f))
+            .clickable { state.play(item, queue) }
+            .padding(horizontal = 14.dp, vertical = if (topResult) 10.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(thumbSize.dp)
+                .clip(if (item.kind == "artist") CircleShape else RoundedCornerShape(8.dp))
+                .background(Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center
+        ) {
+            CoverImageImpl(item.thumbnail, Modifier.matchParentSize())
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                item.title,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(subtitle, color = Color.White.copy(alpha = 0.58f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(
+            when (item.kind) {
+                "artist" -> Icons.Filled.Person
+                "song", "video" -> Icons.Filled.PlayArrow
+                else -> Icons.Filled.LibraryMusic
+            },
+            null,
+            tint = Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+fun CollectionDetailScreen(state: AppState) {
+    val selected = state.selectedCollection ?: return
+    val detail = state.collection
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Theme.background)
+            .padding(top = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.10f))
+                .clickable { state.closeCollection() }
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+                .padding(start = 28.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Back", color = Color.White, style = MaterialTheme.typography.labelLarge)
+        }
+
+        when {
+            state.isCollectionLoading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(30.dp))
+                }
+            }
+            state.collectionFailed || detail == null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("Could not load", color = Color.White.copy(alpha = 0.5f))
+                }
+            }
+            else -> {
+                LazyColumn(
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 36.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(180.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.07f))
+                            ) {
+                                CoverImageImpl(detail.thumbnail ?: selected.thumbnail, Modifier.matchParentSize())
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                Text(
+                                    detail.title.ifBlank { selected.title },
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(detail.artist.ifBlank { selected.artist }, color = Color.White.copy(alpha = 0.65f))
+                                Text("${detail.tracks.size} songs", color = Color.White.copy(alpha = 0.45f), style = MaterialTheme.typography.bodySmall)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.16f))
+                                        .clickable(enabled = detail.tracks.isNotEmpty()) {
+                                            state.play(detail.tracks.first(), detail.tracks)
+                                        }
+                                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, "Play all", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Text("Play All", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                    items(detail.tracks) { track ->
+                        CollectionTrackRow(track, detail.tracks, state)
+                    }
+                    item { Spacer(Modifier.height(96.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionTrackRow(track: CoreSong, queue: List<CoreSong>, state: AppState) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { state.play(track, queue) }
+            .padding(vertical = 7.dp, horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Cover(track, size = 44)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(track.title, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Filled.PlayArrow, "Play", tint = Color.White.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
     }
 }
 
@@ -444,6 +892,7 @@ fun LibraryScreen(state: AppState) {
 
 @Composable
 fun AccountScreen(state: AppState) {
+    var showRecap by remember { mutableStateOf(false) }
     val library = state.library
     val history = library?.history.orEmpty()
     val liked = library?.liked.orEmpty()
@@ -480,6 +929,25 @@ fun AccountScreen(state: AppState) {
                         color = Theme.secondary,
                         style = MaterialTheme.typography.bodyMedium
                     )
+                }
+                Spacer(Modifier.weight(1f))
+                if (history.isNotEmpty() || liked.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                            .clickable { showRecap = true }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, "Rewrap", tint = Theme.primary, modifier = Modifier.size(14.dp))
+                        Text("Rewrap", color = Theme.primary, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                IconButton(onClick = { state.selectedTab = "Settings" }) {
+                    Icon(Icons.Filled.Settings, "Settings", tint = Theme.primary)
                 }
             }
         }
@@ -542,6 +1010,10 @@ fun AccountScreen(state: AppState) {
                 }
             }
         }
+    }
+
+    if (showRecap) {
+        RecapDialog(state, onDismiss = { showRecap = false })
     }
 }
 

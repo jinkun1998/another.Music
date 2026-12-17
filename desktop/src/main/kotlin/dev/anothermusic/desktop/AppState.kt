@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.anothermusic.desktop.core.CoreClient
+import dev.anothermusic.desktop.core.CoreAppMetadata
+import dev.anothermusic.desktop.core.CoreCollection
 import dev.anothermusic.desktop.core.CoreLibraryStore
 import dev.anothermusic.desktop.core.CoreSettings
 import dev.anothermusic.desktop.core.CoreLibrary
@@ -18,12 +20,15 @@ import dev.anothermusic.desktop.core.libraryFile
 import dev.anothermusic.desktop.core.settingsFile
 import dev.anothermusic.desktop.player.CrossfadeEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** Everything the desktop app shows, in one place. */
 class AppState(val scope: CoroutineScope) {
@@ -35,9 +40,19 @@ class AppState(val scope: CoroutineScope) {
 
     var selectedTab by mutableStateOf("Home")
     var homeSections by mutableStateOf<List<CoreSection>>(emptyList())
+    var randomCandidates by mutableStateOf<List<CoreSong>>(emptyList())
+    var isHomeLoading by mutableStateOf(false)
+    var homeError by mutableStateOf("")
     var searchResults by mutableStateOf<List<CoreSong>>(emptyList())
     var searchQuery by mutableStateOf("")
+    var searchFilter by mutableStateOf("All")
+    var searchSuggestions by mutableStateOf<List<String>>(emptyList())
+    var selectedCollection by mutableStateOf<CoreSong?>(null)
+    var collection by mutableStateOf<CoreCollection?>(null)
+    var isCollectionLoading by mutableStateOf(false)
+    var collectionFailed by mutableStateOf(false)
     var library by mutableStateOf<CoreLibrary?>(null)
+    var appMetadata by mutableStateOf(CoreAppMetadata())
     var currentSong by mutableStateOf<CoreSong?>(null)
     var queue by mutableStateOf<List<CoreSong>>(emptyList())
     var isPlaying by mutableStateOf(false)
@@ -76,6 +91,8 @@ class AppState(val scope: CoroutineScope) {
     private var sleepTimerJob: Job? = null
     private var positionJob: Job? = null
     private var searchJob: Job? = null
+    private var suggestionJob: Job? = null
+    private var homeJob: Job? = null
     private val radioRequestedIds = mutableSetOf<String>()
     private var trackEndHandled = false
 
@@ -83,6 +100,11 @@ class AppState(val scope: CoroutineScope) {
 
     init {
         scope.launch {
+            loadTemporaryYouTubeAuth()
+            try {
+                appMetadata = core.appMetadata()
+            } catch (_: Exception) {
+            }
             library = libraryStore.read(libraryFile().path)
             val settings = settingsStore.read(settingsFile().path)
             if (settings != null) {
@@ -101,7 +123,19 @@ class AppState(val scope: CoroutineScope) {
                 isAutoplay = settings.isAutoplay
                 dynamicUpNextEnabled = settings.dynamicUpNextEnabled
             }
+            engine.setVolume(volume)
             loadHome()
+        }
+    }
+
+    private suspend fun loadTemporaryYouTubeAuth() {
+        val path = System.getenv("ANOTHERMUSIC_YOUTUBE_AUTH_FILE")?.trim().orEmpty()
+        if (path.isEmpty()) return
+        val file = Path.of(path)
+        val cookie = runCatching { Files.readString(file).trim() }.getOrDefault("")
+        runCatching { Files.deleteIfExists(file) }
+        if (cookie.isNotBlank() && resolver.setAuth(cookie)) {
+            status = "YouTube session connected"
         }
     }
 
@@ -230,26 +264,58 @@ class AppState(val scope: CoroutineScope) {
     }
 
     fun loadHome() {
-        scope.launch {
-            status = "Loading your home…"
-            val sections = resolver.home()
-            homeSections = sections
-            status = ""
+        homeJob?.cancel()
+        isHomeLoading = true
+        homeError = ""
+        homeJob = scope.launch {
+            try {
+                homeSections = resolver.home()
+                randomCandidates = runCatching {
+                    resolver.randomCandidates(
+                        history = library?.history.orEmpty(),
+                        liked = library?.liked.orEmpty(),
+                        recommendations = homeSections.flatMap { it.items }
+                    )
+                }.getOrDefault(emptyList())
+                if (homeSections.isEmpty()) {
+                    homeError = "No recommendations found"
+                }
+            } catch (error: Exception) {
+                homeError = error.message?.takeIf { it.isNotBlank() } ?: "Could not load recommendations"
+            } finally {
+                isHomeLoading = false
+            }
         }
     }
 
-    fun search(query: String) {
+    fun updateSearch(query: String) {
         searchQuery = query
         searchJob?.cancel()
+        suggestionJob?.cancel()
+        status = ""
         if (query.isBlank()) {
             searchResults = emptyList()
+            searchSuggestions = emptyList()
             return
         }
-        searchJob = scope.launch {
+        searchResults = emptyList()
+        suggestionJob = scope.launch {
             delay(300)
-            status = "Searching…"
-            searchResults = resolver.search(query)
+            if (query != searchQuery) return@launch
+            searchSuggestions = runCatching { resolver.searchSuggestions(query) }.getOrDefault(emptyList())
+        }
+    }
+
+    fun submitSearch() {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) return
+        searchJob?.cancel()
+        suggestionJob?.cancel()
+        searchJob = scope.launch {
+            status = "Searching..."
+            searchResults = resolver.search(query, resolver.searchParams(searchFilter))
             status = ""
+            searchSuggestions = emptyList()
             recentSearches = (listOf(query) + recentSearches.filterNot { it.equals(query, ignoreCase = true) }).take(10)
             scope.launch {
                 settingsStore.writeRecentSearches(settingsFile().path, recentSearches)
@@ -257,55 +323,99 @@ class AppState(val scope: CoroutineScope) {
         }
     }
 
+    fun selectSearchFilter(filter: String) {
+        searchFilter = filter
+        if (searchQuery.isNotBlank()) submitSearch()
+    }
+
     fun play(song: CoreSong, queue: List<CoreSong> = listOf(song)) {
-        val requested = queue.ifEmpty { listOf(song) }
-        originalQueue = requested
-        this.queue = if (isShuffle) {
-            listOf(song) + requested.filter { it.id != song.id }.shuffled()
-        } else {
-            requested
+        if (song.kind != "song" && song.kind != "video") {
+            openCollection(song)
+            return
         }
-        queueIndex = this.queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        val requested = preparePlaybackQueue(song, queue, isShuffle)
+        originalQueue = requested
+        this.queue = requested
+        queueIndex = this.queue.indexOfFirst { it == song }
+            .takeIf { it >= 0 }
+            ?: this.queue.indexOfFirst { song.id.isNotBlank() && it.id == song.id }.coerceAtLeast(0)
         startCurrentQueueSong()
+    }
+
+    fun openCollection(item: CoreSong) {
+        selectedCollection = item
+        collection = null
+        collectionFailed = false
+        isCollectionLoading = true
+        scope.launch {
+            val browseId = item.browseId ?: item.id
+            val detail = runCatching { resolver.browse(browseId) }.getOrNull()
+            val resolved = detail ?: if (item.kind == "artist") {
+                val songs = runCatching {
+                    resolver.search(item.title, resolver.searchParams("Songs")).filter { it.kind == "song" }
+                }.getOrDefault(emptyList())
+                if (songs.isEmpty()) null else CoreCollection(item.title, item.artist, item.thumbnail, songs)
+            } else {
+                null
+            }
+            collection = resolved
+            collectionFailed = resolved == null
+            isCollectionLoading = false
+        }
+    }
+
+    fun closeCollection() {
+        selectedCollection = null
+        collection = null
+        collectionFailed = false
+        isCollectionLoading = false
     }
 
     private fun startCurrentQueueSong() {
         if (queueIndex !in queue.indices) return
         val song = queue[queueIndex]
         scope.launch {
-            status = "Playing ${song.title}…"
-            val stream = resolver.resolve(song.id)
-            if (stream == null) {
-                status = "Could not play ${song.title}"
-                return@launch
-            }
-            status = ""
-            recordPlay(song)
-            if (currentSong != null && isPlaying && transitionMode != "Off") {
-                incomingSong = song
-                engine.crossfadeTo(
-                    url = stream.url,
-                    seconds = blendSeconds,
-                    automix = transitionMode == "Auto Mix",
-                    streamUserAgent = stream.userAgent
-                ) {
-                    currentSong = song
-                    incomingSong = null
-                    currentStreamUrl = stream.url
-                    duration = stream.durationMillis / 1000.0
-                    isPlaying = true
-                    trackEndHandled = false
+            try {
+                status = "Playing ${song.title}..."
+                val stream = resolver.resolve(song.id)
+                if (stream == null) {
+                    status = "Could not play ${song.title}"
+                    return@launch
                 }
-            } else {
-                currentSong = song
-                currentStreamUrl = stream.url
-                engine.play(stream.url, stream.userAgent)
-                isPlaying = true
-                duration = stream.durationMillis / 1000.0
-                trackEndHandled = false
-                tickPosition()
+                if (currentSong != null && isPlaying && transitionMode != "Off") {
+                    incomingSong = song
+                    engine.crossfadeTo(
+                        url = stream.url,
+                        seconds = blendSeconds,
+                        automix = transitionMode == "Auto Mix",
+                        streamUserAgent = stream.userAgent
+                    ) {
+                        currentSong = song
+                        incomingSong = null
+                        currentStreamUrl = stream.url
+                        duration = stream.durationMillis / 1000.0
+                        isPlaying = true
+                        trackEndHandled = false
+                    }
+                } else {
+                    engine.play(stream.url, stream.userAgent)
+                    currentSong = song
+                    currentStreamUrl = stream.url
+                    isPlaying = true
+                    duration = stream.durationMillis / 1000.0
+                    trackEndHandled = false
+                    tickPosition()
+                }
+                status = ""
+                recordPlay(song)
+                extendQueueWithRadio(song)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                incomingSong = null
+                isPlaying = false
+                status = "Could not play ${song.title}: ${error.message ?: "audio engine failed"}"
             }
-            extendQueueWithRadio(song)
         }
     }
 
@@ -328,18 +438,16 @@ class AppState(val scope: CoroutineScope) {
 
     /** Moves the playhead to a fraction of the song. */
     fun seekToFraction(fraction: Double) {
-        val length = engine.currentDeck().durationSeconds() ?: duration
-        engine.currentDeck().seekTo(length * fraction.coerceIn(0.0, 1.0))
+        val deck = engine.currentDeck() ?: return
+        val target = seekTargetSeconds(fraction, deck.durationSeconds(), duration) ?: return
+        position = target
+        trackEndHandled = false
+        deck.seekTo(target)
     }
 
     /** Cycles the transition mode the same way the macOS app does. */
     fun cycleTransitionMode() {
-        val next = when (transitionMode) {
-            "Auto Mix" -> "Cross Fade"
-            "Cross Fade" -> "Off"
-            else -> "Auto Mix"
-        }
-        saveTransitionMode(next)
+        saveTransitionMode(nextOption(transitionMode, appMetadata.transitionModes))
     }
 
     fun playNext() {
@@ -400,7 +508,7 @@ class AppState(val scope: CoroutineScope) {
 
     private fun togglePlayPause(playing: Boolean?) {
         if (currentSong == null) {
-            if (searchResults.isNotEmpty()) play(searchResults.first(), searchResults)
+            searchResults.firstOrNull { it.kind == "song" || it.kind == "video" }?.let { play(it, searchResults) }
             return
         }
         isPlaying = playing ?: !isPlaying
@@ -420,18 +528,17 @@ class AppState(val scope: CoroutineScope) {
         queueIndex = queue.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
     }
 
+    fun playRandom() {
+        val song = randomCandidates.randomOrNull() ?: return
+        play(song, randomCandidates)
+    }
+
     fun cycleRepeatMode() {
-        repeatMode = when (repeatMode) {
-            "Off" -> "All"
-            "All" -> "One"
-            else -> "Off"
-        }
+        repeatMode = nextOption(repeatMode, appMetadata.repeatModes)
     }
 
     fun cycleSleepTimer() {
-        val options = listOf("Off", "15 min", "30 min", "45 min", "60 min", "End of track")
-        val index = options.indexOf(sleepTimerOption).coerceAtLeast(0)
-        setSleepTimer(options[(index + 1) % options.size])
+        setSleepTimer(nextOption(sleepTimerOption, appMetadata.sleepTimerOptions))
     }
 
     private fun setSleepTimer(option: String) {
@@ -548,8 +655,9 @@ class AppState(val scope: CoroutineScope) {
         positionJob?.cancel()
         positionJob = scope.launch {
             while (true) {
-                position = engine.currentDeck().positionSeconds() ?: 0.0
-                engine.currentDeck().durationSeconds()?.let { deckDuration ->
+                val deck = engine.currentDeck()
+                position = deck?.positionSeconds() ?: 0.0
+                deck?.durationSeconds()?.let { deckDuration ->
                     if (deckDuration > 0.0) duration = deckDuration
                 }
                 isTransitioning = engine.isFading
@@ -563,8 +671,38 @@ class AppState(val scope: CoroutineScope) {
                         playNext()
                     }
                 }
-                delay(100)
+                delay(200)
             }
         }
     }
+}
+
+private fun nextOption(current: String, options: List<String>): String {
+    if (options.isEmpty()) return current
+    val index = options.indexOf(current)
+    return options[(index + 1) % options.size]
+}
+
+internal fun preparePlaybackQueue(
+    song: CoreSong,
+    queue: List<CoreSong>,
+    shuffle: Boolean
+): List<CoreSong> {
+    val playable = queue.filter { it.kind == "song" || it.kind == "video" }
+    val selected = playable.firstOrNull { it == song }
+        ?: playable.firstOrNull { song.id.isNotBlank() && it.id == song.id }
+    val combined = if (selected == null) listOf(song) + playable else playable
+    if (!shuffle) return combined
+    val others = combined.filterNot {
+        it == song || (song.id.isNotBlank() && it.id == song.id)
+    }.shuffled()
+    return listOf(song) + others
+}
+
+internal fun seekTargetSeconds(fraction: Double, deckDuration: Double?, knownDuration: Double): Double? {
+    val length = sequenceOf(deckDuration, knownDuration)
+        .filterNotNull()
+        .firstOrNull { it.isFinite() && it > 0.0 }
+        ?: return null
+    return length * fraction.coerceIn(0.0, 1.0)
 }

@@ -2,7 +2,7 @@ import Foundation
 import anotherMusicCore
 
 /// Any JSON value, so the service can pass things through without losing shape.
-enum JSONValue: Codable {
+enum JSONValue: Codable, Sendable {
     case null
     case bool(Bool)
     case int(Int)
@@ -73,6 +73,10 @@ struct SearchPayload: Decodable {
     let params: String?
 }
 
+struct SearchParamsPayload: Decodable {
+    let filter: String
+}
+
 struct HomePayload: Decodable {
     let history: [SongItem]?
     let liked: [SongItem]?
@@ -80,6 +84,12 @@ struct HomePayload: Decodable {
     let youtubeHistory: [SongItem]?
     let avoidSongIds: [String]?
     let avoidArtists: [String]?
+}
+
+struct RandomCandidatesPayload: Decodable {
+    let history: [SongItem]
+    let liked: [SongItem]
+    let recommendations: [SongItem]
 }
 
 struct BrowsePayload: Decodable {

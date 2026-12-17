@@ -1,4 +1,5 @@
 import SwiftUI
+import anotherMusicCore
 
 @MainActor public struct FloatingWideBar: View {
     @Binding var selectedTab: String
@@ -11,12 +12,13 @@ import SwiftUI
     let onPrevious: () -> Void
     let onExpandPlayer: () -> Void
 
-    private let tabs = [
-        ("Home", "house.fill"),
-        ("Search", "magnifyingglass"),
-        ("Library", "books.vertical.fill"),
-        ("Account", "person.crop.circle")
-    ]
+    private let tabIcons = ["house.fill", "magnifyingglass", "books.vertical.fill", "person.crop.circle"]
+    private var tabs: [(String, String)] {
+        AppIdentity.navigationSections.enumerated().map { entry in
+            let (index, title) = entry
+            return (title, tabIcons[index])
+        }
+    }
 
     @State private var isBarHovered: Bool = false
 

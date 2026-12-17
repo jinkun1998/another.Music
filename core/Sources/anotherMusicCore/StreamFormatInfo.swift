@@ -13,6 +13,7 @@ public struct StreamFormatInfo: Equatable, Sendable {
     public let audioQualityLabel: String?
     public let loudnessDb: Double?
     public let clientName: String
+    public let userAgent: String
 
     public init(
         url: String,
@@ -26,7 +27,8 @@ public struct StreamFormatInfo: Equatable, Sendable {
         contentLengthBytes: Int64? = nil,
         audioQualityLabel: String? = nil,
         loudnessDb: Double? = nil,
-        clientName: String = "VISIONOS"
+        clientName: String = "VISIONOS",
+        userAgent: String = playbackUserAgent
     ) {
         self.url = url
         self.durationMs = durationMs
@@ -40,6 +42,7 @@ public struct StreamFormatInfo: Equatable, Sendable {
         self.audioQualityLabel = audioQualityLabel
         self.loudnessDb = loudnessDb
         self.clientName = clientName
+        self.userAgent = userAgent
     }
 
     public var isLossless: Bool {

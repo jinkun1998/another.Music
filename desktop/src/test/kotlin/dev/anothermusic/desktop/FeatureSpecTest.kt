@@ -28,6 +28,24 @@ class FeatureSpecTest {
     private fun JsonObject.points(name: String) = this[name]!!.jsonArray.map { it.jsonObject }
 
     @Test
+    fun `the app identity and layout match the spec`() {
+        val identity = spec()["identity"]!!.jsonObject
+        assertEquals(DesktopBranding.displayName, identity["displayName"]!!.jsonPrimitive.content)
+        assertEquals(
+            DesktopTabs.entries.map { it.title },
+            identity["navigationSections"]!!.jsonArray.map { it.jsonPrimitive.content }
+        )
+    }
+
+    @Test
+    fun `the desktop icon is the macos icon`() {
+        val root = System.getProperty("repoRoot") ?: error("the repo root was not passed to the test")
+        val macIcon = File(root, "macos/Resources/icon.png")
+        val desktopIcon = File(root, "desktop/src/main/resources/app-icon.png")
+        assertEquals(macIcon.readBytes().toList(), desktopIcon.readBytes().toList())
+    }
+
+    @Test
     fun `the transition modes match the spec`() {
         val modes = spec()["transitions"]!!.jsonObject["modes"]!!.jsonArray.map { it.jsonPrimitive.content }
         assertEquals(TransitionSpec.modeNames, modes)

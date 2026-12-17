@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import anotherMusicCore
 
 /// One app in the "another.*" family (same list as another.Notch).
 struct AnotherAppFamilyItem: Identifiable {
@@ -46,46 +47,36 @@ enum AnotherAppsFamily {
     static let lastSeenVersionKey = "AnotherAppsFamilyLastVersion"
     static let suppressKey = "suppressAnotherAppsFamilyInvite"
 
-    static let allApps: [AnotherAppFamilyItem] = [
-        AnotherAppFamilyItem(
-            id: "another.notch",
-            name: "another.Notch",
-            subtitle: "Dynamic Island & productivity hub for macOS",
-            symbolName: "macbook.gen2",
-            accentColor: .blue,
-            bundleIdentifiers: ["com.jinkun1998.anothernotch", "com.jinkun1998.anothernotch.debug"],
-            applicationPaths: ["/Applications/anotherNotch.app"],
-            downloadURL: URL(string: "https://github.com/jinkun1998/another.notch/releases/latest")!
+    static let allApps: [AnotherAppFamilyItem] = AppMetadata.anotherApps.map { app in
+        let install = installInfo[app.id] ?? ([], [])
+        return AnotherAppFamilyItem(
+            id: app.id,
+            name: app.name,
+            subtitle: app.subtitle,
+            symbolName: app.symbolName,
+            accentColor: Color(hex: app.accentHex),
+            bundleIdentifiers: install.0,
+            applicationPaths: install.1,
+            downloadURL: URL(string: app.downloadURL)!
+        )
+    }
+
+    private static let installInfo: [String: ([String], [String])] = [
+        "another.notch": (
+            ["com.jinkun1998.anothernotch", "com.jinkun1998.anothernotch.debug"],
+            ["/Applications/anotherNotch.app"]
         ),
-        AnotherAppFamilyItem(
-            id: "another.music",
-            name: "another.Music",
-            subtitle: "Sleek music player with notch controls, synced lyrics & AutoMix",
-            symbolName: "music.note.house.fill",
-            accentColor: .pink,
-            bundleIdentifiers: ["com.jinkun1998.anothermusic", "com.jinkun1998.anothermusic.debug"],
-            applicationPaths: ["/Applications/anotherMusic.app"],
-            downloadURL: URL(string: "https://github.com/jinkun1998/another.Music/releases/latest")!
+        "another.music": (
+            ["com.jinkun1998.anothermusic", "com.jinkun1998.anothermusic.debug"],
+            ["/Applications/anotherMusic.app"]
         ),
-        AnotherAppFamilyItem(
-            id: "another.messenger",
-            name: "another.Messenger",
-            subtitle: "Native desktop Messenger client for macOS",
-            symbolName: "message.fill",
-            accentColor: .indigo,
-            bundleIdentifiers: ["com.another.messenger"],
-            applicationPaths: ["/Applications/anotherMessenger.app"],
-            downloadURL: URL(string: "https://github.com/jinkun1998/another.Messenger/releases/latest")!
+        "another.messenger": (
+            ["com.another.messenger"],
+            ["/Applications/anotherMessenger.app"]
         ),
-        AnotherAppFamilyItem(
-            id: "another.mqtt",
-            name: "another.MQTT",
-            subtitle: "Modern, lightweight MQTT desktop client",
-            symbolName: "antenna.radiowaves.left.and.right",
-            accentColor: .teal,
-            bundleIdentifiers: ["com.anothermqtt.desktop"],
-            applicationPaths: ["/Applications/anotherMQTT.app"],
-            downloadURL: URL(string: "https://github.com/jinkun1998/another.MQTT/releases/latest")!
+        "another.mqtt": (
+            ["com.anothermqtt.desktop"],
+            ["/Applications/anotherMQTT.app"]
         )
     ]
 
@@ -108,6 +99,17 @@ enum AnotherAppsFamily {
         guard !saved.isEmpty else { return false }
         guard !defaults.bool(forKey: suppressKey) else { return false }
         return !uninstalledSiblingApps.isEmpty
+    }
+}
+
+private extension Color {
+    init(hex: String) {
+        let value = UInt64(hex.replacingOccurrences(of: "#", with: ""), radix: 16) ?? 0
+        self.init(
+            red: Double((value >> 16) & 0xFF) / 255,
+            green: Double((value >> 8) & 0xFF) / 255,
+            blue: Double(value & 0xFF) / 255
+        )
     }
 }
 

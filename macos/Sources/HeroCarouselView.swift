@@ -1465,26 +1465,11 @@ public func buildGachaCandidates(
     avoidSongIds: Set<String> = [],
     avoidArtists: Set<String> = []
 ) -> [SongItem] {
-    var pool: [SongItem] = []
-    var seen = Set<String>()
-
-    for song in (history + liked) where song.thumbnail != nil && !song.thumbnail!.isEmpty {
-        guard !avoidSongIds.contains(song.id), !LibraryStore.isArtistBlocked(song.artist, avoidArtists: avoidArtists) else { continue }
-        if !seen.contains(song.id) {
-            seen.insert(song.id)
-            pool.append(song)
-        }
-    }
-
-    for section in sections {
-        for item in section.items where item.kind == .song && item.thumbnail != nil && !item.thumbnail!.isEmpty {
-            guard !avoidSongIds.contains(item.id), !LibraryStore.isArtistBlocked(item.artist, avoidArtists: avoidArtists) else { continue }
-            if !seen.contains(item.id) {
-                seen.insert(item.id)
-                pool.append(item)
-            }
-        }
-    }
-
-    return Array(pool.prefix(10))
+    buildRandomPlaybackCandidates(
+        history: history,
+        liked: liked,
+        recommendations: sections.flatMap(\.items),
+        avoidSongIds: avoidSongIds,
+        avoidArtists: avoidArtists
+    )
 }
