@@ -89,10 +89,26 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Set up Swift on Linux
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.slug == 'linux-x86_64'
         uses: swift-actions/setup-swift@v2
         with:
           swift-version: "${{ matrix.swift-version }}"
+
+      - name: Set up Swift on Linux ARM64
+        if: runner.os == 'Linux' && matrix.slug == 'linux-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="6.2.1"
+          url="https://download.swift.org/swift-${version}-release/ubuntu2404-aarch64/swift-${version}-RELEASE/swift-${version}-RELEASE-ubuntu24.04-aarch64.tar.gz"
+          toolchain="$RUNNER_TEMP/swift-arm64"
+          mkdir -p "$toolchain"
+          curl -fL "$url" -o "$RUNNER_TEMP/swift.tar.gz"
+          curl -fL "$url.sig" -o "$RUNNER_TEMP/swift.tar.gz.sig"
+          curl -fsSL https://swift.org/keys/all-keys.asc | gpg --import
+          gpg --batch --verify "$RUNNER_TEMP/swift.tar.gz.sig" "$RUNNER_TEMP/swift.tar.gz"
+          tar -xzf "$RUNNER_TEMP/swift.tar.gz" --strip-components=1 -C "$toolchain"
+          echo "$toolchain/usr/bin" >> "$GITHUB_PATH"
 
       # setup-swift does not do Windows yet, so the toolchain is installed by hand.
       - name: Set up Swift on Windows
@@ -173,7 +189,7 @@ jobs:
             if ($runtime) {
               Write-Host "the swift runtime is in $($runtime.Directory.FullName)"
               # the standard library sits under the runtime, the driver looks for it in the toolchain
-              $runtimeRoot = Split-Path (Split-Path (Split-Path $runtime.Directory.FullName -Parent) -Parent) -Parent
+              $runtimeRoot = Split-Path (Split-Path $runtime.Directory.FullName -Parent) -Parent
               Write-Host "the runtime tree:"
               Get-ChildItem "$runtimeRoot\usr\lib\swift" -Recurse -Directory -ErrorAction SilentlyContinue |
                 Select-Object -First 12 | ForEach-Object { Write-Host "  $($_.FullName)" }
@@ -184,7 +200,7 @@ jobs:
               Copy-Item "$($runtime.Directory.FullName)\*.dll" $swift.Directory.FullName -Force
               # the standard library lives with the runtime, and the driver looks for it in
               # the toolchain, so the whole windows library folder is copied over
-              $runtimeRoot = Split-Path (Split-Path (Split-Path $runtime.Directory.FullName -Parent) -Parent) -Parent
+              $runtimeRoot = Split-Path (Split-Path $runtime.Directory.FullName -Parent) -Parent
               $library = Join-Path $runtimeRoot "usr\lib\swift\windows"
               $target = Join-Path (Split-Path (Split-Path $swift.Directory.FullName -Parent) -Parent) "usr\lib\swift\windows"
               if (Test-Path $library) {
