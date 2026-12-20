@@ -5,6 +5,25 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.3.0-beta.2</title>
+            <pubDate>Sun, 20 Dec 2026 04:10:00 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.3.0-beta.2</link>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:version>86</sparkle:version>
+            <sparkle:shortVersionString>10.3.0-beta.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.3.0-beta.2</h3></div>
+<ul>
+<li><strong>Artist Pages from Search</strong>: Clicking an artist search result now opens the artist page with their circular photo, name, subscriber count, and full song list (following YouTube Music's "Show all" songs shelf with search fallback).</li>
+<li><strong>Smoother Transitions</strong>: Added subtle press animations on search result rows and slide-and-fade transitions when opening or closing album, playlist, and artist pages across macOS, Windows, and Linux.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.2/anotherMusic-10.3.0-beta.2-macos.dmg" length="5992287" type="application/octet-stream" sparkle:edSignature="Nra9E5Kl4umtwhMU+y/NaEzcXbKzWW07ctfJMFOdmuQi0S7AwYTtpXIire+Vc9/XUBdjaQ6qoUcv6pxzU2IsCQ=="/>
+            <another:artifact platform="windows-x86_64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.2/anotherMusic-10.3.0-beta.2-windows-x86_64.msi" length="177957367" />
+            <another:artifact platform="linux-x86_64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.2/anotherMusic-10.3.0-beta.2-linux-x86_64.deb" length="95746084" />
+            <another:artifact platform="linux-arm64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.2/anotherMusic-10.3.0-beta.2-linux-arm64.deb" length="96132310" />
+        </item>
+        <item>
             <title>10.3.0-beta.1</title>
             <pubDate>Thu, 17 Dec 2026 14:35:00 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.3.0-beta.1</link>
