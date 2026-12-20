@@ -63,6 +63,18 @@ final class AnotherMusicTests: XCTestCase {
         XCTAssertGreaterThan(r?.tracks.count ?? 0, 5)
     }
 
+    func testArtistBrowse() async throws {
+        let artists = await InnerTubeService.shared.search(query: "Taylor Swift", params: SearchFilterType.artists.params)
+        guard let artist = artists.first(where: { $0.kind == .artist }), let browseId = artist.browseId else {
+            throw XCTSkip("YouTube did not return an artist search result")
+        }
+        let r = await InnerTubeService.shared.fetchBrowseAlbumOrPlaylist(browseId: browseId)
+        try XCTSkipIf(r == nil, "YouTube did not answer the artist browse request")
+        XCTAssertNotNil(r)
+        XCTAssertNotEqual(r?.title, "Collection")
+        XCTAssertGreaterThan(r?.tracks.count ?? 0, 5)
+    }
+
     @MainActor func testShuffleKeepsCurrentFirst() {
         let p = AudioPlayerService.shared
         let q = (0..<10).map { SongItem(id: "s\($0)", title: "t\($0)", artist: "a") }

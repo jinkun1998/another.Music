@@ -646,6 +646,7 @@ public final class InnerTubeService: Sendable {
 
         var headerDict: [String: Any]?
         var shelfContainers: [[String: Any]] = []
+        var isArtistHeader = false
 
         if let twoCol = contents["twoColumnBrowseResultsRenderer"] as? [String: Any] {
             let tabs = twoCol["tabs"] as? [[String: Any]]
@@ -658,30 +659,117 @@ public final class InnerTubeService: Sendable {
         } else if let single = contents["singleColumnBrowseResultsRenderer"] as? [String: Any] {
             let tabs = single["tabs"] as? [[String: Any]]
             shelfContainers = (((tabs?.first?["tabRenderer"] as? [String: Any])?["content"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? []
-            headerDict = (json["header"] as? [String: Any])?["musicDetailHeaderRenderer"] as? [String: Any]
+            let header = json["header"] as? [String: Any]
+            let immersiveHeader = header?["musicImmersiveHeaderRenderer"] as? [String: Any]
+            let visualHeader = header?["musicVisualHeaderRenderer"] as? [String: Any]
+            isArtistHeader = immersiveHeader != nil || visualHeader != nil
+            headerDict = (header?["musicDetailHeaderRenderer"] as? [String: Any])
+                ?? immersiveHeader
+                ?? visualHeader
         }
 
         let title = runsText((headerDict?["title"] as? [String: Any])?["runs"] as? [[String: Any]]) ?? "Collection"
         let strapline = runsText((headerDict?["straplineTextOne"] as? [String: Any])?["runs"] as? [[String: Any]])
         let subtitle = runsText((headerDict?["subtitle"] as? [String: Any])?["runs"] as? [[String: Any]])
-        let artist = strapline ?? subtitle ?? "YouTube Music"
-        let thumbnail = extractThumbnail(from: headerDict?["thumbnail"] as? [String: Any])
+        let subBtn = (headerDict?["subscriptionButton"] as? [String: Any])?["subscribeButtonRenderer"] as? [String: Any]
+        let subscriberText = runsText((subBtn?["longSubscriberCountText"] as? [String: Any])?["runs"] as? [[String: Any]])
+            ?? runsText((subBtn?["subscriberCountText"] as? [String: Any])?["runs"] as? [[String: Any]])
+        let artist = strapline ?? subtitle ?? subscriberText ?? (isArtistHeader ? "Artist" : "YouTube Music")
+        let thumbnail = extractThumbnail(from: headerDict?["foregroundThumbnail"] as? [String: Any])
+            ?? extractThumbnail(from: headerDict?["thumbnail"] as? [String: Any])
 
+        let trackFallbackArtist = isArtistHeader ? title : artist
         var tracks: [SongItem] = []
+        var moreSongsBrowse: (browseId: String, params: String?)?
         for sec in shelfContainers {
-            let shelf = (sec["musicShelfRenderer"] as? [String: Any])
+            let musicShelf = sec["musicShelfRenderer"] as? [String: Any]
+            let shelf = musicShelf
                 ?? (sec["musicPlaylistShelfRenderer"] as? [String: Any])
             guard let shelf else { continue }
+            if isArtistHeader, moreSongsBrowse == nil, let musicShelf {
+                let bottomEp = (musicShelf["bottomEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
+                let titleEp = (((musicShelf["title"] as? [String: Any])?["runs"] as? [[String: Any]])?.first?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
+                if let ep = bottomEp ?? titleEp, let bid = ep["browseId"] as? String, !bid.isEmpty {
+                    moreSongsBrowse = (browseId: bid, params: ep["params"] as? String)
+                }
+            }
             for c in shelf["contents"] as? [[String: Any]] ?? [] {
                 if let item = c["musicResponsiveListItemRenderer"] as? [String: Any],
-                   let parsed = parseResponsiveItem(item, fallbackArtist: artist, fallbackThumbnail: thumbnail, allowAnyVideo: true),
+                   let parsed = parseResponsiveItem(item, fallbackArtist: trackFallbackArtist, fallbackThumbnail: thumbnail, allowAnyVideo: true),
                    parsed.kind == .song {
                     tracks.append(parsed)
                 }
             }
         }
 
+        if isArtistHeader {
+            if let moreSongsBrowse {
+                let expanded = await fetchBrowseTracks(
+                    browseId: moreSongsBrowse.browseId,
+                    params: moreSongsBrowse.params,
+                    fallbackArtist: trackFallbackArtist,
+                    fallbackThumbnail: thumbnail
+                )
+                if expanded.count > tracks.count {
+                    tracks = expanded
+                }
+            }
+            if tracks.count <= 5 && !title.isEmpty && title != "Collection" {
+                let extra = await search(query: title, params: SearchFilterType.songs.params).filter { $0.kind == .song }
+                var seen = Set(tracks.map(\.id))
+                for song in extra where seen.insert(song.id).inserted {
+                    tracks.append(song)
+                }
+            }
+        }
+
         return (title: title, artist: artist, thumbnail: thumbnail, tracks: tracks)
+    }
+
+    private func fetchBrowseTracks(
+        browseId: String,
+        params: String?,
+        fallbackArtist: String,
+        fallbackThumbnail: String?
+    ) async -> [SongItem] {
+        var body: [String: Any] = ["browseId": browseId]
+        if let params, !params.isEmpty {
+            body["params"] = params
+        }
+        guard let request = makeWebRemixRequest(endpoint: "browse", body: body),
+              let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let contents = json["contents"] as? [String: Any] else {
+            return []
+        }
+
+        let shelfContainers: [[String: Any]]
+        if let twoCol = contents["twoColumnBrowseResultsRenderer"] as? [String: Any] {
+            shelfContainers = ((twoCol["secondaryContents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? []
+        } else if let single = contents["singleColumnBrowseResultsRenderer"] as? [String: Any] {
+            let tabs = single["tabs"] as? [[String: Any]]
+            shelfContainers = (((tabs?.first?["tabRenderer"] as? [String: Any])?["content"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? []
+        } else {
+            shelfContainers = []
+        }
+
+        var tracks: [SongItem] = []
+        var seen = Set<String>()
+        for sec in shelfContainers {
+            let shelf = (sec["musicShelfRenderer"] as? [String: Any])
+                ?? (sec["musicPlaylistShelfRenderer"] as? [String: Any])
+            guard let shelf else { continue }
+            for c in shelf["contents"] as? [[String: Any]] ?? [] {
+                if let item = c["musicResponsiveListItemRenderer"] as? [String: Any],
+                   let parsed = parseResponsiveItem(item, fallbackArtist: fallbackArtist, fallbackThumbnail: fallbackThumbnail, allowAnyVideo: true),
+                   parsed.kind == .song,
+                   seen.insert(parsed.id).inserted {
+                    tracks.append(parsed)
+                }
+            }
+        }
+        return tracks
     }
 
     public func fetchRadio(videoId: String, auth: YouTubeAuthSnapshot? = nil) async -> [SongItem] {
@@ -1378,10 +1466,17 @@ public final class InnerTubeService: Sendable {
     }
 
     private func extractThumbnail(from dict: [String: Any]?) -> String? {
-        let renderer = dict?["musicThumbnailRenderer"] as? [String: Any]
-        let container = renderer?["thumbnail"] as? [String: Any]
-        let thumbs = container?["thumbnails"] as? [[String: Any]] ?? []
-        return thumbs.last?["url"] as? String
+        if let renderer = dict?["musicThumbnailRenderer"] as? [String: Any],
+           let container = renderer["thumbnail"] as? [String: Any],
+           let thumbs = container["thumbnails"] as? [[String: Any]],
+           let url = thumbs.last?["url"] as? String {
+            return url
+        }
+        if let thumbs = dict?["thumbnails"] as? [[String: Any]],
+           let url = thumbs.last?["url"] as? String {
+            return url
+        }
+        return nil
     }
 
     private func runsText(_ runs: [[String: Any]]?) -> String? {

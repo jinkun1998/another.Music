@@ -350,7 +350,7 @@ class AppState(val scope: CoroutineScope) {
         scope.launch {
             val browseId = item.browseId ?: item.id
             val detail = runCatching { resolver.browse(browseId) }.getOrNull()
-            val resolved = detail ?: if (item.kind == "artist") {
+            val resolved = detail?.takeIf { it.tracks.isNotEmpty() } ?: if (item.kind == "artist") {
                 val songs = runCatching {
                     resolver.search(item.title, resolver.searchParams("Songs")).filter { it.kind == "song" }
                 }.getOrDefault(emptyList())

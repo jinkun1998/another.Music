@@ -30,7 +30,7 @@ public struct AlbumDetailView: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 20) {
                             HStack(spacing: 24) {
-                                Thumb(url: d.thumbnail ?? item.thumbnail, size: 180)
+                                Thumb(url: d.thumbnail ?? item.thumbnail, size: 180, isCircle: item.kind == .artist)
                                 VStack(alignment: .leading, spacing: 8) {
                                     Text(d.title).font(.system(size: 28, weight: .bold)).foregroundColor(.white).lineLimit(2)
                                     Text(d.artist).font(.system(size: 15)).foregroundColor(.white.opacity(0.65))
@@ -70,11 +70,25 @@ public struct AlbumDetailView: View {
             }
         }
         .task(id: item.id) {
-            guard let bid = item.browseId else { failed = true; return }
-            if let r = await InnerTubeService.shared.fetchBrowseAlbumOrPlaylist(browseId: bid), !r.tracks.isEmpty {
-                detail = r
+            let bid = item.browseId ?? item.id
+            if !bid.isEmpty, let r = await InnerTubeService.shared.fetchBrowseAlbumOrPlaylist(browseId: bid), !r.tracks.isEmpty {
+                withAnimation(.easeOut(duration: 0.26)) {
+                    detail = r
+                }
+            } else if item.kind == .artist, !item.title.isEmpty {
+                let songs = await InnerTubeService.shared.search(query: item.title, params: SearchFilterType.songs.params)
+                    .filter { $0.kind == .song }
+                withAnimation(.easeOut(duration: 0.26)) {
+                    if !songs.isEmpty {
+                        detail = (title: item.title, artist: "Artist", thumbnail: item.thumbnail, tracks: songs)
+                    } else {
+                        failed = true
+                    }
+                }
             } else {
-                failed = true
+                withAnimation(.easeOut(duration: 0.26)) {
+                    failed = true
+                }
             }
         }
     }
@@ -83,8 +97,9 @@ public struct AlbumDetailView: View {
 private struct Thumb: View {
     let url: String?
     let size: CGFloat
+    var isCircle: Bool = false
     var body: some View {
-        Group {
+        let base = Group {
             if let u = url.flatMap(URL.init(string:)) {
                 AsyncImage(url: u) { p in
                     if let i = p.image { i.resizable().aspectRatio(contentMode: .fill) } else { Color.gray.opacity(0.3) }
@@ -92,6 +107,11 @@ private struct Thumb: View {
             } else { Color.gray.opacity(0.3) }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+
+        if isCircle {
+            base.clipShape(Circle())
+        } else {
+            base.clipShape(RoundedRectangle(cornerRadius: 16))
+        }
     }
 }

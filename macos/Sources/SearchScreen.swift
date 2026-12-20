@@ -5,6 +5,7 @@ public struct SearchScreen: View {
     let onNavigateAlbum: ((String) -> Void)?
     let onNavigateArtist: ((String) -> Void)?
     let onNavigatePlaylist: ((String) -> Void)?
+    let onNavigateItem: ((SongItem) -> Void)?
 
     @AppStorage("pauseSearchHistory") private var pauseSearchHistory: Bool = false
     @State private var selectedFilter: SearchFilterType = .all
@@ -19,12 +20,14 @@ public struct SearchScreen: View {
         onPlay: @escaping (SongItem, [SongItem]) -> Void,
         onNavigateAlbum: ((String) -> Void)? = nil,
         onNavigateArtist: ((String) -> Void)? = nil,
-        onNavigatePlaylist: ((String) -> Void)? = nil
+        onNavigatePlaylist: ((String) -> Void)? = nil,
+        onNavigateItem: ((SongItem) -> Void)? = nil
     ) {
         self.onPlay = onPlay
         self.onNavigateAlbum = onNavigateAlbum
         self.onNavigateArtist = onNavigateArtist
         self.onNavigatePlaylist = onNavigatePlaylist
+        self.onNavigateItem = onNavigateItem
     }
 
     public var body: some View {
@@ -235,7 +238,8 @@ public struct SearchScreen: View {
                 onPlay: onPlay,
                 onNavigateAlbum: onNavigateAlbum,
                 onNavigateArtist: onNavigateArtist,
-                onNavigatePlaylist: onNavigatePlaylist
+                onNavigatePlaylist: onNavigatePlaylist,
+                onNavigateItem: onNavigateItem
             )
         }
 
@@ -251,7 +255,8 @@ public struct SearchScreen: View {
                         onPlay: { item, _ in onPlay(item, songs) },
                         onNavigateAlbum: onNavigateAlbum,
                         onNavigateArtist: onNavigateArtist,
-                        onNavigatePlaylist: onNavigatePlaylist
+                        onNavigatePlaylist: onNavigatePlaylist,
+                        onNavigateItem: onNavigateItem
                     )
                 }
             }
@@ -268,7 +273,8 @@ public struct SearchScreen: View {
                         onPlay: onPlay,
                         onNavigateAlbum: onNavigateAlbum,
                         onNavigateArtist: onNavigateArtist,
-                        onNavigatePlaylist: onNavigatePlaylist
+                        onNavigatePlaylist: onNavigatePlaylist,
+                        onNavigateItem: onNavigateItem
                     )
                 }
             }
@@ -285,7 +291,8 @@ public struct SearchScreen: View {
                         onPlay: onPlay,
                         onNavigateAlbum: onNavigateAlbum,
                         onNavigateArtist: onNavigateArtist,
-                        onNavigatePlaylist: onNavigatePlaylist
+                        onNavigatePlaylist: onNavigatePlaylist,
+                        onNavigateItem: onNavigateItem
                     )
                 }
             }
@@ -302,7 +309,8 @@ public struct SearchScreen: View {
                         onPlay: onPlay,
                         onNavigateAlbum: onNavigateAlbum,
                         onNavigateArtist: onNavigateArtist,
-                        onNavigatePlaylist: onNavigatePlaylist
+                        onNavigatePlaylist: onNavigatePlaylist,
+                        onNavigateItem: onNavigateItem
                     )
                 }
             }
@@ -323,7 +331,8 @@ public struct SearchScreen: View {
                     },
                     onNavigateAlbum: onNavigateAlbum,
                     onNavigateArtist: onNavigateArtist,
-                    onNavigatePlaylist: onNavigatePlaylist
+                    onNavigatePlaylist: onNavigatePlaylist,
+                    onNavigateItem: onNavigateItem
                 )
             }
         }
@@ -446,6 +455,7 @@ private struct SearchResultRow: View {
     let onNavigateAlbum: ((String) -> Void)?
     let onNavigateArtist: ((String) -> Void)?
     let onNavigatePlaylist: ((String) -> Void)?
+    let onNavigateItem: ((SongItem) -> Void)?
 
     var body: some View {
         let subtitle: String = {
@@ -477,11 +487,11 @@ private struct SearchResultRow: View {
             case .video:
                 onPlay(item, [item])
             case .album:
-                onNavigateAlbum?(item.browseId ?? item.id)
+                if let onNavigateItem { onNavigateItem(item) } else { onNavigateAlbum?(item.browseId ?? item.id) }
             case .playlist:
-                onNavigatePlaylist?(item.browseId ?? item.id)
+                if let onNavigateItem { onNavigateItem(item) } else { onNavigatePlaylist?(item.browseId ?? item.id) }
             case .artist:
-                onNavigateArtist?(item.browseId ?? item.id)
+                if let onNavigateItem { onNavigateItem(item) } else { onNavigateArtist?(item.browseId ?? item.id) }
             }
         }) {
             HStack(spacing: 14) {
@@ -526,7 +536,7 @@ private struct SearchResultRow: View {
             .background(Color.white.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: 14))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SearchRowPressButtonStyle())
         .songContextMenu(for: item, artistOnly: item.kind == .artist)
     }
 
@@ -537,5 +547,14 @@ private struct SearchResultRow: View {
         } else {
             content.clipShape(RoundedRectangle(cornerRadius: isTopResult ? 8 : 6))
         }
+    }
+}
+
+private struct SearchRowPressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }

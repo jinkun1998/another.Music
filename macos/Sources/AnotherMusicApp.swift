@@ -114,7 +114,9 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
                 player.play(song: song, newQueue: queue)
             }
         } else {
-            collection = song
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                collection = song
+            }
         }
     }
 
@@ -170,42 +172,20 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
                             onPlay: { song, queue in
                                 handle(song, queue)
                             },
-                            onNavigateAlbum: { browseId in
-                                Task {
-                                    if let album = await InnerTubeService.shared.fetchBrowseAlbumOrPlaylist(browseId: browseId) {
-                                        await MainActor.run {
-                                            collection = SongItem(
-                                                id: album.tracks.first?.id ?? browseId,
-                                                title: album.title,
-                                                artist: album.artist,
-                                                album: album.title,
-                                                thumbnail: album.thumbnail,
-                                                kind: .album,
-                                                browseId: browseId
-                                            )
-                                        }
-                                    }
-                                }
-                            },
                             onNavigateArtist: { browseId in
-                                // Navigate to artist page
-                            },
-                            onNavigatePlaylist: { browseId in
-                                Task {
-                                    if let playlist = await InnerTubeService.shared.fetchBrowseAlbumOrPlaylist(browseId: browseId) {
-                                        await MainActor.run {
-                                            collection = SongItem(
-                                                id: playlist.tracks.first?.id ?? browseId,
-                                                title: playlist.title,
-                                                artist: playlist.artist,
-                                                album: playlist.title,
-                                                thumbnail: playlist.thumbnail,
-                                                kind: .playlist,
-                                                browseId: browseId
-                                            )
-                                        }
-                                    }
+                                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                                    collection = SongItem(
+                                        id: browseId,
+                                        title: "Artist",
+                                        artist: "",
+                                        thumbnail: nil,
+                                        kind: .artist,
+                                        browseId: browseId
+                                    )
                                 }
+                            },
+                            onNavigateItem: { item in
+                                handle(item, [])
                             }
                         )
                     case "Library":
@@ -241,10 +221,24 @@ extension Notification.Name { static let gotoSearch = Notification.Name("gotoSea
             }
             .overlay {
                 if let c = collection {
-                    AlbumDetailView(item: c, onPlay: { s, q in player.play(song: s, newQueue: q, isCollectionContext: true) }, onClose: { collection = nil })
-                        .transition(.opacity)
+                    AlbumDetailView(
+                        item: c,
+                        onPlay: { s, q in player.play(song: s, newQueue: q, isCollectionContext: true) },
+                        onClose: {
+                            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                                collection = nil
+                            }
+                        }
+                    )
+                    .transition(
+                        .asymmetric(
+                            insertion: .move(edge: .trailing).combined(with: .opacity).combined(with: .scale(scale: 0.97)),
+                            removal: .move(edge: .trailing).combined(with: .opacity)
+                        )
+                    )
                 }
             }
+            .animation(.spring(response: 0.38, dampingFraction: 0.86), value: collection?.id)
             .scaleEffect(isPlayerExpanded ? 0.94 : 1.0)
             .opacity(isPlayerExpanded ? 0.35 : 1.0)
             .clipShape(RoundedRectangle(cornerRadius: isPlayerExpanded ? 24 : 0))

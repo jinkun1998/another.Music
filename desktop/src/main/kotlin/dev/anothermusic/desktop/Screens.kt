@@ -7,6 +7,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
@@ -697,11 +699,18 @@ private fun SearchResultRow(
         else -> item.artist
     }
     val thumbSize = if (topResult) 64 else 52
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, label = "searchRowScale")
     Row(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(RoundedCornerShape(14.dp))
             .background(Color.White.copy(alpha = 0.04f))
-            .clickable { state.play(item, queue) }
+            .clickable(interactionSource = interactionSource, indication = null) { state.play(item, queue) }
             .padding(horizontal = 14.dp, vertical = if (topResult) 10.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -783,7 +792,7 @@ fun CollectionDetailScreen(state: AppState) {
                             Box(
                                 modifier = Modifier
                                     .size(180.dp)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(if (selected.kind == "artist") CircleShape else RoundedCornerShape(16.dp))
                                     .background(Color.White.copy(alpha = 0.07f))
                             ) {
                                 CoverImageImpl(detail.thumbnail ?: selected.thumbnail, Modifier.matchParentSize())
