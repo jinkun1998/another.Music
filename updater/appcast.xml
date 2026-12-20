@@ -5,6 +5,21 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.2.2</title>
+            <pubDate>Sun, 20 Dec 2026 03:30:00 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.2.2</link>
+            <sparkle:version>85</sparkle:version>
+            <sparkle:shortVersionString>10.2.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.2.2</h3></div>
+<ul>
+<li><strong>Artist Pages from Search</strong>: Clicking an artist search result now opens the artist page with their photo, name, subscriber count, and full song list instead of only the top 5 preview songs.</li>
+<li><strong>Smoother Transitions</strong>: Added a subtle press animation on search results and smooth slide-and-fade transitions when opening or closing album, playlist, and artist pages.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.2.2/anotherMusic-10.2.2-macos.dmg" length="5992216" type="application/octet-stream" sparkle:edSignature="TkoQbjt85krHzAnWbTe9Guz+5T4edr2uJyzJ5uQAfkyIPLkCaVl7PDaYwSXOzCjAzMslbjtv/15fneMjCNv6Bw=="/>
+        </item>
+        <item>
             <title>10.2.1</title>
             <pubDate>Tue, 15 Dec 2026 02:11:42 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases</link>
