@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "dev.anothermusic"
-version = "10.3.0-beta.1"
+version = "10.3.0-beta.2"
 
 kotlin {
     // a machine with another jdk can build with -PjvmToolchain=21
