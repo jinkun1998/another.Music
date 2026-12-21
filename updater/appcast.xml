@@ -5,6 +5,21 @@
         <link>https://github.com/jinkun1998/another.Music/releases</link>
         <description>anotherMusic updates</description>
         <item>
+            <title>10.2.3</title>
+            <pubDate>Mon, 21 Dec 2026 02:24:00 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.2.3</link>
+            <sparkle:version>87</sparkle:version>
+            <sparkle:shortVersionString>10.2.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.2.3</h3></div>
+<ul>
+<li><strong>Playback Cutoff Fix (0:55–1:05)</strong>: Added a full 2nd-chunk probe so YouTube clients that block past 1 MB with HTTP 403 are automatically skipped in favor of a working client, and routed preloaded tracks through the ranged stream loader with ephemeral sessions and <code>?range=</code> fallback.</li>
+<li><strong>Lyrics Fix</strong>: Preferred synced LRCLIB lyrics over SimpMusic to avoid missing leading characters on affected songs.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.2.3/anotherMusic-10.2.3-macos.dmg" length="5999071" type="application/octet-stream" sparkle:edSignature="z4DHWPhqm8tVsvd1yU7jhQRbyKJBlhV9Ajy4u+aTPoDxS7lHpIUX2zB3xOxONkZzaPhgfOLhnQSqi+DPoBt6Aw=="/>
+        </item>
+        <item>
             <title>10.2.2</title>
             <pubDate>Sun, 20 Dec 2026 03:30:00 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.2.2</link>
