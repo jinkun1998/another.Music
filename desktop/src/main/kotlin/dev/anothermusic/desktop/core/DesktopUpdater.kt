@@ -17,7 +17,7 @@ data class DesktopUpdate(
 )
 
 object DesktopUpdater {
-    const val currentVersion = "10.3.0-beta.2"
+    const val currentVersion = "10.3.0-beta.3"
     const val feedUrl = "https://raw.githubusercontent.com/jinkun1998/another.Music/macos-window-linux-support/updater/appcast.xml"
 
     fun platformKey(): String {
