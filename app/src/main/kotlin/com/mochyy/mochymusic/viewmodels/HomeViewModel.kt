@@ -130,6 +130,8 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
     val homePage = MutableStateFlow<HomePage?>(null)
+    val userRecommendedSongs = MutableStateFlow<List<SongItem>>(emptyList())
+    val promotedHomeSectionIndex = MutableStateFlow<Int?>(null)
     val explorePage = MutableStateFlow<ExplorePage?>(null)
     val communityPlaylists = MutableStateFlow<List<CommunityPlaylistItem>?>(null)
     val selectedChip = MutableStateFlow<HomePage.Chip?>(null)
@@ -140,6 +142,19 @@ class HomeViewModel @Inject constructor(
     val mostPlayedSongsForHome = MutableStateFlow<List<Song>?>(null)
 
     val recentHistorySongs = MutableStateFlow<List<Song>?>(null)
+
+    // prepare the reel away from the first frame and only while the carousel needs it
+    val gachaPool = combine(
+        mostPlayedSongsForHome, forgottenFavorites, dailyDiscover, recentHistorySongs, keepListening,
+    ) { mostPlayed, favorites, discover, history, listening ->
+        buildList<MediaMetadata> {
+            mostPlayed?.forEach { add(it.toMediaMetadata()) }
+            favorites?.forEach { add(it.toMediaMetadata()) }
+            discover?.forEach { pick -> (pick.recommendation as? SongItem)?.let { add(it.toMediaMetadata()) } }
+            history?.forEach { add(it.toMediaMetadata()) }
+            listening?.forEach { if (it is Song) add(it.toMediaMetadata()) }
+        }.filter { !it.thumbnailUrl.isNullOrEmpty() }.distinctBy { it.id }
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val artistListItems = MutableStateFlow<List<ArtistGroup>?>(null)
 
@@ -155,7 +170,7 @@ class HomeViewModel @Inject constructor(
     /** name of the installed service module currently replacing Home & algorithm (e.g. "Spotify", "Apple Music"), or null for default catalog */
     val activeHomeServiceName = MutableStateFlow<String?>(null)
 
-    /** YouTube's own all-video shelves in the feed, by section index */
+    // keep video shelf flows lazy so offscreen home tabs stop holding active background combines
     val feedVideoKinds: StateFlow<Map<Int, FeedVideoKind>> = homePage
         .map { page ->
             page?.sections.orEmpty()
@@ -165,29 +180,26 @@ class HomeViewModel @Inject constructor(
                 .toMap()
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
-    // the feed's other all-video shelves, already turned into banners: cleaning each title builds a regex, which hitched the frame the row scrolled in
-    val feedVideoRows: StateFlow<Map<Int, List<HomeVideo>>> = homePage
-        .map { page ->
-            page?.sections.orEmpty()
-                .mapIndexedNotNull { index, section ->
-                    if (ArtistVideos.feedShelfKind(section.title, section.items) != FeedVideoKind.Other) return@mapIndexedNotNull null
-                    index to section.items.filterIsInstance<SongItem>().map(ArtistVideos::feedVideo)
-                }
-                .toMap()
-        }
+    val feedVideoRows: StateFlow<Map<Int, List<HomeVideo>>> = combine(homePage, feedVideoKinds) { page, kinds ->
+        page?.sections.orEmpty()
+            .mapIndexedNotNull { index, section ->
+                if (kinds[index] != FeedVideoKind.Other) return@mapIndexedNotNull null
+                index to section.items.filterIsInstance<SongItem>().map(ArtistVideos::feedVideo)
+            }
+            .toMap()
+    }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyMap())
 
-    // youtube's live performances and music videos for you fold into home's rows of the same name so each shows once
     val liveRow: StateFlow<List<HomeVideo>?> = combine(liveShows, homePage, feedVideoKinds) { own, page, kinds ->
         ArtistVideos.merge(own, feedVideos(page, kinds, FeedVideoKind.Live))
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
     val musicVideoRow: StateFlow<List<HomeVideo>?> = combine(musicVideos, homePage, feedVideoKinds) { own, page, kinds ->
         ArtistVideos.merge(own, feedVideos(page, kinds, FeedVideoKind.MusicVideos))
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
     private fun feedVideos(page: HomePage?, kinds: Map<Int, FeedVideoKind>, kind: FeedVideoKind): List<HomeVideo> =
         page?.sections.orEmpty().flatMapIndexed { index, section ->
@@ -328,14 +340,27 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    // load local playlist tracks inside the viewmodel so composables never issue room queries directly
+    fun loadPlaylistSongs(playlistId: String, onLoaded: (List<com.mochyy.mochymusic.db.entities.PlaylistSong>) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val songs = database.playlistSongs(playlistId).first()
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onLoaded(songs)
+            }
+        }
+    }
+
     private suspend fun getDailyDiscover() {
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
         val hideExplicit = context.dataStore.get(HideExplicitKey, false)
 
-        // read bounded recent/top plays plus bare song ids instead of loading every joined event row into ram
-        val recent = database.recentEvents(100).first().map { it.song }.distinctBy { it.id }
-        val mostPlayed = database.mostPlayedSongs(0L, limit = 20).first()
-        val likedSongs = database.likedSongsByCreateDateAsc().first()
+        // fetch bounded seed pools in parallel instead of loading every liked song in the library
+        val (recent, mostPlayed, likedSongs) = kotlinx.coroutines.coroutineScope {
+            val recentDef = async(Dispatchers.IO) { database.recentEvents(100).first().map { it.song }.distinctBy { it.id } }
+            val mostDef = async(Dispatchers.IO) { database.mostPlayedSongs(0L, limit = 20).first() }
+            val likedDef = async(Dispatchers.IO) { database.randomLikedSongs(20) }
+            Triple(recentDef.await(), mostDef.await(), likedDef.await())
+        }
         if (recent.isEmpty() && likedSongs.isEmpty()) return
 
         // seeds from three directions so the cards don't all orbit one song, somthing you liked, something you play all the time and something you played just now, one seed per artist
@@ -661,54 +686,74 @@ class HomeViewModel @Inject constructor(
 
     private suspend fun loadLocalDataPhase() {
         val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-        // your picks hang off home in app manager; unplugged, the rows picked from your listening stay empty
         val picksOn = com.mochyy.mochymusic.modules.graph.AppRoutes.isLive(com.mochyy.mochymusic.modules.graph.Slot.Picks)
-
-        if (picksOn) getQuickPicks() else quickPicks.value = emptyList()
-        loadRecentlyPlayed()
-        if (picksOn) loadMostPlayedForHome() else mostPlayedSongsForHome.value = emptyList()
-        loadRecentHistory()
-
-        forgottenFavorites.value = if (!picksOn) emptyList() else database.forgottenFavorites().first().distinctBy { it.id }
-            .filterVideoSongs(hideVideoSongs).shuffled().take(20)
-
         val fromTimeStamp = System.currentTimeMillis() - 86400000L * 7 * 2
-        val keepListeningSongs = database.mostPlayedSongs(fromTimeStamp, limit = 15, offset = 5).first()
-            .filterVideoSongs(hideVideoSongs).shuffled().take(10)
-        val keepListeningAlbums = database.mostPlayedAlbums(fromTimeStamp, limit = 8, offset = 2).first()
-            .filter { it.album.thumbnailUrl != null }.shuffled().take(5)
-        val keepListeningArtists = database.mostPlayedArtists(fromTimeStamp).first()
-            .filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5)
 
-        val mostPlayedSongsIds = keepListeningSongs.map { it.id }
-        val playlists = database.playlistsByUpdatedDateAsc().first()
-        val matchingPlaylistIds = if (mostPlayedSongsIds.isNotEmpty()) {
-            database.playlistIdsContainingSongs(mostPlayedSongsIds).toSet()
-        } else emptySet()
-        val keepListeningPlaylists = playlists
-            .filter { it.id in matchingPlaylistIds }
-            .shuffled().take(3)
+        // run independent local room queries in parallel to cut home startup latency
+        coroutineScope {
+            val quickJob = launch(Dispatchers.IO) { if (picksOn) getQuickPicks() else quickPicks.value = emptyList() }
+            val recentJob = launch(Dispatchers.IO) { loadRecentlyPlayed() }
+            val mostJob = launch(Dispatchers.IO) { if (picksOn) loadMostPlayedForHome() else mostPlayedSongsForHome.value = emptyList() }
+            val historyJob = launch(Dispatchers.IO) { loadRecentHistory() }
+            val forgottenDef = async(Dispatchers.IO) {
+                if (!picksOn) emptyList() else database.forgottenFavorites().first().distinctBy { it.id }
+                    .filterVideoSongs(hideVideoSongs).shuffled().take(20)
+            }
+            val keepSongsDef = async(Dispatchers.IO) {
+                if (!picksOn) emptyList() else database.mostPlayedSongs(fromTimeStamp, limit = 15, offset = 5).first()
+                    .filterVideoSongs(hideVideoSongs).shuffled().take(10)
+            }
+            val keepAlbumsDef = async(Dispatchers.IO) {
+                if (!picksOn) emptyList() else database.mostPlayedAlbums(fromTimeStamp, limit = 8, offset = 2).first()
+                    .filter { it.album.thumbnailUrl != null }.shuffled().take(5)
+            }
+            val keepArtistsDef = async(Dispatchers.IO) {
+                if (!picksOn) emptyList() else database.mostPlayedArtists(fromTimeStamp).first()
+                    .filter { it.artist.isYouTubeArtist && it.artist.thumbnailUrl != null }.shuffled().take(5)
+            }
+            val playlistsDef = async(Dispatchers.IO) { database.playlistsByUpdatedDateAsc().first() }
 
-        keepListening.value = if (!picksOn) emptyList() else (keepListeningSongs + keepListeningAlbums + keepListeningArtists + keepListeningPlaylists).shuffled()
+            forgottenFavorites.value = forgottenDef.await()
+            val keepListeningSongs = keepSongsDef.await()
+            val keepListeningAlbums = keepAlbumsDef.await()
+            val keepListeningArtists = keepArtistsDef.await()
+            val playlists = playlistsDef.await()
 
-        val lastPlayedLikedSongs = context.dataStore.get(LastPlayedLikedSongsTimeKey, 0L)
-        if (System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7) {
-            val likedCount = database.likedSongsCount().first()
-            val likedPlaylistEntity = com.mochyy.mochymusic.db.entities.Playlist(
-                playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = likedCoverImage()),
-                songCount = likedCount,
-                songThumbnails = listOf()
-            )
-            val newList = keepListening.value?.toMutableList() ?: mutableListOf()
-            newList.removeAll { it.id == "liked" }
-            newList.add(0, likedPlaylistEntity)
-            keepListening.value = newList
+            val mostPlayedSongsIds = keepListeningSongs.map { it.id }
+            val matchingPlaylistIds = if (picksOn && mostPlayedSongsIds.isNotEmpty()) {
+                database.playlistIdsContainingSongs(mostPlayedSongsIds).toSet()
+            } else emptySet()
+            val keepListeningPlaylists = if (picksOn) {
+                playlists.filter { it.id in matchingPlaylistIds }.shuffled().take(3)
+            } else emptyList()
+
+            val combinedKeep = if (!picksOn) {
+                mutableListOf()
+            } else {
+                (keepListeningSongs + keepListeningAlbums + keepListeningArtists + keepListeningPlaylists)
+                    .shuffled()
+                    .toMutableList()
+            }
+
+            val lastPlayedLikedSongs = context.dataStore.get(LastPlayedLikedSongsTimeKey, 0L)
+            if (System.currentTimeMillis() - lastPlayedLikedSongs < 86400000L * 7) {
+                val likedCount = database.likedSongsCount().first()
+                val likedPlaylistEntity = com.mochyy.mochymusic.db.entities.Playlist(
+                    playlist = com.mochyy.mochymusic.db.entities.PlaylistEntity(id = "liked", name = context.getString(R.string.liked), thumbnailUrl = likedCoverImage()),
+                    songCount = likedCount,
+                    songThumbnails = listOf(),
+                )
+                combinedKeep.removeAll { it.id == "liked" }
+                combinedKeep.add(0, likedPlaylistEntity)
+            }
+            keepListening.value = combinedKeep
+            localPlaylists.value = playlists.distinctBy { it.id }
+
+            quickJob.join()
+            recentJob.join()
+            mostJob.join()
+            historyJob.join()
         }
-
-        localPlaylists.value = playlists.distinctBy { it.id }
-
-        allLocalItems.value = (quickPicks.value.orEmpty() + forgottenFavorites.value.orEmpty() + keepListening.value.orEmpty())
-            .filter { it is Song || it is Album || it is com.mochyy.mochymusic.db.entities.Playlist }
     }
 
     private suspend fun loadSimilarRecommendations() {
@@ -917,6 +962,7 @@ class HomeViewModel @Inject constructor(
                     }
                     homePage.value = page.copy(sections = songVersionsOf(filteredSections))
                     homeFeedCache.saveHomePage(homePage.value!!)
+                    refreshUserRecommendations()
                 }.onFailure { reportException(it) }
             }
             launchSafely {
@@ -937,6 +983,45 @@ class HomeViewModel @Inject constructor(
 
         allYtItems.value = similarRecommendations.value?.flatMap { it.items }.orEmpty() +
                 homePage.value?.sections?.flatMap { it.items }.orEmpty()
+        refreshUserRecommendations()
+    }
+
+    private fun refreshUserRecommendations() {
+        val sections = homePage.value?.sections.orEmpty()
+        // Prefer YouTube Music's personalized Quick Picks / song-heavy home shelf from the active pack
+        val preferredIndex = sections.indexOfFirst { section ->
+            val t = section.title.lowercase()
+            !section.isSpeedDial &&
+                section.items.count { it is SongItem } >= 4 &&
+                ("quick pick" in t || "start radio" in t || "recommended" in t || "for you" in t || "listen again" in t)
+        }.takeIf { it >= 0 } ?: sections.indexOfFirst { section ->
+            !section.isSpeedDial && section.items.isNotEmpty() && section.items.all { it is SongItem }
+        }.takeIf { it >= 0 }
+
+        promotedHomeSectionIndex.value = preferredIndex
+        val fromHome = buildList {
+            preferredIndex?.let { idx ->
+                addAll(sections.getOrNull(idx)?.items.orEmpty().filterIsInstance<SongItem>())
+            }
+            sections.forEachIndexed { idx, section ->
+                if (idx != preferredIndex && !section.isSpeedDial) {
+                    addAll(section.items.filterIsInstance<SongItem>())
+                }
+            }
+            dailyDiscover.value.orEmpty().forEach { d ->
+                (d.recommendation as? SongItem)?.let(::add)
+            }
+            similarRecommendations.value.orEmpty().forEach { sim ->
+                addAll(sim.items.filterIsInstance<SongItem>())
+            }
+        }
+            .distinctBy { it.id }
+            .take(18)
+
+        if (fromHome.isNotEmpty()) {
+            userRecommendedSongs.value = fromHome
+            UserRecommendationsCache.songs.value = fromHome
+        }
     }
 
     private fun CoroutineScope.launchSafely(block: suspend () -> Unit) = launch(Dispatchers.IO) {
@@ -1088,27 +1173,28 @@ class HomeViewModel @Inject constructor(
 
     fun loadMoreYouTubeItems(continuation: String?) {
         if (continuation == null || _isLoadingMore.value || activeHomeServiceName.value != null) return
-        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-        val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
-        val hideAi = hidesAi()
 
         viewModelScope.launch(Dispatchers.IO) {
             _isLoadingMore.value = true
+            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+            val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+            val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, true)
+            val hideAi = hidesAi()
             val nextSections = CatalogBackend.home(continuation).getOrNull() ?: run {
                 _isLoadingMore.value = false
                 return@launch
             }
 
-            val nextPage = songVersionsOf(nextSections.sections)
+            // filter only the newly appended page instead of reprocessing all previously loaded sections
+            val filteredNext = songVersionsOf(nextSections.sections).mapNotNull { section ->
+                if (isCommunityOrTrendingSection(section.title)) return@mapNotNull null
+                val filteredItems = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
+                    .withoutAi(hideAi).distinctBy { it.id }
+                if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
+            }
             homePage.value = nextSections.copy(
                 chips = homePage.value?.chips,
-                sections = (homePage.value?.sections.orEmpty() + nextPage).mapNotNull { section ->
-                    if (isCommunityOrTrendingSection(section.title)) return@mapNotNull null
-                    val filteredItems = section.items.filterExplicit(hideExplicit).filterVideoSongs(hideVideoSongs).filterYoutubeShorts(hideYoutubeShorts)
-                        .withoutAi(hideAi).distinctBy { it.id }
-                    if (filteredItems.isEmpty()) null else section.copy(items = filteredItems)
-                }
+                sections = homePage.value?.sections.orEmpty() + filteredNext,
             )
             _isLoadingMore.value = false
         }
@@ -1282,21 +1368,27 @@ class HomeViewModel @Inject constructor(
                 .collect { finishedWithSongs -> if (finishedWithSongs) refresh() }
         }
 
+        // load cached feed snapshots in parallel and only seed flows that are still null so live fetches are never clobbered
         viewModelScope.launch(Dispatchers.IO) {
-            // the cached catalog feed only comes back while the catalog is in home's stack and no service is replacing it
             if (ServiceHomeProvider.isHomeActive() || !homeUsesCatalog()) return@launch
-            homeFeedCache.loadHomePage()?.let { homePage.value = it }
-            homeFeedCache.loadCommunityPlaylists()?.let { communityPlaylists.value = it }
-            homeFeedCache.loadAllTimeHits()?.let { allTimeHits.value = it }
-            homeFeedCache.loadExplorePage()?.let { explorePage.value = it }
-            if (!context.dataStore.get(HideVideoSongsKey, false)) {
-                homeFeedCache.loadLiveShows()?.let { liveShows.value = it }
-                homeFeedCache.loadMusicVideos()?.let { musicVideos.value = it }
-            }
-            homeFeedCache.loadCategories()?.let { cached ->
-                // seeded per kind, so a fresh kind arriving doesn't wipe the cached others
-                cached.groupBy { it.kind }.forEach { (kind, rows) -> categoryParts.putIfAbsent(kind, rows) }
-                if (homeCategories.value == null) homeCategories.value = cached
+            val hideVideos = context.dataStore.get(HideVideoSongsKey, false)
+            coroutineScope {
+                val homeDef = async { homeFeedCache.loadHomePage() }
+                val communityDef = async { homeFeedCache.loadCommunityPlaylists() }
+                val hitsDef = async { homeFeedCache.loadAllTimeHits() }
+                val liveDef = async { if (!hideVideos) homeFeedCache.loadLiveShows() else null }
+                val mvDef = async { if (!hideVideos) homeFeedCache.loadMusicVideos() else null }
+                val categoriesDef = async { homeFeedCache.loadCategories() }
+
+                homeDef.await()?.let { if (homePage.value == null) homePage.value = it }
+                communityDef.await()?.let { if (communityPlaylists.value == null) communityPlaylists.value = it }
+                hitsDef.await()?.let { if (allTimeHits.value == null) allTimeHits.value = it }
+                liveDef.await()?.let { if (liveShows.value == null) liveShows.value = it }
+                mvDef.await()?.let { if (musicVideos.value == null) musicVideos.value = it }
+                categoriesDef.await()?.let { cached ->
+                    cached.groupBy { it.kind }.forEach { (kind, rows) -> categoryParts.putIfAbsent(kind, rows) }
+                    if (homeCategories.value == null) homeCategories.value = cached
+                }
             }
         }
 
@@ -1413,3 +1505,8 @@ data class StarterSong(
     val artistName: String,
     val artistThumbnail: String?,
 )
+
+/** Shared in-memory cache of the active user's personalized song picks from Home so Search can surface them instantly. */
+object UserRecommendationsCache {
+    val songs = MutableStateFlow<List<SongItem>>(emptyList())
+}

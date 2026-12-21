@@ -96,8 +96,9 @@ class PhoneLinkHost @Inject constructor(
     @Volatile
     private var carActive = false
 
+    // while mochy's music service is up, a paired computer or phone can still see and steer what plays here once the screen is gone, like spotify's devices
     val isActiveSurface: Boolean
-        get() = _foreground.value || carActive
+        get() = _foreground.value || carActive || (LinkPlayer.musicRunning && _devices.value.any { it.steersThis })
 
     private val _notifyShown = MutableStateFlow(prefs.getBoolean(NotifyKey, true))
     val notifyShown: StateFlow<Boolean> = _notifyShown.asStateFlow()
@@ -154,6 +155,16 @@ class PhoneLinkHost @Inject constructor(
     private val control = LinkControlRoutes(context)
     private val peers = PhonePeers(context, this, scope)
     private val streamLocks = StreamLocks(context, scope)
+
+    init {
+        // Defer off the constructor stack so Dispatchers.Main.immediate collectors never re-enter Dagger's DoubleCheck.get() recursively.
+        val mainLooper = runCatching { android.os.Looper.getMainLooper() }.getOrNull()
+        if (mainLooper != null) {
+            android.os.Handler(mainLooper).post { instantiated.value = true }
+        } else {
+            scope.launch { instantiated.value = true }
+        }
+    }
 
     // where the link server listens, -1 while it's down
     val port: Int get() = if (server.isRunning) server.port else -1
@@ -237,25 +248,31 @@ class PhoneLinkHost @Inject constructor(
     fun appHidden() {
         _foreground.value = false
         peers.stop()
-        if (!isActiveSurface && !shouldRunBackgroundService()) {
-            scope.launch(Dispatchers.IO) {
-                if (!isActiveSurface && !shouldRunBackgroundService()) {
-                    stop()
-                    PhoneLinkService.stop(context)
-                }
-            }
-        }
+        surfaceGone()
     }
 
     fun carSessionShown() {
         carActive = true
-        scope.launch(Dispatchers.IO) {
-            if (_devices.value.isNotEmpty()) refresh()
-        }
+        surfaceShown()
     }
 
     fun carSessionHidden() {
         carActive = false
+        surfaceGone()
+    }
+
+    // the music service says so after LinkPlayer knows, so isActiveSurface already reads the new state
+    fun musicStarted() = surfaceShown()
+
+    fun musicStopped() = surfaceGone()
+
+    private fun surfaceShown() {
+        scope.launch(Dispatchers.IO) {
+            if (_devices.value.isNotEmpty() && isActiveSurface) refresh()
+        }
+    }
+
+    private fun surfaceGone() {
         if (!isActiveSurface && !shouldRunBackgroundService()) {
             scope.launch(Dispatchers.IO) {
                 if (!isActiveSurface && !shouldRunBackgroundService()) {
@@ -505,7 +522,7 @@ class PhoneLinkHost @Inject constructor(
         return LinkResponse.json(json.toString())
     }
 
-    // another phone steering this one: only while both allow it, and only while mochy has a screen up here or android auto is open
+    // another phone or a computer steering this one: only while both allow it, and only while mochy has a screen up here, android auto is open or its music plays on
     private fun controlled(request: LinkRequest, device: PairedDevice): LinkResponse {
         if (device.kind.isTv) return LinkResponse.status(404)
         if (!device.remoteControl) return LinkResponse.status(403, "remote control is off on this phone")
@@ -600,6 +617,8 @@ class PhoneLinkHost @Inject constructor(
         private const val MaxAvatarBytes = 10L * 1024 * 1024
 
         // read without hilt by the boot receiver and App.onCreate
+        internal val instantiated = MutableStateFlow(false)
+
         fun hasPairedDevices(context: Context): Boolean =
             PairedDeviceStore.hasAny(context.getSharedPreferences(PairedDeviceStore.Prefs, Context.MODE_PRIVATE))
 

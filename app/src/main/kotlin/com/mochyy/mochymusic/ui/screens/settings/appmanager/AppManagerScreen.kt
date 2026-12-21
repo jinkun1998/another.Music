@@ -62,6 +62,7 @@ import com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute
 import com.mochyy.mochymusic.ui.screens.settings.modules.ModulesRoute
 import com.mochyy.mochymusic.ui.screens.settings.modules.moduleCategoryRoute
 import com.mochyy.mochymusic.ui.screens.settings.modules.moduleRoute
+import com.mochyy.mochymusic.ui.screens.settings.modules.ModuleBrowserRoute
 import com.mochyy.mochymusic.ui.screens.settings.modules.showFindModulesSheet
 import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
@@ -154,7 +155,13 @@ fun AppManagerScreen(
                     removeNode = deleteSlot,
                     openProfile = { if (!navController.popBackStack("settings", inclusive = false)) navController.navigate("settings") },
                     setOffline = viewModel::setOffline,
-                    addModules = { overlay.showFindModulesSheet(modulesViewModel) { id -> openModule(id) } },
+                    addModules = {
+                        overlay.showFindModulesSheet(
+                            viewModel = modulesViewModel,
+                            onOpenStore = { navController.navigate(ModuleBrowserRoute) },
+                            onOpenSecurity = { navController.navigate(com.mochyy.mochymusic.ui.screens.settings.SecuritySettingsRoute) },
+                        ) { id -> openModule(id) }
+                    },
                     openPack = { navController.navigate(moduleCategoryRoute(ModuleCategory.Packs)) },
                     openLoose = { navController.navigate(ModulesRoute) },
                     openSlot = openSlot,
@@ -173,6 +180,8 @@ fun AppManagerScreen(
                         )
                     },
                     setSplit = viewModel::setSplit,
+                    routeStage = viewModel::routeStage,
+                    openAudioLab = { navController.navigate("audio_lab") },
                     pickQuality = viewModel::pickQuality,
                 ),
             )

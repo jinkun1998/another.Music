@@ -35,10 +35,12 @@ import com.mochyy.mochymusic.constants.HapticSensitivity
 import com.mochyy.mochymusic.constants.MusicHapticsEnabledKey
 import com.mochyy.mochymusic.constants.MusicHapticsSensitivityKey
 import com.mochyy.mochymusic.constants.SetupCompletedKey
+import com.mochyy.mochymusic.ui.component.LocalBottomSheetPageState
 import com.mochyy.mochymusic.ui.component.SettingsGroup
 import com.mochyy.mochymusic.ui.component.SettingsGroupStyle
 import com.mochyy.mochymusic.ui.component.SubSettingsScaffold
 import com.mochyy.mochymusic.ui.component.SettingsItem
+import com.mochyy.mochymusic.ui.screens.recap.showRewarpStory
 import com.mochyy.mochymusic.utils.dataStore
 import com.mochyy.mochymusic.utils.rememberEnumPreference
 import com.mochyy.mochymusic.utils.rememberPreference
@@ -70,6 +72,7 @@ fun ExperimentalSettingsScreen(navController: NavController) {
     )
     val crossmixTools = crossmixTestItems(isVisible = crossmixTestTools)
     val (sourceBanner, onSourceBannerChange) = rememberPreference(ShowStreamSourceToastKey, defaultValue = false)
+    val (cacheFloatie, onCacheFloatieChange) = rememberPreference(com.mochyy.mochymusic.constants.CacheFloatieKey, defaultValue = false)
     val (forcePlayback, onForcePlaybackChange) = rememberPreference(ForcePlaybackKey, defaultValue = false)
     val (simulateFork, onSimulateForkChange) = rememberPreference(SimulateForkKey, defaultValue = false)
     val (streamBackend, onStreamBackendChange) = rememberEnumPreference(
@@ -86,7 +89,7 @@ fun ExperimentalSettingsScreen(navController: NavController) {
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var showRewarp by remember { mutableStateOf(false) }
+    val sheetState = LocalBottomSheetPageState.current
 
     SubSettingsScaffold(
         title = stringResource(R.string.experimental_settings_title),
@@ -132,6 +135,18 @@ fun ExperimentalSettingsScreen(navController: NavController) {
                         )
                     )
                     crossmixTools.forEach { add(it.copy(isSubOption = true)) }
+                    add(
+                        SettingsItem(
+                            title = { Text(stringResource(R.string.experimental_cache_floatie_title)) },
+                            highlightKey = "Cache floatie",
+                            icon = painterResource(R.drawable.info),
+                            iconShape = com.mochyy.mochymusic.ui.theme.CircleShape,
+                            onClick = { onCacheFloatieChange(!cacheFloatie) },
+                            trailingContent = {
+                                AppSwitch(checked = cacheFloatie, onCheckedChange = onCacheFloatieChange)
+                            }
+                        )
+                    )
                     add(
                         SettingsItem(
                             title = { Text(stringResource(R.string.experimental_show_stream_source_title)) },
@@ -230,7 +245,7 @@ fun ExperimentalSettingsScreen(navController: NavController) {
                             highlightKey = "Rewarp",
                             icon = painterResource(R.drawable.ic_mochy_mark),
                             iconShape = com.mochyy.mochymusic.ui.theme.CircleShape,
-                            onClick = { showRewarp = true },
+                            onClick = { sheetState.showRewarpStory(anytime = true) },
                         )
                     )
                     add(
@@ -351,9 +366,5 @@ fun ExperimentalSettingsScreen(navController: NavController) {
                     )
                 }
             )
-    }
-
-    if (showRewarp) {
-        com.mochyy.mochymusic.ui.screens.recap.RewarpStoryHost(onClosed = { showRewarp = false }, anytime = true)
     }
 }

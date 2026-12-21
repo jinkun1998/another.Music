@@ -125,6 +125,12 @@ open class BridgedModule private constructor(private val bridge: ModuleBridge, a
     val itemsLabel: String = about.itemsLabel
     val itemsAbout: String = about.itemsAbout
 
+    val supportsLibExpose = about.libExpose
+
+    suspend fun startPlaylistSync() {
+        if (supportsLibExpose) call("libExpose.start")
+    }
+
     val supportsCatalog: Boolean = about.isCatalog
     val supportsMultiLyrics: Boolean = about.isMultiLyrics
     val supportsCover: Boolean = about.isCover
@@ -591,15 +597,33 @@ open class BridgedModule private constructor(private val bridge: ModuleBridge, a
     override suspend fun moveSongPlaylist(playlistId: String, setVideoId: String, successorSetVideoId: String?): Boolean =
         (call("moveSongPlaylist", buildJsonObject { put("playlistId", playlistId); put("setVideoId", setVideoId); put("successorSetVideoId", successorSetVideoId) }) as? JsonPrimitive)?.booleanOrNull == true
 
-    override suspend fun registerPlayback(tracking: StreamTrackingInfo, cpn: String): Boolean =
-        (call("registerPlayback", buildJsonObject { put("tracking", Wire.encode(tracking)); put("cpn", cpn) }) as? JsonPrimitive)?.booleanOrNull == true
+    override suspend fun playbackTracking(videoId: String, playlistId: String?): StreamTrackingInfo? =
+        if (!supportsCatalog) null else Wire.decodeOrNull(call("playbackTracking", buildJsonObject {
+            put("videoId", videoId)
+            put("playlistId", playlistId)
+        }))
 
-    override suspend fun reportWatchtime(tracking: StreamTrackingInfo, cpn: String, playedSeconds: Double, totalSeconds: Double): Boolean =
-        (call("reportWatchtime", buildJsonObject {
+    override suspend fun registerPlayback(tracking: StreamTrackingInfo, cpn: String): Boolean =
+        supportsCatalog && (call("registerPlayback", buildJsonObject { put("tracking", Wire.encode(tracking)); put("cpn", cpn) }) as? JsonPrimitive)?.booleanOrNull == true
+
+    override suspend fun reportAtr(tracking: StreamTrackingInfo, cpn: String): Boolean =
+        supportsCatalog && (call("reportAtr", buildJsonObject { put("tracking", Wire.encode(tracking)); put("cpn", cpn) }) as? JsonPrimitive)?.booleanOrNull == true
+
+    override suspend fun reportWatchtime(
+        tracking: StreamTrackingInfo,
+        cpn: String,
+        playedSeconds: Double,
+        totalSeconds: Double,
+        startSeconds: Double,
+        isFinal: Boolean,
+    ): Boolean =
+        supportsCatalog && (call("reportWatchtime", buildJsonObject {
             put("tracking", Wire.encode(tracking))
             put("cpn", cpn)
             put("playedSeconds", playedSeconds)
             put("totalSeconds", totalSeconds)
+            put("startSeconds", startSeconds)
+            put("isFinal", isFinal)
         }) as? JsonPrimitive)?.booleanOrNull == true
 
     // ---- servers and items ----
@@ -656,6 +680,9 @@ open class BridgedModule private constructor(private val bridge: ModuleBridge, a
     }
 
     private class HostEnd(private val host: ModuleHost) : HostBridge {
+        override fun playlists(request: String): String =
+            (host as? com.mochyy.mochymusic.module.LibExpose.Host)?.playlists(request) ?: com.mochyy.mochymusic.module.LibExpose.UNAVAILABLE
+
         override fun get(key: String): String? = host.storage.get(key)
 
         override fun set(key: String, value: String?) = host.storage.set(key, value)

@@ -86,7 +86,13 @@ fun ModuleCategoryScreen(navController: NavController, category: ModuleCategory,
     var sorting by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<ModuleEntry?>(null) }
     var removingPack by remember { mutableStateOf<InstalledPackInfo?>(null) }
-    val findMore = { overlay.showFindModulesSheet(viewModel) { id -> navController.navigate(moduleRoute(id)) } }
+    val findMore = {
+        overlay.showFindModulesSheet(
+            viewModel = viewModel,
+            onOpenStore = { navController.navigate(ModuleBrowserRoute) },
+            onOpenSecurity = { navController.navigate(com.mochyy.mochymusic.ui.screens.settings.SecuritySettingsRoute) },
+        ) { id -> navController.navigate(moduleRoute(id)) }
+    }
     // an integration opens on its manage page, everything else on its module page
     val open: (ModuleEntry) -> Unit = { entry ->
         navController.navigate(if (SlotCandidates.integration(entry.module) != null) integrationManageRoute(entry.id) else moduleRoute(entry.id))
@@ -175,7 +181,7 @@ fun ModuleCategoryScreen(navController: NavController, category: ModuleCategory,
                     onRemove = { removing = it },
                     onReorder = { ids -> if (sort == ShelfSort.Yours) viewModel.reorder(ids, looks = category == ModuleCategory.Looks) },
                     updating = updating,
-                    onUpdate = { entry -> scope.launch { context.updateModule(viewModel, entry) } },
+                    onUpdate = { entry -> scope.launch { context.updateModule(viewModel, entry, overlay) } },
                     sorting = sorting && sort == ShelfSort.Yours,
                     onStartSorting = { if (sort == ShelfSort.Yours) sorting = true },
                     canSort = sort == ShelfSort.Yours,

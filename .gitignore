@@ -60,6 +60,8 @@ docs/*
 !docs/assets/
 !docs/wiki/
 !docs/modules/
+!docs/.well-known/
+!docs/privacy.html
 
 # Logs, crash dumps & API response dumps
 *.log
@@ -101,3 +103,4 @@ app/persistent-debug.keystore
 output-metadata.json
 vcs.xml
 lint/
+/graphify-out/

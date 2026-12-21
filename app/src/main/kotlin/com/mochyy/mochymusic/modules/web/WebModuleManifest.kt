@@ -28,6 +28,10 @@ internal data class WebModuleManifest(
     val banner: String? = null,
     // plain names ("search", "stream", "lyrics", "metadata"), some services write objects with a name instead
     val resources: List<JsonElement> = emptyList(),
+    val domains: List<String> = emptyList(),
+    val allowDownloads: Boolean = true,
+    val checkValidLossless: Boolean = false,
+    val support: Support? = null,
     val look: Map<String, JsonPrimitive> = emptyMap(),
     // the module's own settings: people change them on its page, a service gets each one with every call, and an option can carry a look
     val settings: List<Setting> = emptyList(),
@@ -43,6 +47,9 @@ internal data class WebModuleManifest(
     val glass: JsonElement? = null,
     // more players than the one, each with sub-styles of its own, and a nav bar of the look's own
     val players: JsonElement? = null,
+    // custom lock screen players, shown in the lock screen selector and hosted with Mochy's escape safeguards
+    val lockScreen: JsonElement? = null,
+    val lockScreens: JsonElement? = null,
     val bar: JsonElement? = null,
     // the look's own mini player
     val mini: JsonElement? = null,
@@ -79,6 +86,15 @@ internal data class WebModuleManifest(
             }
             return raw.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 24 }.distinct().take(3)
         }
+
+    @Serializable
+    data class Support(
+        val url: String,
+        val icon: String? = null,
+        val message: String? = null,
+        val label: String? = null,
+        val afterStreams: List<Int> = emptyList(),
+    )
 
     @Serializable
     data class Setting(
@@ -178,7 +194,7 @@ internal data class WebModuleManifest(
 
     // anything that changes how mochy looks or what it shows: settings, players, a font, a glass, a nav bar, a mini player, floating lyrics, app background, sheet/menu style, pages, menu rows
     val changesLook: Boolean
-        get() = look.isNotEmpty() || player != null || players != null || bar != null || mini != null || font != null || pages != null || actions != null || glass != null ||
+        get() = look.isNotEmpty() || player != null || players != null || lockScreen != null || lockScreens != null || bar != null || mini != null || font != null || pages != null || actions != null || glass != null ||
             floating != null || background != null || appBackground != null || sheet != null || menu != null || theme != null ||
             settings.any { it.changesLook }
 
@@ -208,7 +224,7 @@ internal data class WebModuleManifest(
         }
 
         private val SiteKeys = listOf("start_url", "display", "short_name", "icons")
-        private val ModuleKeys = listOf("resources", "look", "player", "players", "bar", "mini", "font", "pages", "actions", "glass", "floating", "background", "appBackground", "sheet", "menu", "theme", "audio")
+        private val ModuleKeys = listOf("resources", "look", "player", "players", "lockScreen", "lockScreens", "bar", "mini", "font", "pages", "actions", "glass", "floating", "background", "appBackground", "sheet", "menu", "theme", "audio")
 
         // people paste the manifest's own link as often as the service's, both end up as the service's base
         fun baseOf(link: String): String? {

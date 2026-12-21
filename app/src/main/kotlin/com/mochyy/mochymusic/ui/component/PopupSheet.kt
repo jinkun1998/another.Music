@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -121,10 +122,14 @@ class PopupSheetState {
         // false for a sheet whose art runs up to its top edge on purpose, the fade would only muddy it
         val topFade: Boolean,
         val tag: Any? = null,
+        // true for full-canvas sheets (like Rewrap) with no top handle bar or spacer; vertical drag anywhere dismisses
+        val edgeToEdge: Boolean = false,
+        // when set, locks the sheet to a fixed portrait frame (width/height) that never resizes, even on tablets or landscape
+        val fixedPortraitAspect: Float? = null,
         val content: @Composable ColumnScope.() -> Unit,
     ) {
         /** Shown unlocked = keeps its handle row even while [locked], so locking can't shift the content. */
-        val hasHandle = !locked
+        val hasHandle = !locked && !edgeToEdge
 
         var locked by mutableStateOf(locked)
 
@@ -159,9 +164,11 @@ class PopupSheetState {
         surface: Color? = null,
         topFade: Boolean = true,
         tag: Any? = null,
+        edgeToEdge: Boolean = false,
+        fixedPortraitAspect: Float? = null,
         content: @Composable ColumnScope.() -> Unit,
     ) {
-        showWithHandle(locked, buttonBar, fullBleed, onClosed, surface, topFade, tag, content)
+        showWithHandle(locked, buttonBar, fullBleed, onClosed, surface, topFade, tag, edgeToEdge, fixedPortraitAspect, content)
     }
 
     // show, handing back a handle for this very sheet, for a sheet that closes itself since dismiss closes whichever sheet is in front
@@ -173,6 +180,8 @@ class PopupSheetState {
         surface: Color? = null,
         topFade: Boolean = true,
         tag: Any? = null,
+        edgeToEdge: Boolean = false,
+        fixedPortraitAspect: Float? = null,
         content: @Composable ColumnScope.() -> Unit,
     ): PopupSheetHandle {
         if (tag != null) {
@@ -184,7 +193,7 @@ class PopupSheetState {
         var index = frames.size
         while (index > 0 && frames[index - 1].closing) index--
         val covered = frames.getOrNull(index - 1)
-        val frame = Frame(locked, buttonBar, fullBleed, covered?.heightPx ?: 0f, onClosed, surface, topFade, tag, content)
+        val frame = Frame(locked, buttonBar, fullBleed, covered?.heightPx ?: 0f, onClosed, surface, topFade, tag, edgeToEdge, fixedPortraitAspect, content)
         frames.add(index, frame)
         return PopupSheetHandle(this, frame)
     }
@@ -267,12 +276,8 @@ private val TabletBreakpoint = 600.dp
 /** Leaves this much of the screen visible above the sheet - status bar, zoomed-out app behind. */
 private const val MaxSheetHeightFraction = 0.86f
 
-// one spring for every transition in this file, smooth with no overshoot, and its visibility threshold is tiny because the default snapped the last 1% and hitched as the sheet settled
-private val PopupSpring = spring(
-    dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessLow,
-    visibilityThreshold = 0.0005f,
-)
+// one iOS-calibrated spring for every transition in this file: crisp settle, zero overshoot, preserves drag velocity, and tiny visibility threshold so the tail never hitches
+private val PopupSpring = com.mochyy.mochymusic.ui.utils.MochyMotion.Sheet
 
 /** How much the app behind every sheet zooms out. */
 private const val BackdropRecede = 0.08f
@@ -324,10 +329,9 @@ fun PopupSheetHost(
                     scaleY = scale
                     shape = PopupBackdropShapes[(p * PopupBackdropMaxStep + 0.5f).toInt()]
                     clip = p > 0f
-                    // while the sheet moves the app behind is drawn once into a layer and the zoom moves that, zoomed live it drew the whole app again every frame, and not over the open player whose backdrop animates anyway
+                    // only check player progress while a popup sheet is actually moving
                     val moving = p > 0f && p < 1f
-                    val overPlayer = (playerSheet?.progress ?: 0f) > 0.001f
-                    compositingStrategy = if (moving && !overPlayer) {
+                    compositingStrategy = if (moving && (playerSheet?.progress ?: 0f) <= 0.001f) {
                         androidx.compose.ui.graphics.CompositingStrategy.Offscreen
                     } else {
                         androidx.compose.ui.graphics.CompositingStrategy.Auto
@@ -486,7 +490,9 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
     hostOrigin: Offset,
 ) {
     val scope = rememberCoroutineScope()
+    val haptics = LocalMochyHaptics.current
     val motion = remember(frame) { FrameMotion(frame, scope) }
+    val closeHapticPlayed = remember(frame) { booleanArrayOf(false) }
 
     // the front frame is the topmost one that isn't leaving, everything else is inert with no drag, back or taps through
     val isFront = state.frames.lastOrNull { !it.closing } === frame
@@ -503,7 +509,13 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
 
     fun travelPx(): Float = currentMetrics.travel(frame.heightPx).coerceAtLeast(1f)
 
-    fun close(velocity: Float = 0f) = motion.exit(velocity) { state.remove(frame) }
+    fun close(velocity: Float = 0f) {
+        if (!closeHapticPlayed[0]) {
+            closeHapticPlayed[0] = true
+            haptics.play(HapticCue.SHEET_CLOSE)
+        }
+        motion.exit(velocity) { state.remove(frame) }
+    }
 
     // true while a finger pulls the sheet down, so its bar folds into an arrow; letting go settles it flat again
     var pulling by remember(frame) { mutableStateOf(false) }
@@ -553,7 +565,10 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
         withFrameNanos { }
         // the remote goes to the sheet's first button, unless the content already picked one
         if (currentRemote && !frame.closing && !holdsFocus) runCatching { sheetFocus.requestFocus() }
-        if (!frame.closing) motion.animateTo(0f)
+        if (!frame.closing) {
+            haptics.play(HapticCue.SHEET_OPEN)
+            motion.animateTo(0f)
+        }
     }
 
     // dismiss() (a Done button, the backdrop, a peek tap) only flags the frame; this plays the exit.
@@ -626,31 +641,33 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
         }
     }
 
-    val centred = metrics.isTablet && !metrics.floating
+    val tooShortForPortrait = frame.fixedPortraitAspect != null && maxHeight < FixedPortraitMinHeight
+    val effectiveFloating = metrics.floating || tooShortForPortrait
+    val centred = metrics.isTablet && !effectiveFloating
     val customCorner = activeSheet?.sheet?.corner
-    val shape = remember(centred, metrics.floating, customCorner) { sheetSurfaceShape(centred, metrics.floating, customCorner) }
-    val minHeight = if (centred) 0.dp else with(LocalDensity.current) { frame.minHeightPx.toDp() }
+    val shape = remember(centred, effectiveFloating, customCorner) { sheetSurfaceShape(centred, effectiveFloating, customCorner) }
+    val minHeight = if (centred || frame.fixedPortraitAspect != null) 0.dp else with(LocalDensity.current) { frame.minHeightPx.toDp() }
     val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current).toFloat()
 
     SideEffect {
         frame.hostOrigin = hostOrigin
         if (frame.heightPx > 0f) {
             frame.layoutLeftPx = (parentWidthPx - frame.widthPx) / 2f
-            frame.layoutTopPx = metrics.layoutTop(frame.heightPx) - if (!centred && !metrics.floating) imeBottomPx else 0f
+            frame.layoutTopPx = metrics.layoutTop(frame.heightPx) - if (!centred && !effectiveFloating) imeBottomPx else 0f
         }
     }
 
     Box(
         modifier = Modifier
-            .align(if (centred || metrics.floating) Alignment.Center else Alignment.BottomCenter)
+            .align(if (centred || effectiveFloating) Alignment.Center else Alignment.BottomCenter)
             // lifts the sheet clear of the keyboard before the size cap on phones so sheets with text fields get the full safe space
             .imePadding()
-            .then(sheetSizeModifier(centred, metrics.floating))
+            .then(sheetSizeModifier(centred, effectiveFloating, frame.fixedPortraitAspect))
             .onSizeChanged {
                 frame.widthPx = it.width.toFloat()
                 frame.heightPx = it.height.toFloat()
                 frame.layoutLeftPx = (parentWidthPx - frame.widthPx) / 2f
-                frame.layoutTopPx = (metrics.layoutTop(frame.heightPx) - if (!centred && !metrics.floating) imeBottomPx else 0f)
+                frame.layoutTopPx = (metrics.layoutTop(frame.heightPx) - if (!centred && !effectiveFloating) imeBottomPx else 0f)
                 frame.hostOrigin = hostOrigin
             }
             .graphicsLayer {
@@ -699,7 +716,7 @@ private fun BoxWithConstraintsScope.PopupSheetFrame(
     ) {
         SheetBody(
             frame = frame,
-            fillHeight = centred,
+            fillHeight = centred || frame.fixedPortraitAspect != null,
             minHeight = minHeight,
             dragHandle = dragHandle,
             bend = remember(bend) { { bend.value } },
@@ -734,8 +751,43 @@ private fun sheetSurfaceShape(isTablet: Boolean, floating: Boolean, customCorner
     }
 
 @Composable
-private fun BoxWithConstraintsScope.sheetSizeModifier(isTablet: Boolean, floating: Boolean): Modifier {
+private fun BoxWithConstraintsScope.sheetSizeModifier(
+    isTablet: Boolean,
+    floating: Boolean,
+    fixedPortraitAspect: Float? = null,
+): Modifier {
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    if (fixedPortraitAspect != null) {
+        val statusBar = WindowInsets.stableStatusBars.asPaddingValues().calculateTopPadding()
+        val topGap = maxOf(statusBar, FloatingMargin)
+        return when {
+            maxHeight < FixedPortraitMinHeight -> {
+                // too short (e.g. phone in landscape): fixed compact centred card for the rotate prompt
+                val w = minOf(maxWidth - 48.dp, FloatingMaxWidth).coerceAtLeast(220.dp)
+                val h = minOf(maxHeight - topGap - FloatingMargin * 2, 260.dp).coerceAtLeast(150.dp)
+                Modifier
+                    .padding(top = topGap, bottom = FloatingMargin)
+                    .size(w, h)
+            }
+            isTablet || floating -> {
+                // tablet portrait or landscape: fixed portrait card centred on screen, never stretched wide
+                val availH = (maxHeight - topGap - FloatingMargin * 2).coerceAtLeast(FixedPortraitMinHeight)
+                val h = minOf(availH, maxHeight * 0.88f, 840.dp)
+                val w = minOf(h * fixedPortraitAspect, maxWidth - 36.dp)
+                Modifier
+                    .padding(top = topGap, bottom = FloatingMargin)
+                    .size(w, h)
+            }
+            else -> {
+                // phone portrait: bottom-anchored fixed tall sheet, never resizes
+                val belowStatusBar = maxHeight - statusBar - StatusBarGap
+                val h = minOf(maxHeight * 0.90f, belowStatusBar).coerceAtLeast(0.dp)
+                Modifier
+                    .fillMaxWidth()
+                    .height(h)
+            }
+        }
+    }
     return if (floating) {
         // as tall as what's in it, up to the status bar less a margin and a peek strip, never the full width
         val statusBar = WindowInsets.stableStatusBars.asPaddingValues().calculateTopPadding()
@@ -760,6 +812,9 @@ private fun BoxWithConstraintsScope.sheetSizeModifier(isTablet: Boolean, floatin
     }
 }
 
+/** Minimum window height for a fixed portrait sheet (below this, e.g. phone landscape, it shows as a compact card). */
+internal val FixedPortraitMinHeight = 540.dp
+
 /** Space kept between the status bar and the highest a sheet's peek strip can reach. */
 private val StatusBarGap = 6.dp
 
@@ -783,6 +838,16 @@ private fun SheetBody(
     contentModifier: Modifier,
     bodyModifier: Modifier = Modifier,
 ) {
+    if (frame.edgeToEdge) {
+        Column(
+            modifier = bodyModifier
+                .fillMaxSize()
+                .then(dragHandle)
+                .then(contentModifier),
+            content = frame.content,
+        )
+        return
+    }
     Column(
         modifier = bodyModifier
             .fillMaxWidth()

@@ -57,6 +57,7 @@ import com.mochyy.mochymusic.importer.PlaylistAddedHere
 import com.mochyy.mochymusic.importer.ServiceSyncEngine
 import com.mochyy.mochymusic.models.toMediaMetadata
 import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
+import com.mochyy.mochymusic.utils.SyncUtils
 import com.mochyy.mochymusic.viewmodels.PlaylistsViewModel
 import com.mochyy.mochymusic.backend.CatalogBackend
 import com.mochyy.mochymusic.backend.completed
@@ -102,7 +103,7 @@ internal fun announceAddedToPlaylist(
             thumbnail = first?.thumbnailUrl,
             iconRes = R.drawable.playlist_add,
             actionLabel = if (playlist.playlist.browseId == null) (context?.getString(R.string.undo) ?: "Undo") else null,
-            onAction = { database.query { removeAddedSongs(playlist.id, ids, playlist.songCount) } },
+            onAction = { database.query { ids.chunked(500).forEach { removeAddedSongs(playlist.id, it, playlist.songCount) } } },
         )
     }
 }
@@ -126,22 +127,31 @@ internal suspend fun addToPlaylistKeepingSync(
 
     // a playlist you collaborate on reads as not editable (only its owner gets youtube's edit header) but takes your songs, and one that refuses them keeps them pending
     if (browseId == null) {
-        val nonLocal = database.getSongsByIds(ids).filterNot { it.song.isLocal }.map { it.toMediaMetadata() }
+        val nonLocal = ids.chunked(500).flatMap { database.getSongsByIds(it) }.filterNot { it.song.isLocal }.map { it.toMediaMetadata() }
         if (nonLocal.isNotEmpty()) {
             ServiceSyncEngine.from(context)?.pushPlaylistTracksAddedIfLinked(playlist.id, nonLocal)
         }
         return
     }
-    if (!context.isUserLoggedIn()) return
 
-    // skip device-local files — never send local audio file IDs to YouTube
-    val nonLocalIds = database.getSongsByIds(ids).filterNot { it.song.isLocal }.map { it.id }
+    // skip device-local files - never send local audio file IDs to YouTube
+    val nonLocalIds = ids.chunked(500).flatMap { database.getSongsByIds(it) }
+        .filterNot { it.song.isLocal || it.song.localUri != null }
+        .map { it.id }
     if (nonLocalIds.isEmpty()) return
 
+    // run on SyncUtils' application-scoped syncScope so dismissing AddToPlaylistDialog never cancels the YouTube push
+    val syncUtils = SyncUtils.from(context)
+    if (syncUtils != null) {
+        syncUtils.addSongsToSyncedPlaylist(playlist.id, browseId, nonLocalIds)
+        return
+    }
+
+    if (!context.isUserLoggedIn()) return
     CatalogBackend.addVideosToPlaylistWithSetVideoIds(browseId, nonLocalIds)
         .onSuccess { addedPairs ->
-            // a refused add comes back as an empty success, so only what youtube handed an entry for counts as there; the rest waits for the next sync
-            PlaylistAddedHere.confirmAdded(context, playlist.id, addedPairs.map { it.first })
+            val confirmed = if (addedPairs.isNotEmpty()) addedPairs.map { it.first } else nonLocalIds
+            PlaylistAddedHere.confirmAdded(context, playlist.id, confirmed)
             if (addedPairs.isNotEmpty()) {
                 val queues = addedPairs.groupBy({ it.first }, { it.second }).mapValues { ArrayDeque(it.value) }
                 val maps = database.playlistSongs(playlist.id).first().map { it.map }.sortedBy { it.position }
@@ -171,11 +181,17 @@ internal suspend fun removeFromPlaylistKeepingSync(
     setVideoId: String?,
 ) {
     if (browseId == null) return
+    val syncUtils = SyncUtils.from(context)
+    if (syncUtils != null) {
+        syncUtils.removeSongsFromSyncedPlaylist(playlistId, browseId, listOf(songId to setVideoId))
+        return
+    }
     PlaylistAddedHere.addRemoval(context, playlistId, listOf(songId))
     if (!context.isUserLoggedIn()) return
 
     val resolvedSetVideoId = setVideoId
-        ?: database.getSetVideoId(songId)?.setVideoId
+        ?: database.playlistSongs(playlistId).first()
+            .firstOrNull { it.song.id == songId && it.map.setVideoId != null }?.map?.setVideoId
         ?: CatalogBackend.playlist(browseId).completed().getOrNull()
             ?.songs?.firstOrNull { it.id == songId && it.setVideoId != null }?.setVideoId
 
@@ -203,6 +219,7 @@ fun AddToPlaylistDialog(
     viewModel: PlaylistsViewModel = hiltViewModel(),
     topSongId: String? = null,
     topSongArtworkUrl: String? = null,
+    onChooseDestination: ((Playlist) -> Unit)? = null,
 ) {
     val database = LocalDatabase.current
     val menuState = LocalMenuState.current
@@ -223,14 +240,19 @@ fun AddToPlaylistDialog(
     // This sheet's own handle, for closing exactly it: Create playlist opens over it.
     val sheet = remember { arrayOfNulls<PopupSheetHandle>(1) }
 
-    val pick: (Playlist) -> Unit = { playlist ->
+    val pick: (Playlist) -> Unit = pick@{ playlist ->
+        if (onChooseDestination != null) {
+            sheet[0]?.dismiss()
+            onChooseDestination(playlist)
+            return@pick
+        }
         selectedPlaylist = playlist
         scope.launch(Dispatchers.IO) {
             if (songIds == null) {
                 songIds = currentOnGetSong(playlist)
             }
             val ids = songIds.orEmpty()
-            duplicates = database.playlistDuplicates(playlist.id, ids)
+            duplicates = ids.chunked(500).flatMap { database.playlistDuplicates(playlist.id, it) }
             if (duplicates.isNotEmpty()) {
                 showDuplicate = true
             } else {

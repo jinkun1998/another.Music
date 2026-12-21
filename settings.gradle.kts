@@ -12,6 +12,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "another.Music"
+includeBuild("modules/google-drive-backup")
 include(":app")
 include(":providers:lastfm")
 include(":providers:shazamkit")

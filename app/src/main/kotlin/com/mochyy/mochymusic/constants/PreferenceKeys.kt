@@ -16,6 +16,7 @@ import com.mochyy.mochymusic.module.catalog.IpVersion
 
 val IsFirstRunKey = booleanPreferencesKey("isFirstRun")
 val EnableHighRefreshRateKey = booleanPreferencesKey("enableHighRefreshRate")
+val PreloadAnimationsKey = booleanPreferencesKey("preloadAnimations")
 val DynamicThemeKey = booleanPreferencesKey("dynamicTheme")
 val SelectedThemeColorKey = intPreferencesKey("selectedThemeColor")
 val DarkModeKey = stringPreferencesKey("darkMode")
@@ -63,6 +64,8 @@ enum class HomeStyle(val displayName: String) {
 }
 
 val HomeStyleKey = stringPreferencesKey("homeStyle")
+val HomeSectionOrderKey = stringPreferencesKey("homeSectionOrder")
+val HomeHiddenSectionsKey = stringPreferencesKey("homeHiddenSections")
 
 // how playlist and album headers are laid out at the top of the page
 enum class PlaylistStyle(val displayName: String) {
@@ -182,6 +185,8 @@ val NavidromeSyncHistoryKey = booleanPreferencesKey("navidromeSyncHistory")
 val NavidromeSyncLikesKey = booleanPreferencesKey("navidromeSyncLikes")
 val NavidromeSyncPlaylistsKey = booleanPreferencesKey("navidromeSyncPlaylists")
 val LastNavidromeSyncKey = longPreferencesKey("lastNavidromeSync")
+// asked once, at the first sign in to a service that syncs the library: true keeps songs other platforms brought in from going to it, missing means it hasn't asked yet
+fun keepOtherImportsOutKey(serviceId: String) = booleanPreferencesKey("keepOtherImportsOut_$serviceId")
 
 /** The profile ID card's "USR#" number and join date (epoch day), fixed when onboarding finishes. */
 val ProfileCardNumberKey = stringPreferencesKey("profileCardNumber")
@@ -366,8 +371,30 @@ val SkipBlendKey = booleanPreferencesKey("skipBlend")
 val SkipBlendAheadKey = intPreferencesKey("skipBlendAhead")
 const val SkipBlendAheadMax = 4
 
+// preloading, settings > playback > preloading; how it works is in docs/notes/preloading.md
+// look the next songs up on the source modules too when one comes before youtube
+val PreloadModulesKey = booleanPreferencesKey("preloadModules")
+// when the whole next song is saved and not just its start, off unless the user picks wifi or always
+val PreloadWholeSongKey = stringPreferencesKey("preloadWholeSongWhen")
+enum class PreloadWholeSong { OFF, WIFI, ALWAYS }
+// how many songs coming up are preloaded, 1 by default; data saver and mobile data keep it at 1
+val PreloadAheadKey = intPreferencesKey("preloadAhead")
+const val PreloadAheadMax = 4
+// how many seconds of each of them are saved, mobile data saves half as much
+val PreloadSecondsKey = intPreferencesKey("preloadSeconds")
+const val PreloadSecondsDefault = 20
+const val PreloadSecondsMin = 5
+const val PreloadSecondsMax = 60
+
 // a music video plays its song's studio upload when there is one, without the video's skits and sound effects
 val StudioForVideosKey = booleanPreferencesKey("studioForVideos")
+// fast start: youtube starts a song at once while a lossless provider ahead of it is asked, then the lossless copy fades in
+val FastStartUpgradeKey = booleanPreferencesKey("fastStartUpgrade")
+// how long a provider gets to answer and a lossless copy to load before mochy moves on, in seconds
+val ProviderWaitKey = intPreferencesKey("providerWaitSeconds")
+const val ProviderWaitDefaultSeconds = 8
+const val ProviderWaitMinSeconds = 5
+const val ProviderWaitMaxSeconds = 60
 
 const val TransportFadeDefaultSeconds = 2f
 const val TransportFadeMinSeconds = 0.5f
@@ -510,6 +537,9 @@ val AlbumCanvasEnabledKey = booleanPreferencesKey("albumCanvasEnabled")
 val UpdatePromptSnoozedAtKey = longPreferencesKey("update_prompt_snoozed_at")
 
 val ShowStreamSourceToastKey = booleanPreferencesKey("show_stream_source_toast")
+
+// a debug floatie over the app with how much of the playing song and the next ones is saved
+val CacheFloatieKey = booleanPreferencesKey("cacheFloatie")
 /** A song a source module or Monochrome can't play falls back to YouTube, and one nothing can play is skipped. */
 val ForcePlaybackKey = booleanPreferencesKey("forcePlayback")
 
@@ -589,6 +619,9 @@ enum class SongSortType {
 
 enum class PlaylistSongSortType {
     CUSTOM,
+    YEAR,
+    ALBUM,
+    DURATION,
     CREATE_DATE,
     NAME,
     ARTIST,
@@ -806,6 +839,29 @@ enum class PlayerStyle(val displayName: String, val selectorName: String) {
 
 val PlayerStyleKey = stringPreferencesKey("playerStyle")
 
+// lock screen players picked from the lock screen side of the selector pill; OFF keeps the phone's own lock screen
+enum class LockScreenStyle(val displayName: String, val selectorName: String) {
+    OFF("Off", "Off"),
+    FLAGSHIP("Flagship", "Flagship"),
+    TURNTABLE("Turntable", "Turntable"),
+    MODULE("Module", "Module");
+
+    companion object {
+        // built-in lock screen cards in the selector, Flagship and Turntable first and Off at the end
+        val selectorColumns: List<List<LockScreenStyle>> = listOf(
+            listOf(FLAGSHIP),
+            listOf(TURNTABLE),
+            listOf(OFF),
+        )
+    }
+}
+
+val LockScreenStyleKey = stringPreferencesKey("lockScreenStyle")
+// whether the flagship lock screen shows the transport row under the progress bar (legacy key kept for compatibility)
+val LockScreenFlagshipControlsKey = booleanPreferencesKey("lockScreenFlagshipControls")
+// whether the lock screen player keeps the display awake (always on) while showing
+val LockScreenAlwaysOnKey = booleanPreferencesKey("lockScreenAlwaysOn")
+
 // the tv's "flagship square": the flagship with its whole cover as a rounded square
 val TvFlagshipSquareKey = booleanPreferencesKey("tvFlagshipSquare")
 // a phone on its side: the flagship's cover fills the left and melts into the controls, instead of a rounded square beside them
@@ -960,6 +1016,8 @@ val CarLyricsKey = booleanPreferencesKey("carLyrics")
 val NotificationLyricsKey = booleanPreferencesKey("notificationLyrics")
 // the line being sung on the phone's island: an android 16 live update, or the session's title on vivo's origin island; off by default
 val IslandLyricsKey = booleanPreferencesKey("islandLyrics")
+// how far ahead of the song hyperos's super island is sent its line, to make up for the moment it takes to redraw
+val IslandLyricsLeadKey = intPreferencesKey("islandLyricsLeadMs")
 // the line being sung floating over other apps in a little pill, off until turned on and allowed to draw over them
 val FloatingLyricsKey = booleanPreferencesKey("floatingLyrics")
 // where the floating lyrics pill was left on screen, in px from the top left; missing until it's first moved
@@ -1001,6 +1059,9 @@ val TranslateLanguageKey = stringPreferencesKey("translateLanguage")
 val LyricsReadingScriptKey = stringPreferencesKey("lyricsReadingScript")
 
 fun defaultReadingScript(): String = if (java.util.Locale.getDefault().language == "ko") "hangul" else "latin"
+
+// a language's readings switch before anyone touches it: on, except korean for someone using the app in korean, who reads hangul already
+fun defaultRomanize(key: Preferences.Key<Boolean>): Boolean = !(key == LyricsRomanizeKoreanKey && java.util.Locale.getDefault().language == "ko")
 
 // extra wishes added to the AI's translation prompt, like "casual speech" or "keep it singable"
 val TranslateInstructionsKey = stringPreferencesKey("translateInstructions")
@@ -1119,6 +1180,8 @@ enum class SearchSource {
 
 val VisitorDataKey = stringPreferencesKey("visitorData")
 val DataSyncIdKey = stringPreferencesKey("dataSyncId")
+val AuthUserKey = stringPreferencesKey("authUser")
+val PageIdKey = stringPreferencesKey("pageId")
 val InnerTubeCookieKey = stringPreferencesKey("innerTubeCookie")
 val AccountNameKey = stringPreferencesKey("accountName")
 val AccountEmailKey = stringPreferencesKey("accountEmail")
@@ -1393,10 +1456,20 @@ val AmazonMusicInstancesKey = stringPreferencesKey("amazon_music_instances_list"
 val StreamingInstancesKey = stringPreferencesKey("streamingInstances")
 val QobuzInstancesKey = stringPreferencesKey("qobuzInstances")
 val MonochromeInstancesKey = stringPreferencesKey("monochromeInstances")
+// the monochrome support sheet: songs played from it on the day counted, that day, and the day & play milestone the sheet last came up for
+val MonochromeSongsTodayKey = intPreferencesKey("monochromeSongsToday")
+val MonochromeSongsDayKey = longPreferencesKey("monochromeSongsDay")
+val MonochromeSupportShownDayKey = longPreferencesKey("monochromeSupportShownDay")
+val MonochromeSupportShownCountKey = intPreferencesKey("monochromeSupportShownCount")
 
 val MusicHapticsEnabledKey = booleanPreferencesKey("musicHapticsEnabled")
 val MusicHapticsSensitivityKey = stringPreferencesKey("musicHapticsSensitivity")
 val HapticFocusKey = stringPreferencesKey("hapticFocus")
+// tactile feedback across app controls (buttons, tabs, switches, player), on by default with gentle intensity
+val HapticsEnabledKey = booleanPreferencesKey("uiHapticsEnabled")
+val HapticStrengthKey = stringPreferencesKey("uiHapticStrength")
+
+enum class HapticStrength { GENTLE, STRONG }
 val HideAudioQualityBadgeKey = booleanPreferencesKey("hideAudioQualityBadge")
 
 val DisableBlurKey = booleanPreferencesKey("disableBlur")
@@ -1439,6 +1512,10 @@ val OfflineModeKey = booleanPreferencesKey("offlineMode")
 val DisableAiFilterKey = booleanPreferencesKey("disableAiFilter")
 val SetupImportCompletedKey = booleanPreferencesKey("setupImportCompleted")
 val HideLibraryImportBannerKey = booleanPreferencesKey("hideLibraryImportBanner")
+// folders switched off on the music folders page, one path a line; their songs stay in the library but leave the local tab
+val HiddenLocalFoldersKey = stringPreferencesKey("hiddenLocalFolders")
+// how the local tab shows its folders: cards, a tree or every folder in one list
+val LocalFolderViewKey = stringPreferencesKey("localFolderView")
 
 val LastKnownVersionNameKey = stringPreferencesKey("lastKnownVersionName")
 val LastDonateShownTimeKey = longPreferencesKey("lastDonateShownTime")
@@ -1466,3 +1543,6 @@ val AppFontModeKey = stringPreferencesKey("appFontMode")
 val CustomFontIdKey = stringPreferencesKey("customFontId")
 val CustomFontNameKey = stringPreferencesKey("customFontName")
 val FontCustomizerConfigKey = stringPreferencesKey("fontCustomizerConfig")
+
+// true = redesigned grid settings layout (default), false = classic list layout
+val SettingsGridViewKey = booleanPreferencesKey("settingsGridView")

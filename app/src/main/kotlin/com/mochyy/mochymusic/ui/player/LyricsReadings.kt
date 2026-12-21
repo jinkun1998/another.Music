@@ -54,7 +54,7 @@ fun LyricsReadings(
 ) {
     val context = LocalContext.current
     // every language switch, in the order of RomanizeLanguageKeys; the list never changes, so reading them in a loop is safe
-    val switches = RomanizeLanguageKeys.map { key -> rememberPreference(key, defaultValue = true).value }
+    val switches = RomanizeLanguageKeys.map { key -> rememberPreference(key, defaultValue = com.mochyy.mochymusic.constants.defaultRomanize(key)).value }
     val (readingScript) = rememberPreference(com.mochyy.mochymusic.constants.LyricsReadingScriptKey, defaultValue = com.mochyy.mochymusic.constants.defaultReadingScript())
 
     LaunchedEffect(lines, switches, readingScript) {
@@ -305,6 +305,12 @@ class ShownLyric(
 @Composable
 fun rememberShownLyric(entry: LyricsEntry): ShownLyric {
     val (asMain) = rememberPreference(com.mochyy.mochymusic.constants.LyricsRomanizeAsMainKey, defaultValue = false)
+    return rememberShownLyric(entry, asMain)
+}
+
+// hoisted overload for list screens so each visible lyric row doesn't attach its own preference collector
+@Composable
+fun rememberShownLyric(entry: LyricsEntry, asMain: Boolean): ShownLyric {
     val romanized by entry.romanizedTextFlow.collectAsState()
     val romanizedWords by entry.romanizedWordsFlow.collectAsState()
     val ruby by entry.rubyFlow.collectAsState()

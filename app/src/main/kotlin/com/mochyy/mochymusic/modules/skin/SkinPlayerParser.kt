@@ -24,6 +24,37 @@ internal object SkinPlayerParser {
             .distinctBy { it.id }
     }
 
+    /** "lockScreen" and "lockScreens" together: custom lock screen players, stripped of chevron menus and page openers */
+    fun lockScreens(single: JsonElement?, list: JsonElement?, fallbackName: String, fromZip: Boolean): List<SkinPlayer> {
+        val raw = listOfNotNull(single as? JsonObject) + (list as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        return raw.take(MaxPlayers)
+            .mapIndexedNotNull { i, o ->
+                withVariants(o, fallbackName, fromZip, defaultId = if (i == 0) "lock" else "lock$i")
+                    ?.let(::sanitizeLockScreen)
+            }
+            .distinctBy { it.id }
+    }
+
+    // lock screen skins never show chevron menus, drag handles, or sub-pages over the keyguard
+    private fun sanitizeLockScreen(p: SkinPlayer): SkinPlayer = p.copy(
+        menu = emptyList(),
+        menuButton = SkinMenuButton(MenuSide.Hidden, color = null, fill = null),
+        handle = false,
+        lyricsPage = null,
+        queuePage = null,
+        variants = p.variants.map { v ->
+            v.copy(
+                player = v.player.copy(
+                    menu = emptyList(),
+                    menuButton = SkinMenuButton(MenuSide.Hidden, color = null, fill = null),
+                    handle = false,
+                    lyricsPage = null,
+                    queuePage = null,
+                ),
+            )
+        },
+    )
+
     private fun withVariants(o: JsonObject, fallbackName: String, fromZip: Boolean, defaultId: String): SkinPlayer? {
         val id = o.string("id")?.lowercase()?.takeIf { PlayerId.matches(it) } ?: defaultId
         val base = player(o, fallbackName, fromZip)?.copy(id = id) ?: return null
@@ -375,6 +406,7 @@ internal object SkinPlayerParser {
                 fit = o.string("fit")?.lowercase() == "fit",
                 media = coverMedia(o["media"]),
                 effect = (o["effect"] as? JsonObject)?.let(::shader),
+                bleed = o.bool("bleed") ?: o.bool("fadeBottom") ?: false,
             )
             "title" -> SkinBlock.Title(textOf(o, 24f, FontWeight.Bold, SkinColor.Ink))
             "artist" -> SkinBlock.Artist(textOf(o, 16f, FontWeight.Medium, SkinColor.InkSoft))
@@ -402,6 +434,7 @@ internal object SkinPlayerParser {
                 style = when (o.string("style")?.lowercase()) {
                     "thick" -> ProgressStyle.Thick
                     "pill" -> ProgressStyle.Pill
+                    "thin", "capsule", "interactive" -> ProgressStyle.Thin
                     else -> ProgressStyle.Line
                 },
                 color = skinColor(o.string("color")) ?: SkinColor.Ink,
@@ -583,6 +616,7 @@ internal object SkinPlayerParser {
             style = when (o.string("style")?.lowercase()) {
                 "thick" -> ProgressStyle.Thick
                 "pill" -> ProgressStyle.Pill
+                "thin", "capsule", "interactive" -> ProgressStyle.Thin
                 else -> ProgressStyle.Line
             },
             color = skinColor(o.string("color")) ?: SkinColor.Ink,
@@ -845,6 +879,7 @@ internal object SkinPlayerParser {
         "search" -> ButtonKind.Search
         "home" -> ButtonKind.Home
         "back", "navigateup" -> ButtonKind.Back
+        "unlock", "dismisslock", "exitlock", "lockclose" -> ButtonKind.Unlock
         else -> null
     }
 

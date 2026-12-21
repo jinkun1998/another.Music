@@ -267,7 +267,7 @@ internal class ImportSteps(
 
     private suspend fun mirrorPlaylist(playlistId: String, name: String) {
         progress.update { it.copy(currentLabel = "Creating \"$name\" on YouTube") }
-        if (!YouTubePlaylistMirror.mirror(database, playlistId, name)) {
+        if (!YouTubePlaylistMirror.mirror(context, database, playlistId, name)) {
             progress.update { it.copy(youtubeFailures = it.youtubeFailures + name) }
         }
     }
@@ -298,7 +298,7 @@ internal class ImportSteps(
                         p.copy(
                             processedTracks = p.processedTracks + 1,
                             matchedTracks = p.matchedTracks + if (item != null) 1 else 0,
-                            currentLabel = "$label — ${track.title}",
+                            currentLabel = "$label - ${track.title}",
                             unmatched = if (item == null) p.unmatched + UnmatchedTrack(track, playlistName) else p.unmatched,
                         )
                     }

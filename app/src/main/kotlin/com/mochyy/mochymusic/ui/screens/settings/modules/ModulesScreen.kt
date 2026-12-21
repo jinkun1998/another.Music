@@ -153,7 +153,13 @@ fun ModulesScreen(navController: NavController, viewModel: ModulesViewModel = hi
                     Modifier
                         .clip(CircleShape)
                         .background(Color(0xFF232327))
-                        .clickable { overlay.showFindModulesSheet(viewModel) { id -> navController.navigate(moduleRoute(id)) } }
+                        .clickable {
+                            overlay.showFindModulesSheet(
+                                viewModel = viewModel,
+                                onOpenStore = { navController.navigate(ModuleBrowserRoute) },
+                                onOpenSecurity = { navController.navigate(com.mochyy.mochymusic.ui.screens.settings.SecuritySettingsRoute) },
+                            ) { id -> navController.navigate(moduleRoute(id)) }
+                        }
                         .padding(horizontal = 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

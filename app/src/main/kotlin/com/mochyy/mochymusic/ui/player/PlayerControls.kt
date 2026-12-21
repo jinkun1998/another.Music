@@ -53,6 +53,8 @@ import com.mochyy.mochymusic.LocalPlayerConnection
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.constants.PlayerHorizontalPadding
 import com.mochyy.mochymusic.extensions.togglePlayPause
+import com.mochyy.mochymusic.ui.component.HapticCue
+import com.mochyy.mochymusic.ui.component.LocalMochyHaptics
 import com.mochyy.mochymusic.ui.component.tapOrHold
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedPlayGlyph
 import com.mochyy.mochymusic.ui.player.flagship.AnimatedSkipGlyph
@@ -251,6 +253,7 @@ internal fun AnimatedPressScaleSkipButton(
     var trigger by remember { mutableIntStateOf(0) }
     val cycle = remember { SkipCycleState() }
     val scope = rememberCoroutineScope()
+    val haptics = LocalMochyHaptics.current
     var holding by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -267,11 +270,12 @@ internal fun AnimatedPressScaleSkipButton(
             kotlinx.coroutines.delay(holdPulseMs)
         }
     }
-    val badge by animateFloatAsState(
+    val badgeState = animateFloatAsState(
         targetValue = if (holding) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 520f),
         label = "holdBadge",
     )
+    val showBadge by remember { androidx.compose.runtime.derivedStateOf { badgeState.value > 0.01f } }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -292,6 +296,7 @@ internal fun AnimatedPressScaleSkipButton(
             .tapOrHold(
                 enabled = enabled,
                 onTap = {
+                    haptics.play(HapticCue.SKIP)
                     trigger++
                     if (flagshipGlyph) scope.launch { cycle.step() }
                     onClick()
@@ -309,7 +314,7 @@ internal fun AnimatedPressScaleSkipButton(
                 interactionSource = interactionSource,
             )
     ) {
-        if (holdLabel != null && badge > 0.01f) {
+        if (holdLabel != null && showBadge) {
             androidx.compose.material3.Text(
                 text = holdLabel,
                 color = Color.Black,
@@ -318,11 +323,12 @@ internal fun AnimatedPressScaleSkipButton(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .graphicsLayer {
-                        alpha = badge.coerceIn(0f, 1f)
-                        val s = 0.6f + 0.4f * badge
+                        val b = badgeState.value
+                        alpha = b.coerceIn(0f, 1f)
+                        val s = 0.6f + 0.4f * b
                         scaleX = s
                         scaleY = s
-                        translationY = -(10.dp.toPx() + 12.dp.toPx() * badge)
+                        translationY = -(10.dp.toPx() + 12.dp.toPx() * b)
                     }
                     .clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = 0.92f))
@@ -369,6 +375,7 @@ internal fun AnimatedPressScalePlayPauseButton(
     // the flagship's squash and bounce in place of the morphing icon; the turntable wears it, the classic keeps its own
     flagshipGlyph: Boolean = false,
 ) {
+    val haptics = LocalMochyHaptics.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -391,7 +398,10 @@ internal fun AnimatedPressScalePlayPauseButton(
                 enabled = enabled,
                 indication = RemoteFocus,
                 interactionSource = interactionSource,
-                onClick = onClick
+                onClick = {
+                    haptics.play(if (isPlaying && playbackState != Player.STATE_ENDED) HapticCue.PAUSE else HapticCue.PLAY)
+                    onClick()
+                }
             )
     ) {
         if (playbackState == Player.STATE_ENDED) {

@@ -74,6 +74,7 @@ internal fun LyricsSourceFooter(
     onSwitchSource: (() -> Unit)?,
     modifier: Modifier = Modifier,
     rawLyrics: String? = null,
+    lines: List<com.mochyy.mochymusic.lyrics.LyricsEntry>,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -112,17 +113,16 @@ internal fun LyricsSourceFooter(
                 StarOnGitHubButton(onClick = { uriHandler.safeOpenUri(context, project.repoUrl) })
             }
         }
-        ReadingCredit(rawLyrics)
+        ReadingCredit(lines)
     }
 }
 
 // which library the readings over the lines came from, and that they're machine made, only while readings are showing
 @Composable
-private fun ReadingCredit(rawLyrics: String?) {
-    val switch = remember(rawLyrics) {
-        rawLyrics?.let { romanizeSwitchFor(com.mochyy.mochymusic.lyrics.LyricsUtils.parseLyricsCached(it)) }
-    }
-    val (on) = com.mochyy.mochymusic.utils.rememberPreference(switch ?: com.mochyy.mochymusic.constants.LyricsRomanizeJapaneseKey, defaultValue = true)
+private fun ReadingCredit(lines: List<com.mochyy.mochymusic.lyrics.LyricsEntry>) {
+    val switch = remember(lines) { romanizeSwitchFor(lines) }
+    val key = switch ?: com.mochyy.mochymusic.constants.LyricsRomanizeJapaneseKey
+    val (on) = com.mochyy.mochymusic.utils.rememberPreference(key, defaultValue = com.mochyy.mochymusic.constants.defaultRomanize(key))
     val (script) = com.mochyy.mochymusic.utils.rememberPreference(
         com.mochyy.mochymusic.constants.LyricsReadingScriptKey,
         defaultValue = com.mochyy.mochymusic.constants.defaultReadingScript(),

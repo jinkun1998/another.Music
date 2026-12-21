@@ -208,7 +208,8 @@ class NavidromeModule : SourceModule, ServiceIntegrationModule, ModuleFields {
 
     override fun accountState(): AccountState = when {
         !hasCredentials() -> AccountState.SignedOut
-        host.storage.get(KeyExpired) != null -> AccountState.Expired(host.storage.get(KeyExpired)!!)
+        // no !!: a background token refresh can clear this between the two reads (crashed on open)
+        host.storage.get(KeyExpired) != null -> AccountState.Expired(host.storage.get(KeyExpired) ?: "Session expired")
         verified -> AccountState.SignedIn(host.storage.get(KeyAccountLabel) ?: "${username.orEmpty()} @ ${hostLabel()}")
         else -> AccountState.SignedOut
     }
@@ -331,7 +332,7 @@ class NavidromeModule : SourceModule, ServiceIntegrationModule, ModuleFields {
             return ResolveResult.NotFound("Not found on Navidrome")
         }
         val confidence = TrackMatcher.score(track, matched.toCatalogTrack()).coerceAtLeast(0.75f)
-        report(DiagnosticStep("Search", true, "${matched.title} — ${matched.artist} (${(confidence * 100).toInt()}%)"))
+        report(DiagnosticStep("Search", true, "${matched.title} - ${matched.artist} (${(confidence * 100).toInt()}%)"))
 
         val qualityPick = picks[ChoiceQuality] ?: OptionRaw
         val streamParams = mutableMapOf("id" to matched.id)

@@ -126,7 +126,6 @@ private fun Modifier.heightPlus(height: Dp, extra: () -> Float): Modifier = layo
 
 @Composable
 internal fun PlayerBottomCardStack(
-    glassState: GlassState,
     progressProvider: () -> Float,
     deck: PlayerDeckState,
     transition: PlayerPageTransition,
@@ -148,6 +147,7 @@ internal fun PlayerBottomCardStack(
 
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val haptics = com.mochyy.mochymusic.ui.component.LocalMochyHaptics.current
 
     val lyricsViewModel: LyricsScreenViewModel = hiltViewModel()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
@@ -155,7 +155,7 @@ internal fun PlayerBottomCardStack(
         mediaMetadata?.let(lyricsViewModel::ensureLyricsLoaded)
     }
 
-    val lyricsEntity by playerConnection.currentLyrics.collectAsState(initial = null)
+    val lyricsEntity = playerConnection.currentLyrics.collectAsState().value?.takeIf { it.id == mediaMetadata?.id }
     // the queue in play order with the current song's place in it, the player's index is a different number once shuffled and showed a next song that wasn't the one about to play
     val queue by playerConnection.queueSnapshot.collectAsState()
 
@@ -248,6 +248,7 @@ internal fun PlayerBottomCardStack(
                     var claimed = false
                     var travelled = 0f
                     var dragAccum = 0f
+                    val velocityTracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -261,6 +262,7 @@ internal fun PlayerBottomCardStack(
                             if (travelled < -slop) {
                                 claimed = true
                                 dragAccum = 0f
+                                velocityTracker.resetTracking()
                             } else if (travelled > slop) {
                                 // Heading down: hand the gesture to the sheet and stop watching.
                                 break
@@ -269,34 +271,48 @@ internal fun PlayerBottomCardStack(
 
                         if (claimed) {
                             change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
                             dragAccum += -dy
                             val frac = (abs(dragAccum) / flipDistancePx).coerceIn(0f, 1f)
                             val target = if (deck.frontIndex == 0) frac else 1f - frac
-                            scope.launch { deck.flip.snapTo(target) }
+                            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { deck.flip.snapTo(target) }
                         }
                     }
 
                     if (claimed) {
-                        if (abs(dragAccum) >= flipDistancePx * 0.4f) {
+                        val velPx = -velocityTracker.calculateVelocity().y
+                        val velProgress = (velPx / flipDistancePx.coerceAtLeast(1f)).coerceIn(-6f, 6f)
+                        val shouldFlip = abs(dragAccum) >= flipDistancePx * 0.35f || velProgress > 1.8f
+                        val prevFront = deck.frontIndex
+                        if (shouldFlip) {
+                            haptics.play(com.mochyy.mochymusic.ui.component.HapticCue.TICK)
                             deck.frontIndex = 1 - deck.frontIndex
                         }
+                        val signedVel = if (prevFront == 0) velProgress else -velProgress
                         scope.launch {
                             deck.flip.animateTo(
                                 targetValue = deck.frontIndex.toFloat(),
+                                initialVelocity = signedVel,
                                 animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
+                                    dampingRatio = 0.78f,
+                                    stiffness = 340f,
                                 ),
                             )
                         }
                     }
                 }
             }
-            .pointerInput(onLongPress) {
+            .pointerInput(onLongPress, haptics) {
                 detectTapGestures(
-                    onLongPress = { onLongPress() },
+                    onLongPress = {
+                        haptics.play(com.mochyy.mochymusic.ui.component.HapticCue.LONG_PRESS)
+                        onLongPress()
+                    },
                     // whichever card is in front not the flip alone, with a page open the deck reorders itself and tapping the card on top has to open that card
-                    onTap = { onOpen(if (queueFrontness() >= 0.5f) PlayerPage.QUEUE else PlayerPage.LYRICS) },
+                    onTap = {
+                        haptics.play(com.mochyy.mochymusic.ui.component.HapticCue.TAP)
+                        onOpen(if (queueFrontness() >= 0.5f) PlayerPage.QUEUE else PlayerPage.LYRICS)
+                    },
                 )
             }
     ) {
@@ -476,10 +492,14 @@ private fun BoxScope.DeckCard(
                     } else {
                         rowCenter - ArtworkSize.toPx() / 2f
                     }
-                    transformOrigin = TransformOrigin(
-                        (start / size.width).coerceIn(-4f, 4f),
-                        pivotY / size.height,
-                    )
+                    transformOrigin = if (size.width > 0f && size.height > 0f) {
+                        TransformOrigin(
+                            (start / size.width).coerceIn(-4f, 4f),
+                            (pivotY / size.height).coerceIn(-4f, 4f),
+                        )
+                    } else {
+                        TransformOrigin.Center
+                    }
                     val s = mixF(1f, grow, e)
                     scaleX = s
                     scaleY = s

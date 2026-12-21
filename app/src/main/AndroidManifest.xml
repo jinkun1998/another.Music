@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- the floating lyrics pill, only asked for when someone turns it on -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- lets android auto draw mochy's own player from the media session -->
@@ -106,6 +107,17 @@
             android:excludeFromRecents="true"
             android:process=":crash" />
 
+        <!-- dedicated lock screen player host in its own task so dismissing it never exposes the app library while locked -->
+        <activity
+            android:name=".ui.player.lockscreen.LockScreenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/Theme.mochy" />
+
         <!-- the big-screen app; the tv home screen only lists main + leanback launcher, so this is what a tv opens -->
         <activity
             android:name=".ui.tv.TvActivity"
@@ -183,6 +195,19 @@
                 <data android:scheme="https" />
                 <data android:host="youtu.be" />
                 <data android:pathPrefix="/" />
+            </intent-filter>
+
+            <!-- mochy.fun profile and playlist links open in the app; the site's .well-known/assetlinks.json says it's ours -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="https" />
+                <data android:host="mochy.fun" />
+                <data android:pathPrefix="/user/" />
+                <data android:pathPrefix="/playlist/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -1060,6 +1085,15 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data android:scheme="${discordRedirectScheme}" />
+            </intent-filter>
+            <!-- mochy's own page after discord's sign-in opens the app with this, and shows a code to paste when the phone won't -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="mochy-socials" android:host="signed-in" />
             </intent-filter>
         </activity>
 

@@ -5,27 +5,25 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.modules.security.ScriptFinding
@@ -33,9 +31,8 @@ import com.mochyy.mochymusic.modules.security.ScriptScanResult
 import com.mochyy.mochymusic.ui.component.PopupSheetHandle
 import com.mochyy.mochymusic.ui.component.PopupSheetState
 import com.mochyy.mochymusic.ui.component.SheetPillButton
-import com.mochyy.mochymusic.ui.component.sheetHandleRoom
 import com.mochyy.mochymusic.ui.screens.audiolab.LabColors
-import com.mochyy.mochymusic.ui.screens.search.SearchColors
+import com.mochyy.mochymusic.ui.screens.settings.devspace.openDevUrl
 import com.mochyy.mochymusic.ui.theme.CircleShape
 import com.mochyy.mochymusic.ui.theme.InterFontFamily
 import com.mochyy.mochymusic.ui.theme.RoundedCornerShape
@@ -44,10 +41,10 @@ import com.mochyy.mochymusic.ui.theme.squarable
 private val WarnAccent = Color(0xFFFFB340)
 private val WarnFill = Color(0x26FFB340)
 private val BlockAccent = Color(0xFFFF6B63)
+private val BlockDiamond = Color(0xFFC56C6C)
 private val BlockFill = Color(0x26FF453A)
-private val SafeAccent = Color(0xFF4CD964)
-private val SafeFill = Color(0x1F30D158)
 private val WarningCardShape by squarable { RoundedCornerShape(20.dp) }
+private const val MochyDevUrl = "https://mochy.dev"
 
 // pops up before running or adding a script / code module so nobody installs sketchy stuff blind
 internal fun PopupSheetState.showScriptWarningSheet(
@@ -98,52 +95,21 @@ private fun ScriptWarningContent(
     onCancel: () -> Unit,
 ) {
     val warnings = scan?.findings?.filter { !it.blocked }.orEmpty()
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(top = sheetHandleRoom(), bottom = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).background(WarnFill),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(R.drawable.warning), null, tint = WarnAccent, modifier = Modifier.size(24.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(if (isCodeModule) R.string.module_script_warn_code_title else R.string.module_script_warn_title),
-                    color = Color.White, fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 20.sp,
-                )
-                Text(
-                    targetName, color = SearchColors.Secondary, fontFamily = InterFontFamily, fontSize = 13.sp, maxLines = 1,
-                )
-            }
-        }
+    ModuleSheetBody(onCancel) {
+        WarningHeader(stringResource(if (isCodeModule) R.string.module_script_warn_code_title else R.string.module_script_warn_title))
         Spacer(Modifier.height(14.dp))
         Text(
-            stringResource(if (isCodeModule) R.string.module_script_warn_code_body else R.string.module_script_warn_body),
-            color = SearchColors.Secondary, fontFamily = InterFontFamily, fontSize = 14.sp, lineHeight = 20.sp,
+            targetName.take(100), color = Color.White, fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 2,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
         )
-
         Spacer(Modifier.height(16.dp))
-        SecurityInfoCard(
-            title = stringResource(R.string.module_script_sandbox_title),
-            body = stringResource(R.string.module_script_sandbox_body),
-            fill = SafeFill,
-            titleColor = SafeAccent,
+        Text(
+            stringResource(R.string.module_script_risks_body),
+            color = Color.White.copy(alpha = 0.88f), fontFamily = InterFontFamily,
+            fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
         )
-
-        Spacer(Modifier.height(10.dp))
-        SecurityInfoCard(
-            title = stringResource(R.string.module_script_risks_title),
-            body = stringResource(R.string.module_script_risks_body),
-            fill = LabColors.Card,
-            titleColor = Color.White,
-        )
-
         if (scan != null && scan.scriptNames.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             SecurityInfoCard(
@@ -166,18 +132,21 @@ private fun ScriptWarningContent(
 
         Spacer(Modifier.height(20.dp))
         SheetPillButton(text = stringResource(R.string.module_script_warn_continue), onClick = onContinue)
-        Text(
-            stringResource(R.string.modules_cancel),
-            color = SearchColors.Secondary,
-            fontFamily = InterFontFamily,
-            fontSize = 14.sp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onCancel)
-                .padding(vertical = 10.dp),
-            textAlign = TextAlign.Center,
+    }
+}
+
+internal fun PopupSheetState.showUntrustedBlocked(onOpenSecurity: () -> Unit) {
+    var sheet: PopupSheetHandle? = null
+    sheet = showWithHandle {
+        BlockedModuleContent(
+            reason = stringResource(R.string.modules_blocked_not_signed_body),
+            note = stringResource(R.string.modules_blocked_not_signed_note),
+            showHelp = false,
+            onOpenSecurity = {
+                sheet?.dismiss()
+                onOpenSecurity()
+            },
+            onGoBack = { sheet?.dismiss() },
         )
     }
 }
@@ -188,44 +157,189 @@ private fun ScriptBlockedContent(
     findings: List<ScriptFinding>,
     onClose: () -> Unit,
 ) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(top = sheetHandleRoom(), bottom = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(44.dp).clip(CircleShape).background(BlockFill),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(painterResource(R.drawable.warning), null, tint = BlockAccent, modifier = Modifier.size(24.dp))
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.module_script_blocked_title),
-                    color = BlockAccent, fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, fontSize = 20.sp,
-                )
-                Text(targetName, color = SearchColors.Secondary, fontFamily = InterFontFamily, fontSize = 13.sp, maxLines = 1)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
+    BlockedModuleContent(
+        reason = stringResource(R.string.module_script_blocked_body),
+        creator = targetName.takeIf { it.isNotBlank() },
+        detailsTitle = if (findings.isNotEmpty()) stringResource(R.string.module_script_blocked_reasons) else null,
+        detailsBody = findings.takeIf { it.isNotEmpty() }?.joinToString("\n") { "• ${it.file}: ${it.detail}" },
+        onGoBack = onClose,
+    )
+}
+
+/** Shared "Blocked" sheet view with diamond warning badge, user/dev guidance, and go back pill. */
+@Composable
+internal fun BlockedModuleContent(
+    reason: String,
+    creator: String? = null,
+    detailsTitle: String? = null,
+    detailsBody: String? = null,
+    note: String? = null,
+    showHelp: Boolean = true,
+    onOpenSecurity: (() -> Unit)? = null,
+    onGoBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    ModuleSheetBody(onGoBack) {
+        WarningHeader(stringResource(R.string.modules_blocked_title))
+
+        Spacer(Modifier.height(22.dp))
         Text(
-            stringResource(R.string.module_script_blocked_body),
-            color = SearchColors.Secondary, fontFamily = InterFontFamily, fontSize = 14.sp, lineHeight = 20.sp,
+            text = reason,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center,
+            color = Color.White.copy(alpha = 0.88f),
+            fontFamily = InterFontFamily,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
         )
-        if (findings.isNotEmpty()) {
+        if (note != null) {
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = note,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                color = Color.White.copy(alpha = 0.88f),
+                fontFamily = InterFontFamily,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+        }
+
+        if (!detailsTitle.isNullOrBlank() && !detailsBody.isNullOrBlank()) {
             Spacer(Modifier.height(14.dp))
             SecurityInfoCard(
-                title = stringResource(R.string.module_script_blocked_reasons),
-                body = findings.joinToString("\n") { "• ${it.file}: ${it.detail}" },
+                title = detailsTitle,
+                body = detailsBody,
                 fill = BlockFill,
                 titleColor = BlockAccent,
             )
         }
-        Spacer(Modifier.height(20.dp))
-        SheetPillButton(text = stringResource(R.string.done), onClick = onClose)
+
+        if (onOpenSecurity != null) {
+            Spacer(Modifier.height(24.dp))
+            SheetPillButton(stringResource(R.string.security_settings), onClick = onOpenSecurity)
+        }
+        if (showHelp) BlockedHelp(creator, onOpenDevUrl = { context.openDevUrl(MochyDevUrl) })
+    }
+}
+
+// what a person or the module's maker can do about a block
+@Composable
+private fun BlockedHelp(creator: String?, onOpenDevUrl: () -> Unit) {
+    Column {
+        Spacer(Modifier.height(24.dp))
+        Text(
+            text = stringResource(R.string.modules_blocked_what_you_can_do),
+            color = Color.White,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+        )
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = stringResource(R.string.modules_blocked_as_user),
+            color = Color.White.copy(alpha = 0.65f),
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = if (!creator.isNullOrBlank()) {
+                stringResource(R.string.modules_blocked_contact_dev_named, creator)
+            } else {
+                stringResource(R.string.modules_blocked_contact_dev)
+            },
+            color = Color.White.copy(alpha = 0.88f),
+            fontFamily = InterFontFamily,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = stringResource(R.string.modules_blocked_as_dev),
+            color = Color.White.copy(alpha = 0.65f),
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = stringResource(R.string.modules_blocked_dev_update),
+            color = Color.White.copy(alpha = 0.88f),
+            fontFamily = InterFontFamily,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+        Text(
+            text = stringResource(R.string.modules_blocked_dev_url),
+            color = Color.White.copy(alpha = 0.9f),
+            fontFamily = InterFontFamily,
+            fontSize = 14.sp,
+            textDecoration = TextDecoration.Underline,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onOpenDevUrl)
+                .padding(vertical = 2.dp),
+        )
+    }
+}
+
+/** the coral diamond with its exclamation mark over a big centred title, the top of every warning sheet */
+@Composable
+internal fun WarningHeader(title: String) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(64.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .rotate(45f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(BlockDiamond),
+            )
+            Text(
+                text = "!",
+                color = Color(0xFF18181A),
+                fontFamily = InterFontFamily,
+                fontWeight = FontWeight.Black,
+                fontSize = 30.sp,
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = title,
+            color = Color.White,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 28.sp,
+            letterSpacing = (-0.03).em,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+internal fun ModuleGoBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.14f))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = stringResource(R.string.modules_go_back),
+            color = Color.White,
+            fontFamily = InterFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+        )
     }
 }
 
