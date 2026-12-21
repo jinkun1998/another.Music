@@ -6,6 +6,13 @@ import anotherMusicCore
 final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
     // ponytail: YouTube caps compatible ranged requests at 1 MB; use its advertised chunk size if that changes.
     private static let maximumRangeSize = 1_048_576
+    private static let httpSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
     private let queue = DispatchQueue(label: "com.jinkun1998.anothermusic.stream-loader")
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
@@ -54,11 +61,12 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
                 if requestsAllData {
                     targetEnd = offset + Self.maximumRangeSize - 1
                 }
+                var didSetContentInfo = false
 
                 repeat {
                     try Task.checkCancellation()
                     let chunkEnd = min(currentOffset + Self.maximumRangeSize - 1, targetEnd)
-                    let (data, response) = try await Self.fetch(
+                    let (data, response) = try await Self.fetchWithRetry(
                         remoteURL: remoteRequest.url,
                         userAgent: remoteRequest.userAgent,
                         offset: currentOffset,
@@ -66,14 +74,16 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
                     )
                     guard !data.isEmpty else { throw URLError(.zeroByteResource) }
 
-                    let totalLength = Self.totalLength(from: response)
-                    if let contentRequest {
+                    let contentRangeTotal = Self.contentRangeTotal(from: response)
+                    let totalLength = contentRangeTotal ?? response.expectedContentLength
+                    if !didSetContentInfo, let contentRequest {
                         contentRequest.contentLength = totalLength
                         contentRequest.isByteRangeAccessSupported = true
                         contentRequest.contentType = UTType(mimeType: response.mimeType ?? "audio/mp4")?.identifier
+                        didSetContentInfo = true
                     }
-                    if requestsAllData {
-                        targetEnd = max(currentOffset, Int(totalLength) - 1)
+                    if requestsAllData, let contentRangeTotal, contentRangeTotal > 0 {
+                        targetEnd = max(currentOffset, Int(contentRangeTotal) - 1)
                     }
 
                     if let dataRequest, !data.isEmpty {
@@ -82,10 +92,14 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
                     currentOffset += data.count
                 } while currentOffset <= targetEnd
 
-                loadingRequest.finishLoading()
+                if !Task.isCancelled {
+                    loadingRequest.finishLoading()
+                }
                 self.queue.async { self.tasks.removeValue(forKey: requestID) }
             } catch {
-                loadingRequest.finishLoading(with: error)
+                if !Task.isCancelled {
+                    loadingRequest.finishLoading(with: error)
+                }
                 self.queue.async { self.tasks.removeValue(forKey: requestID) }
             }
         }
@@ -121,13 +135,37 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
         return (remoteURL, userAgent)
     }
 
-    private static func totalLength(from response: HTTPURLResponse) -> Int64 {
-        if let contentRange = response.value(forHTTPHeaderField: "Content-Range"),
-           let total = contentRange.split(separator: "/").last,
-           let length = Int64(total) {
-            return length
+    private static func contentRangeTotal(from response: HTTPURLResponse) -> Int64? {
+        guard let contentRange = response.value(forHTTPHeaderField: "Content-Range"),
+              let total = contentRange.split(separator: "/").last,
+              let length = Int64(total) else {
+            return nil
         }
-        return response.expectedContentLength
+        return length
+    }
+
+    private static func fetchWithRetry(
+        remoteURL: URL,
+        userAgent: String,
+        offset: Int,
+        end: Int,
+        maxAttempts: Int = 3
+    ) async throws -> (Data, HTTPURLResponse) {
+        var lastError: Error = URLError(.badServerResponse)
+        for attempt in 1...maxAttempts {
+            try Task.checkCancellation()
+            do {
+                return try await fetch(remoteURL: remoteURL, userAgent: userAgent, offset: offset, end: end)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+                if attempt < maxAttempts {
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 200_000_000)
+                }
+            }
+        }
+        throw lastError
     }
 
     private static func fetch(
@@ -139,11 +177,29 @@ final class StreamAssetResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
         var request = URLRequest(url: remoteURL)
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
-            throw URLError(.badServerResponse)
+        request.httpShouldHandleCookies = false
+        let (data, response) = try await httpSession.data(for: request)
+        if let httpResponse = response as? HTTPURLResponse,
+           (200...299).contains(httpResponse.statusCode) {
+            return (data, httpResponse)
         }
-        return (data, httpResponse)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+
+        // Fallback: some googlevideo edges reject Range headers past 1 MB with 403 but accept ?range=X-Y.
+        if code == 403, var comps = URLComponents(url: remoteURL, resolvingAgainstBaseURL: false) {
+            var items = (comps.queryItems ?? []).filter { $0.name != "range" }
+            items.append(URLQueryItem(name: "range", value: "\(offset)-\(end)"))
+            comps.queryItems = items
+            if let qURL = comps.url {
+                var qReq = URLRequest(url: qURL)
+                qReq.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+                qReq.httpShouldHandleCookies = false
+                let (qd, qr) = try await httpSession.data(for: qReq)
+                if let qh = qr as? HTTPURLResponse, (200...299).contains(qh.statusCode) {
+                    return (qd, qh)
+                }
+            }
+        }
+        throw URLError(.badServerResponse)
     }
 }

@@ -758,8 +758,9 @@ public final class AudioPlayerService: NSObject, ObservableObject {
                 self.preloadTask = nil
                 return
             }
-            let headers = ["User-Agent": stream.userAgent]
-            let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            // Must go through the ranged loader: YouTube cuts a plain stream off after the
+            // first ~1 MB (about 55 s of audio), which left preloaded songs silent after 0:55.
+            let asset = self.streamResourceLoader.makeAsset(remoteURL: url, userAgent: stream.userAgent)
             let item = AVPlayerItem(asset: asset)
             item.audioTimePitchAlgorithm = .timeDomain
             let dur = stream.durationMs > 0 ? (Double(stream.durationMs) / 1000.0) : Double(nextSong.duration ?? 0)

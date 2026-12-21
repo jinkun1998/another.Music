@@ -1154,16 +1154,6 @@ public final class InnerTubeService: Sendable {
                 "userAgent": playbackUserAgent
             ],
             [
-                "clientName": "ANDROID",
-                "clientVersion": "20.10.38",
-                "clientId": "3",
-                "osName": "Android",
-                "osVersion": "14",
-                "deviceMake": "Google",
-                "deviceModel": "sdk_gphone64",
-                "userAgent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US)"
-            ],
-            [
                 "clientName": "IOS",
                 "clientVersion": "20.10.4",
                 "clientId": "5",
@@ -1182,6 +1172,16 @@ public final class InnerTubeService: Sendable {
                 "deviceMake": "Oculus",
                 "deviceModel": "Quest 3",
                 "userAgent": "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)"
+            ],
+            [
+                "clientName": "ANDROID",
+                "clientVersion": "20.10.38",
+                "clientId": "3",
+                "osName": "Android",
+                "osVersion": "14",
+                "deviceMake": "Google",
+                "deviceModel": "sdk_gphone64",
+                "userAgent": "com.google.android.youtube/20.10.38 (Linux; U; Android 14; en_US)"
             ]
         ]
 
@@ -1239,6 +1239,9 @@ public final class InnerTubeService: Sendable {
                 let isDrc = f["isDrc"] as? Bool ?? false
                 return mime.hasPrefix("audio/mp4") && streamUrl != nil && !streamUrl!.isEmpty && !isDrc
             }
+            if mp4Audio.isEmpty {
+                continue
+            }
 
             if let best = mp4Audio.max(by: { ($0["bitrate"] as? Int ?? 0) < ($1["bitrate"] as? Int ?? 0) }),
                let streamUrl = best["url"] as? String {
@@ -1265,6 +1268,17 @@ public final class InnerTubeService: Sendable {
                 let loudnessDb = (audioConfig?["loudnessDb"] as? Double)
                     ?? (audioConfig?["loudnessDb"] as? NSNumber)?.doubleValue
 
+                let ua = client["userAgent"] ?? playbackUserAgent
+                if (contentLength ?? 0) > 1_048_576,
+                   let probeURL = URL(string: streamUrl),
+                   !(await canReadPastFirstMegabyte(
+                       url: probeURL,
+                       userAgent: ua,
+                       contentLength: contentLength ?? 0
+                   )) {
+                    continue
+                }
+
                 return StreamFormatInfo(
                     url: streamUrl,
                     durationMs: durMs,
@@ -1277,12 +1291,32 @@ public final class InnerTubeService: Sendable {
                     audioQualityLabel: qualityLabel,
                     loudnessDb: loudnessDb,
                     clientName: client["clientName"] ?? "VISIONOS",
-                    userAgent: client["userAgent"] ?? playbackUserAgent
+                    userAgent: ua
                 )
             }
         }
 
         return nil
+    }
+
+    /// Rejects streams that only serve the first 1 MB and return 403 afterwards (e.g. ANDROID/IOS without poToken).
+    private func canReadPastFirstMegabyte(
+        url: URL,
+        userAgent: String,
+        contentLength: Int64
+    ) async -> Bool {
+        // Test the actual 2nd-chunk range (not a 1-byte range): YouTube allows 1-byte probes
+        // at offset 1048576 while rejecting full 2nd-chunk reads past the 1 MB limit with 403.
+        let end = min(contentLength - 1, 2_097_151)
+        guard end > 1_048_576 else { return true }
+        var req = URLRequest(url: url)
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("bytes=1048576-\(end)", forHTTPHeaderField: "Range")
+        guard let (_, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse else {
+            return true
+        }
+        return (200...299).contains(http.statusCode)
     }
 
     private func parseCardShelfTopResult(_ card: [String: Any]) -> SongItem? {

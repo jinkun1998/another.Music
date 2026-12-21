@@ -94,14 +94,16 @@ public final class LyricsService: Sendable {
         }()
         async let lrcTask: (lines: [LyricLine], isSynced: Bool, plainFallback: [LyricLine]?) = fetchLrcLibCascade(cTitle: cTitle, cArtist: cArtist, durationSec: durationSec)
 
-        let simpLines = await simpTask
-        if let simp = simpLines, !simp.isEmpty {
-            return simp
-        }
-
+        // Prefer synced LRCLIB over SimpMusic: SimpMusic occasionally serves lines with
+        // missing leading characters, so keep it as a fallback when LRCLIB has no synced copy.
         let lrcResult = await lrcTask
         if lrcResult.isSynced && !lrcResult.lines.isEmpty {
             return lrcResult.lines
+        }
+
+        let simpLines = await simpTask
+        if let simp = simpLines, !simp.isEmpty {
+            return simp
         }
 
         // 2. YouTube Captions (timed json3 track from InnerTube player)
