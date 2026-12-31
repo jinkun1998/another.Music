@@ -65,6 +65,22 @@
             <another:artifact platform="linux-arm64" url="https://github.com/jinkun1998/another.Music/releases/download/v10.3.0-beta.1/anotherMusic-10.3.0-beta.1-linux-arm64.deb" length="95290074" />
         </item>
         <item>
+            <title>10.2.4</title>
+            <pubDate>Thu, 31 Dec 2026 03:27:00 +0000</pubDate>
+            <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.2.4</link>
+            <sparkle:version>89</sparkle:version>
+            <sparkle:shortVersionString>10.2.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[<div class="markdown-heading"><h3>What's Changed in v10.2.4</h3></div>
+<ul>
+<li><strong>Lyrics Matching &amp; Timeout Fix</strong>: Skips hung lyrics servers quickly, strips <code>-</code>/<code>–</code>/<code>—</code> remaster and official suffixes, and preserves Unicode scripts (Korean, Japanese, Hindi, accented Latin).</li>
+<li><strong>Instant Library Matches in Search</strong>: Shows matching liked songs and listening history immediately while typing.</li>
+<li><strong>Cover-Accented Player Controls</strong>: Volume bar, active Shuffle/Repeat pills, and active top-bar pills pick up the current album cover's accent color, with bolder previous/next transport buttons.</li>
+</ul>
+]]></description>
+            <enclosure url="https://github.com/jinkun1998/another.Music/releases/download/v10.2.4/anotherMusic-10.2.4-macos.dmg" length="6018446" type="application/octet-stream" sparkle:edSignature="fkZMcakHXBLVVUCnCxmALpsk+VEr7J5X0DGbRGWX/OhDf2rDh7WG5BAWyy0Kk2EeU5qiAmPI9wXQK2NTTvg/Cw=="/>
+        </item>
+        <item>
             <title>10.2.3</title>
             <pubDate>Mon, 21 Dec 2026 02:24:00 +0000</pubDate>
             <link>https://github.com/jinkun1998/another.Music/releases/tag/v10.2.3</link>
