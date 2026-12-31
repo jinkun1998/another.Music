@@ -36,6 +36,7 @@ import AppKit
     @State private var seekProgress: Double = 0.0
     @State private var showQueue: Bool = false
     @State private var dragOffset: CGFloat = 0.0
+    @State private var coverAccent: Color = .white
 
     private var hasActivePopup: Bool {
         showingStreamInfo || shareCardPayload != nil
@@ -88,9 +89,9 @@ import AppKit
                     .foregroundColor(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(showQueue ? Color.white.opacity(0.22) : Color.white.opacity(0.10))
+                    .background(showQueue ? coverAccent.opacity(0.28) : Color.white.opacity(0.10))
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                    .overlay(Capsule().stroke(showQueue ? coverAccent.opacity(0.45) : Color.white.opacity(0.15), lineWidth: 1))
                     .contentShape(Capsule())
                     .onTapGesture {
                         withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
@@ -108,9 +109,9 @@ import AppKit
                     .foregroundColor(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(player.sleepTimerOption != .off ? Color.white.opacity(0.20) : Color.white.opacity(0.10))
+                    .background(player.sleepTimerOption != .off ? coverAccent.opacity(0.28) : Color.white.opacity(0.10))
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                    .overlay(Capsule().stroke(player.sleepTimerOption != .off ? coverAccent.opacity(0.45) : Color.white.opacity(0.15), lineWidth: 1))
                     .contentShape(Capsule())
                     .onTapGesture {
                         let all = SleepTimerOption.allCases
@@ -129,9 +130,9 @@ import AppKit
                     .foregroundColor(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(showingStreamInfo ? Color.white.opacity(0.22) : Color.white.opacity(0.10))
+                    .background(showingStreamInfo ? coverAccent.opacity(0.28) : Color.white.opacity(0.10))
                     .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 1))
+                    .overlay(Capsule().stroke(showingStreamInfo ? coverAccent.opacity(0.45) : Color.white.opacity(0.15), lineWidth: 1))
                     .contentShape(Capsule())
                     .onTapGesture {
                         AppHaptics.alignment()
@@ -326,6 +327,7 @@ import AppKit
                             AppleMusicTogglePillButton(
                                 iconName: "shuffle",
                                 isActive: player.isShuffle,
+                                accentColor: coverAccent,
                                 onToggle: { player.toggleShuffle() }
                             )
 
@@ -349,6 +351,7 @@ import AppKit
                             AppleMusicTogglePillButton(
                                 iconName: player.repeatMode == .one ? "repeat.1" : "repeat",
                                 isActive: player.repeatMode != .off,
+                                accentColor: coverAccent,
                                 onToggle: { player.cycleRepeatMode() }
                             )
                         }
@@ -357,11 +360,36 @@ import AppKit
                         // Volume Slider
                         AppleMusicVolumeControl(
                             volume: player.volume,
+                            accentColor: coverAccent,
                             onVolumeChange: { newVol in
                                 player.setVolume(newVol)
                             }
                         )
                         .padding(.top, 4)
+                        .task(id: activeTrack.thumbnail) {
+                            guard let thumb = activeTrack.thumbnail, !thumb.isEmpty else {
+                                withAnimation(.easeInOut(duration: 0.45)) { coverAccent = .white }
+                                return
+                            }
+                            if let cachedColor = CoverAccentExtractor.cachedAccent(for: thumb) {
+                                withAnimation(.easeInOut(duration: 0.45)) { coverAccent = cachedColor }
+                                return
+                            }
+                            var image: NSImage? = ImageCache.shared.image(for: thumb)
+                            if image == nil {
+                                image = await ImageCache.shared.cachedImage(for: thumb)
+                            }
+                            if image == nil, let u = URL(string: thumb) {
+                                await ImageCache.shared.fetch(urlString: thumb, url: u)
+                                image = ImageCache.shared.image(for: thumb)
+                            }
+                            guard !Task.isCancelled else { return }
+                            let extracted = image.map(CoverAccentExtractor.extractAccent(from:)) ?? .white
+                            CoverAccentExtractor.storeAccent(extracted, for: thumb)
+                            withAnimation(.easeInOut(duration: 0.45)) {
+                                coverAccent = extracted
+                            }
+                        }
 
                         Spacer(minLength: 0)
                     }

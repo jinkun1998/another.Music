@@ -121,6 +121,27 @@ final class FeatureSpecTests: XCTestCase {
         }
     }
 
+    func testSearchLibraryMatchesDeduplicatesAndIgnoresDiacritics() {
+        let liked = [
+            SongItem(id: "1", title: "Déjà Vu", artist: "Beyoncé", kind: .song),
+            SongItem(id: "2", title: "Midnight Rain", artist: "Taylor Swift", kind: .song)
+        ]
+        let history = [
+            SongItem(id: "1", title: "Déjà Vu", artist: "Beyoncé", kind: .song),
+            SongItem(id: "3", title: "Deja Blue", artist: "Indie Band", kind: .song)
+        ]
+        let ytHistory = [
+            SongItem(id: "4", title: "Other Song", artist: "deja", kind: .song)
+        ]
+        let matches = SearchScreen.libraryMatches(
+            for: "deja",
+            liked: liked,
+            history: history,
+            youtubeHistory: ytHistory
+        )
+        XCTAssertEqual(matches.map(\.id), ["1", "3", "4"])
+    }
+
     func testLinkResolverMatches() throws {
         let spec = try spec()
         XCTAssertEqual(KurlResolver.publicEndpoint, spec.linkResolver.endpoint)

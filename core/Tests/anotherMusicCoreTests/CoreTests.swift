@@ -248,6 +248,17 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(LyricsRomanizer.detectScript(in: "你好世界"), .chinese)
     }
 
+    func testCleanTitleHandlesAnyDashAndPreservesScripts() {
+        let svc = LyricsService.shared
+        for dash in ["-", "\u{2013}", "\u{2014}"] {
+            XCTAssertEqual(svc.cleanTitle("Paper Lanterns \(dash) Remastered 2011"), "Paper Lanterns")
+        }
+        XCTAssertEqual(svc.cleanTitle("사랑했나봐 (Official Video)"), "사랑했나봐")
+        XCTAssertEqual(svc.cleanTitle("ガラス"), "ガラス")
+        XCTAssertEqual(svc.cleanTitle("तुम ही हो"), "तुम ही हो")
+        XCTAssertEqual(svc.cleanTitle("Déjà Vu"), "Déjà Vu")
+    }
+
     func testTranslationEndpointsAreRestrictedToSafeHosts() {
         XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "https://api.openai.com/v1")!))
         XCTAssertTrue(LyricsTranslationService.allowsEndpointURL(URL(string: "http://localhost:11434/v1")!))

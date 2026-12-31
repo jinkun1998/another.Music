@@ -20,7 +20,8 @@ public final class LyricsService: Sendable {
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForRequest = 5
+        config.timeoutIntervalForResource = 6
         self.session = URLSession(configuration: config)
     }
 
@@ -50,17 +51,17 @@ public final class LyricsService: Sendable {
         #"\s*(\(|\[).*?(official|video|audio|lyrics|lyric|visualizer|hd|hq|4k|remaster|remix|mv|live|acoustic|version|edit|extended|radio|clean|explicit|prod\.|feat\.|ft\.).*?(\)|\])"#,
         #"\s*【.*?】"#,
         #"\s*\|.*$"#,
-        #"\s*-\s*(official|video|audio|lyrics|lyric|visualizer|mv).*$"#,
+        #"\s*[-–—]\s*.*?\b(remaster(?:ed)?|official|video|audio|lyrics?|visuali[sz]er|mv|m/v|hd|4k|hq|topic)\b.*$"#,
         #"\s*(feat\.|ft\.|featuring)\s+.*$"#
     ].compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
 
-    private func cleanTitle(_ title: String) -> String {
-        var res = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    public func cleanTitle(_ title: String) -> String {
+        var res = title.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         for regex in cleanupPatterns {
             let range = NSRange(location: 0, length: res.utf16.count)
             res = regex.stringByReplacingMatches(in: res, range: range, withTemplate: "")
         }
-        return res.trimmingCharacters(in: .whitespacesAndNewlines)
+        return res.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
     }
 
     private func cleanArtist(_ artist: String) -> String {
@@ -88,11 +89,11 @@ public final class LyricsService: Sendable {
         let cArtist = cleanArtist(artist)
 
         // 1. Query SimpMusic and LRCLIB in parallel for faster resolution
-        async let simpTask: [LyricLine]? = {
-            guard !videoId.isEmpty else { return nil }
+        async let simpTask: (lines: [LyricLine]?, hadTransportError: Bool) = {
+            guard !videoId.isEmpty else { return (nil, false) }
             return await trySimpMusic(videoId: videoId, durationSec: durationSec)
         }()
-        async let lrcTask: (lines: [LyricLine], isSynced: Bool, plainFallback: [LyricLine]?) = fetchLrcLibCascade(cTitle: cTitle, cArtist: cArtist, durationSec: durationSec)
+        async let lrcTask: (lines: [LyricLine], isSynced: Bool, plainFallback: [LyricLine]?, hadTransportError: Bool) = fetchLrcLibCascade(cTitle: cTitle, cArtist: cArtist, durationSec: durationSec)
 
         // Prefer synced LRCLIB over SimpMusic: SimpMusic occasionally serves lines with
         // missing leading characters, so keep it as a fallback when LRCLIB has no synced copy.
@@ -101,8 +102,8 @@ public final class LyricsService: Sendable {
             return lrcResult.lines
         }
 
-        let simpLines = await simpTask
-        if let simp = simpLines, !simp.isEmpty {
+        let simpResult = await simpTask
+        if let simp = simpResult.lines, !simp.isEmpty {
             return simp
         }
 
@@ -120,11 +121,13 @@ public final class LyricsService: Sendable {
             return plain
         }
 
-        recordNoMatch(videoId: videoId)
+        if !lrcResult.hadTransportError && !simpResult.hadTransportError {
+            recordNoMatch(videoId: videoId)
+        }
         return []
     }
 
-    private func fetchLrcLibCascade(cTitle: String, cArtist: String, durationSec: Int) async -> (lines: [LyricLine], isSynced: Bool, plainFallback: [LyricLine]?) {
+    private func fetchLrcLibCascade(cTitle: String, cArtist: String, durationSec: Int) async -> (lines: [LyricLine], isSynced: Bool, plainFallback: [LyricLine]?, hadTransportError: Bool) {
         var plainFallback: [LyricLine]? = nil
         var candidatePairs: [(String, String)] = [(cTitle, cArtist)]
         if cTitle.contains(" - ") {
@@ -136,47 +139,61 @@ public final class LyricsService: Sendable {
         }
 
         for (t, a) in candidatePairs {
-            if let exact = await tryGetLrcLib(title: t, artist: a, durationSec: durationSec) {
-                if exact.isSynced { return (exact.lines, true, exact.lines) }
-                if plainFallback == nil { plainFallback = exact.lines }
+            let exact = await tryGetLrcLib(title: t, artist: a, durationSec: durationSec)
+            if exact.hadTransportError { return ([], false, plainFallback, true) }
+            if let hit = exact.result {
+                if hit.isSynced { return (hit.lines, true, hit.lines, false) }
+                if plainFallback == nil { plainFallback = hit.lines }
             }
-            if let searched = await trySearchLrcLib(trackName: t, artistName: a, query: nil, durationSec: durationSec) {
-                if searched.isSynced { return (searched.lines, true, searched.lines) }
-                if plainFallback == nil { plainFallback = searched.lines }
+            let searched = await trySearchLrcLib(trackName: t, artistName: a, query: nil, durationSec: durationSec)
+            if searched.hadTransportError { return ([], false, plainFallback, true) }
+            if let hit = searched.result {
+                if hit.isSynced { return (hit.lines, true, hit.lines, false) }
+                if plainFallback == nil { plainFallback = hit.lines }
             }
-            if let searchedQ = await trySearchLrcLib(trackName: nil, artistName: nil, query: "\(a) \(t)", durationSec: durationSec) {
-                if searchedQ.isSynced { return (searchedQ.lines, true, searchedQ.lines) }
-                if plainFallback == nil { plainFallback = searchedQ.lines }
+            let searchedQ = await trySearchLrcLib(trackName: nil, artistName: nil, query: "\(a) \(t)", durationSec: durationSec)
+            if searchedQ.hadTransportError { return ([], false, plainFallback, true) }
+            if let hit = searchedQ.result {
+                if hit.isSynced { return (hit.lines, true, hit.lines, false) }
+                if plainFallback == nil { plainFallback = hit.lines }
             }
-            if let searchedTitle = await trySearchLrcLib(trackName: nil, artistName: nil, query: t, durationSec: durationSec) {
-                if searchedTitle.isSynced { return (searchedTitle.lines, true, searchedTitle.lines) }
-                if plainFallback == nil { plainFallback = searchedTitle.lines }
+            let searchedTitle = await trySearchLrcLib(trackName: nil, artistName: nil, query: t, durationSec: durationSec)
+            if searchedTitle.hadTransportError { return ([], false, plainFallback, true) }
+            if let hit = searchedTitle.result {
+                if hit.isSynced { return (hit.lines, true, hit.lines, false) }
+                if plainFallback == nil { plainFallback = hit.lines }
             }
         }
-        return ([], false, plainFallback)
+        return ([], false, plainFallback, false)
     }
 
-    private func trySimpMusic(videoId: String, durationSec: Int) async -> [LyricLine]? {
-        guard let url = URL(string: "https://api-lyrics.simpmusic.org/v1/\(videoId)") else { return nil }
+    private func trySimpMusic(videoId: String, durationSec: Int) async -> (lines: [LyricLine]?, hadTransportError: Bool) {
+        guard let url = URL(string: "https://api-lyrics.simpmusic.org/v1/\(videoId)") else { return (nil, false) }
         var req = URLRequest(url: url)
         req.setValue("SimpMusicLyrics/1.0", forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, resp) = try? await session.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            return (nil, true)
+        }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               (json["success"] as? Bool) == true,
               let list = json["data"] as? [[String: Any]], !list.isEmpty else {
-            return nil
+            return (nil, false)
         }
 
         let best = list.first(where: { ($0["syncedLyrics"] as? String)?.isEmpty == false }) ?? list.first
-        guard let best else { return nil }
+        guard let best else { return (nil, false) }
         let lrc = (best["syncedLyrics"] as? String) ?? (best["plainLyrics"] as? String) ?? ""
         let parsed = parseLrc(lrc)
-        return parsed.isEmpty ? nil : parsed
+        return (parsed.isEmpty ? nil : parsed, false)
     }
 
-    private func tryGetLrcLib(title: String, artist: String, durationSec: Int) async -> (lines: [LyricLine], isSynced: Bool)? {
+    private func tryGetLrcLib(title: String, artist: String, durationSec: Int) async -> (result: (lines: [LyricLine], isSynced: Bool)?, hadTransportError: Bool) {
         var comp = URLComponents(string: "https://lrclib.net/api/get")
         var qItems = [
             URLQueryItem(name: "track_name", value: title),
@@ -186,28 +203,34 @@ public final class LyricsService: Sendable {
             qItems.append(URLQueryItem(name: "duration", value: String(durationSec)))
         }
         comp?.queryItems = qItems
-        guard let url = comp?.url else { return nil }
+        guard let url = comp?.url else { return (nil, false) }
         var req = URLRequest(url: url)
         req.setValue("Mochy (+https://github.com/realidkroo/Mochy-Music)", forHTTPHeaderField: "User-Agent")
 
-        guard let (data, response) = try? await session.data(for: req),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            return (nil, true)
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+            return (nil, false)
         }
 
         if let synced = json["syncedLyrics"] as? String, !synced.isEmpty {
             let lines = parseLrc(synced)
-            if !lines.isEmpty { return (lines, true) }
+            if !lines.isEmpty { return ((lines, true), false) }
         }
         if let plain = json["plainLyrics"] as? String, !plain.isEmpty {
             let lines = parseLrc(plain)
-            if !lines.isEmpty { return (lines, false) }
+            if !lines.isEmpty { return ((lines, false), false) }
         }
-        return nil
+        return (nil, false)
     }
 
-    private func trySearchLrcLib(trackName: String?, artistName: String?, query: String?, durationSec: Int) async -> (lines: [LyricLine], isSynced: Bool)? {
+    private func trySearchLrcLib(trackName: String?, artistName: String?, query: String?, durationSec: Int) async -> (result: (lines: [LyricLine], isSynced: Bool)?, hadTransportError: Bool) {
         var comp = URLComponents(string: "https://lrclib.net/api/search")
         var items: [URLQueryItem] = []
         if let q = query, !q.isEmpty { items.append(URLQueryItem(name: "q", value: q)) }
@@ -215,15 +238,21 @@ public final class LyricsService: Sendable {
         if let a = artistName, !a.isEmpty && a.lowercased() != "youtube music" { items.append(URLQueryItem(name: "artist_name", value: a)) }
         comp?.queryItems = items
 
-        guard let url = comp?.url else { return nil }
+        guard let url = comp?.url else { return (nil, false) }
         var req = URLRequest(url: url)
         req.setValue("Mochy (+https://github.com/realidkroo/Mochy-Music)", forHTTPHeaderField: "User-Agent")
 
-        guard let (data, response) = try? await session.data(for: req),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            return (nil, true)
+        }
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
               let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
               !array.isEmpty else {
-            return nil
+            return (nil, false)
         }
 
         let sorted: [[String: Any]]
@@ -240,15 +269,15 @@ public final class LyricsService: Sendable {
         if let syncedMatch = sorted.first(where: { ($0["syncedLyrics"] as? String)?.isEmpty == false }),
            let synced = syncedMatch["syncedLyrics"] as? String {
             let lines = parseLrc(synced)
-            if !lines.isEmpty { return (lines, true) }
+            if !lines.isEmpty { return ((lines, true), false) }
         }
 
         if let plainMatch = sorted.first(where: { ($0["plainLyrics"] as? String)?.isEmpty == false }),
            let plain = plainMatch["plainLyrics"] as? String {
             let lines = parseLrc(plain)
-            if !lines.isEmpty { return (lines, false) }
+            if !lines.isEmpty { return ((lines, false), false) }
         }
-        return nil
+        return (nil, false)
     }
 
     private func tryYouTubeCaptions(videoId: String) async -> [LyricLine]? {

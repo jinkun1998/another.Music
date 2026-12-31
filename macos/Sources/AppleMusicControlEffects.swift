@@ -61,6 +61,90 @@ public enum PlayerPopupGuard {
     }
 }
 
+// MARK: - Cover Accent Color Extraction
+
+/// Extracts a legible, cover-inspired accent color from album artwork for volume bars and active pills.
+public enum CoverAccentExtractor {
+    private static let lock = NSLock()
+    private static var cache: [String: Color] = [:]
+
+    public static func cachedAccent(for key: String) -> Color? {
+        lock.lock()
+        defer { lock.unlock() }
+        return cache[key]
+    }
+
+    public static func storeAccent(_ color: Color, for key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        cache[key] = color
+    }
+
+    public static func extractAccent(from image: NSImage) -> Color {
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return .white
+        }
+        let size = 16
+        let bytesPerPixel = 4
+        let bytesPerRow = size * bytesPerPixel
+        var rawData = [UInt8](repeating: 0, count: size * bytesPerRow)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &rawData,
+                  width: size,
+                  height: size,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+              ) else {
+            return .white
+        }
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+        var weightedR: Double = 0
+        var weightedG: Double = 0
+        var weightedB: Double = 0
+        var totalWeight: Double = 0
+
+        for i in stride(from: 0, to: rawData.count, by: 4) {
+            let r = Double(rawData[i]) / 255.0
+            let g = Double(rawData[i + 1]) / 255.0
+            let b = Double(rawData[i + 2]) / 255.0
+            let a = Double(rawData[i + 3]) / 255.0
+            guard a > 0.5 else { continue }
+            let maxC = max(r, g, b)
+            let minC = min(r, g, b)
+            let sat = maxC > 0 ? (maxC - minC) / maxC : 0
+            // Favor vibrant mid-tones over near-black or near-white pixels
+            if sat < 0.18 || maxC < 0.15 { continue }
+            let weight = sat * (0.4 + 0.6 * maxC)
+            weightedR += r * weight
+            weightedG += g * weight
+            weightedB += b * weight
+            totalWeight += weight
+        }
+
+        guard totalWeight > 0.5 else { return .white }
+        let avgR = weightedR / totalWeight
+        let avgG = weightedG / totalWeight
+        let avgB = weightedB / totalWeight
+
+        var nsColor = NSColor(srgbRed: avgR, green: avgG, blue: avgB, alpha: 1.0)
+        var hue: CGFloat = 0
+        var sat: CGFloat = 0
+        var bri: CGFloat = 0
+        var alpha: CGFloat = 1
+        nsColor = nsColor.usingColorSpace(.sRGB) ?? nsColor
+        nsColor.getHue(&hue, saturation: &sat, brightness: &bri, alpha: &alpha)
+
+        let liftedSat = min(max(sat, 0.32), 0.72)
+        let liftedBri = max(bri, 0.86)
+        return Color(NSColor(hue: hue, saturation: liftedSat, brightness: liftedBri, alpha: 1.0))
+    }
+}
+
 // MARK: - Apple Music Control Button Styles & Components
 
 /// Apple Music tactile spring press style with customizable scale and spring dynamics.
@@ -170,8 +254,8 @@ public struct AppleMusicSkipButton: View {
     }
 
     public let direction: Direction
-    public var iconSize: CGFloat = 22
-    public var plateSize: CGFloat = 38
+    public var iconSize: CGFloat = 24
+    public var plateSize: CGFloat = 40
     public let onAction: () -> Void
 
     @State private var isHovered: Bool = false
@@ -180,8 +264,8 @@ public struct AppleMusicSkipButton: View {
 
     public init(
         direction: Direction,
-        iconSize: CGFloat = 22,
-        plateSize: CGFloat = 38,
+        iconSize: CGFloat = 24,
+        plateSize: CGFloat = 40,
         onAction: @escaping () -> Void
     ) {
         self.direction = direction
@@ -211,7 +295,7 @@ public struct AppleMusicSkipButton: View {
                     .frame(width: plateSize, height: plateSize)
 
                 Image(systemName: direction.iconName)
-                    .font(.system(size: iconSize))
+                    .font(.system(size: iconSize, weight: .bold))
                     .foregroundColor(.white)
                     .symbolEffect(.bounce.byLayer, value: triggerCount)
                     .offset(x: nudge)
@@ -234,6 +318,7 @@ public struct AppleMusicTogglePillButton: View {
     public let isActive: Bool
     public var iconSize: CGFloat = 16
     public var plateSize: CGFloat = 36
+    public var accentColor: Color = .white
     public let onToggle: () -> Void
 
     @State private var isHovered: Bool = false
@@ -243,12 +328,14 @@ public struct AppleMusicTogglePillButton: View {
         isActive: Bool,
         iconSize: CGFloat = 16,
         plateSize: CGFloat = 36,
+        accentColor: Color = .white,
         onToggle: @escaping () -> Void
     ) {
         self.iconName = iconName
         self.isActive = isActive
         self.iconSize = iconSize
         self.plateSize = plateSize
+        self.accentColor = accentColor
         self.onToggle = onToggle
     }
 
@@ -260,25 +347,25 @@ public struct AppleMusicTogglePillButton: View {
             ZStack {
                 // Apple Music active highlight pill
                 Capsule()
-                    .fill(Color.white.opacity(isActive ? 0.20 : (isHovered ? 0.09 : 0.0)))
+                    .fill(isActive ? accentColor.opacity(0.24) : Color.white.opacity(isHovered ? 0.09 : 0.0))
                     .frame(width: plateSize, height: plateSize * 0.88)
                     .overlay(
                         Capsule()
-                            .stroke(Color.white.opacity(isActive ? 0.25 : 0.0), lineWidth: 1)
+                            .stroke(isActive ? accentColor.opacity(0.42) : Color.clear, lineWidth: 1)
                     )
 
                 Image(systemName: iconName)
                     .font(.system(size: iconSize, weight: isActive ? .bold : .regular))
-                    .foregroundColor(isActive ? .white : .white.opacity(0.55))
+                    .foregroundColor(isActive ? accentColor : .white.opacity(0.55))
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: isActive)
 
                 // Active dot indicator beneath the icon
                 Circle()
-                    .fill(Color.white)
+                    .fill(accentColor)
                     .frame(width: 3.5, height: 3.5)
                     .offset(y: 13)
-                    .opacity(isActive ? 0.9 : 0.0)
+                    .opacity(isActive ? 0.95 : 0.0)
             }
             .frame(width: plateSize, height: plateSize)
             .contentShape(Rectangle())
@@ -602,6 +689,7 @@ public struct AppleMusicScrubber: View {
 /// Apple Music dynamic volume control with interactive mute/unmute, max volume jump, and expanding slider.
 public struct AppleMusicVolumeControl: View {
     public let volume: Float
+    public var accentColor: Color = .white
     public let onVolumeChange: (Float) -> Void
 
     @State private var isHovered: Bool = false
@@ -614,9 +702,11 @@ public struct AppleMusicVolumeControl: View {
 
     public init(
         volume: Float,
+        accentColor: Color = .white,
         onVolumeChange: @escaping (Float) -> Void
     ) {
         self.volume = volume
+        self.accentColor = accentColor
         self.onVolumeChange = onVolumeChange
     }
 
@@ -688,14 +778,14 @@ public struct AppleMusicVolumeControl: View {
 
                     // Volume level
                     Capsule()
-                        .fill(Color.white)
+                        .fill(accentColor)
                         .frame(width: max(w * CGFloat(volume), 0), height: trackH)
 
                     // Thumb knob on hover/drag
                     Circle()
-                        .fill(Color.white)
+                        .fill(accentColor)
                         .frame(width: thumbS, height: thumbS)
-                        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                        .shadow(color: accentColor.opacity(0.35), radius: 4, y: 1)
                         .offset(x: max(min(w * CGFloat(volume) - thumbS / 2, w - thumbS), 0))
                         .opacity(isExpanded ? 1.0 : 0.0)
                 }

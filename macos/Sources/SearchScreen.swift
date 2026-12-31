@@ -7,6 +7,7 @@ public struct SearchScreen: View {
     let onNavigatePlaylist: ((String) -> Void)?
     let onNavigateItem: ((SongItem) -> Void)?
 
+    @ObservedObject private var library = LibraryStore.shared
     @AppStorage("pauseSearchHistory") private var pauseSearchHistory: Bool = false
     @State private var selectedFilter: SearchFilterType = .all
     @State private var query: String = ""
@@ -14,7 +15,30 @@ public struct SearchScreen: View {
     @State private var suggestions: [String] = []
     @State private var recentSearches: [String] = []
     @State private var isSearching: Bool = false
+    @State private var hasSubmittedSearch: Bool = false
     @State private var suggestionTask: Task<Void, Never>?
+
+    public static func libraryMatches(
+        for query: String,
+        liked: [SongItem],
+        history: [SongItem],
+        youtubeHistory: [SongItem],
+        limit: Int = 6
+    ) -> [SongItem] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0 else { return [] }
+        var seen = Set<String>()
+        var matches: [SongItem] = []
+        for source in [liked, history, youtubeHistory] {
+            for item in source where seen.insert(item.id).inserted {
+                if item.title.localizedStandardContains(trimmed) || item.artist.localizedStandardContains(trimmed) {
+                    matches.append(item)
+                    if matches.count >= limit { return matches }
+                }
+            }
+        }
+        return matches
+    }
 
     public init(
         onPlay: @escaping (SongItem, [SongItem]) -> Void,
@@ -60,6 +84,7 @@ public struct SearchScreen: View {
                             query = ""
                             results = []
                             suggestions = []
+                            hasSubmittedSearch = false
                         }) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.white.opacity(0.5))
@@ -152,61 +177,93 @@ public struct SearchScreen: View {
                         }
                         Spacer()
                     }
-                } else if results.isEmpty && !suggestions.isEmpty {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(spacing: 14) {
-                            if !recentSearches.isEmpty {
-                                SearchSectionHeader(
-                                    title: "Recent Searches",
-                                    trailingButtonTitle: "Clear",
-                                    onTrailingClick: {
-                                        recentSearches.removeAll()
-                                        UserDefaults.standard.removeObject(forKey: "recent_searches")
-                                    }
-                                )
-                                LazyVStack(spacing: 6) {
-                                    ForEach(recentSearches.prefix(5), id: \.self) { recent in
-                                        SearchSuggestionRow(
-                                            text: recent,
-                                            isRecent: true,
-                                            onTap: {
-                                                query = recent
-                                                performSearch()
-                                            },
-                                            onFill: { query = recent },
-                                            onDelete: {
-                                                recentSearches.removeAll { $0 == recent }
-                                                UserDefaults.standard.set(recentSearches, forKey: "recent_searches")
-                                            }
-                                        )
+                } else if results.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let trimmedQuery = query.trimmingCharacters(in: .whitespaces)
+                    let localMatches = Self.libraryMatches(
+                        for: trimmedQuery,
+                        liked: library.likedSongs,
+                        history: library.history,
+                        youtubeHistory: library.youtubeHistory
+                    )
+                    let matchingRecents = recentSearches.filter { $0.localizedStandardContains(trimmedQuery) }
+                    let visibleRecents = Array((matchingRecents.isEmpty ? recentSearches : matchingRecents).prefix(5))
+
+                    if !localMatches.isEmpty || !suggestions.isEmpty {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            LazyVStack(spacing: 14) {
+                                if !localMatches.isEmpty {
+                                    SearchSectionHeader(title: "From Your Library")
+                                    LazyVGrid(columns: gridColumns, spacing: 12) {
+                                        ForEach(localMatches) { song in
+                                            SearchResultRow(
+                                                item: song,
+                                                isTopResult: false,
+                                                onPlay: { item, _ in onPlay(item, localMatches) },
+                                                onNavigateAlbum: onNavigateAlbum,
+                                                onNavigateArtist: onNavigateArtist,
+                                                onNavigatePlaylist: onNavigatePlaylist,
+                                                onNavigateItem: onNavigateItem
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            SearchSectionHeader(title: "Suggestions")
-                            LazyVStack(spacing: 6) {
-                                ForEach(suggestions, id: \.self) { sug in
-                                    SearchSuggestionRow(
-                                        text: sug,
-                                        isRecent: false,
-                                        onTap: {
-                                            query = sug
-                                            performSearch()
-                                        },
-                                        onFill: { query = sug }
+                                if !visibleRecents.isEmpty {
+                                    SearchSectionHeader(
+                                        title: "Recent Searches",
+                                        trailingButtonTitle: "Clear",
+                                        onTrailingClick: {
+                                            recentSearches.removeAll()
+                                            UserDefaults.standard.removeObject(forKey: "recent_searches")
+                                        }
                                     )
+                                    LazyVStack(spacing: 6) {
+                                        ForEach(visibleRecents, id: \.self) { recent in
+                                            SearchSuggestionRow(
+                                                text: recent,
+                                                isRecent: true,
+                                                onTap: {
+                                                    query = recent
+                                                    performSearch()
+                                                },
+                                                onFill: { query = recent },
+                                                onDelete: {
+                                                    recentSearches.removeAll { $0 == recent }
+                                                    UserDefaults.standard.set(recentSearches, forKey: "recent_searches")
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                if !suggestions.isEmpty {
+                                    SearchSectionHeader(title: "Suggestions")
+                                    LazyVStack(spacing: 6) {
+                                        ForEach(suggestions, id: \.self) { sug in
+                                            SearchSuggestionRow(
+                                                text: sug,
+                                                isRecent: false,
+                                                onTap: {
+                                                    query = sug
+                                                    performSearch()
+                                                },
+                                                onFill: { query = sug }
+                                            )
+                                        }
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 36)
+                            .padding(.top, 16)
+                            .padding(.bottom, 120)
                         }
-                        .padding(.horizontal, 36)
-                        .padding(.top, 16)
-                        .padding(.bottom, 120)
+                    } else if hasSubmittedSearch && !isSearching {
+                        Spacer()
+                        Text("No results")
+                            .foregroundColor(.white.opacity(0.5))
+                            .font(.system(size: 15))
+                        Spacer()
+                    } else {
+                        Spacer()
                     }
-                } else if results.isEmpty && !query.isEmpty {
-                    Spacer()
-                    Text("No results")
-                        .foregroundColor(.white.opacity(0.5))
-                        .font(.system(size: 15))
-                    Spacer()
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 24) {
@@ -339,6 +396,7 @@ public struct SearchScreen: View {
     }
 
     private func handleQueryChange(_ newQuery: String) {
+        hasSubmittedSearch = false
         let trimmed = newQuery.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty {
             suggestions = []
@@ -363,6 +421,7 @@ public struct SearchScreen: View {
     private func performSearch() {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
+        hasSubmittedSearch = true
         isSearching = true
         suggestions = []
         Task {
