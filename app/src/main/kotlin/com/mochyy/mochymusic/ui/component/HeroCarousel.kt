@@ -115,6 +115,7 @@ import com.mochyy.mochymusic.models.SimilarRecommendation
 import com.mochyy.mochymusic.models.toMediaMetadata
 import com.mochyy.mochymusic.playback.PlayerConnection
 import com.mochyy.mochymusic.playback.queues.YouTubeQueue
+import com.mochyy.mochymusic.ui.overlay.overlayEdge
 import com.mochyy.mochymusic.ui.player.CanvasArtworkPlayer
 import com.mochyy.mochymusic.ui.player.findPlaybackCanvas
 import com.mochyy.mochymusic.ui.theme.CircleShape
@@ -144,6 +145,7 @@ import kotlin.random.Random
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.lerp
@@ -230,6 +232,8 @@ data class HeroLabel(
 sealed interface HeroCarouselItem {
     fun label(isPlaying: Boolean): HeroLabel
     val mainText: String
+    /** resource for [mainText] when it is a fixed UI label rather than a title from the catalog */
+    @get:StringRes val mainTextRes: Int get() = 0
     val subText: String
     val thumbnailUrl: String?
     val mediaId: String?
@@ -245,11 +249,7 @@ sealed interface HeroCarouselItem {
 
 data class KeepListeningItem(val item: MediaMetadata, val isLastPlayed: Boolean = false) : HeroCarouselItem {
     override fun label(isPlaying: Boolean): HeroLabel = HeroLabel(
-        when {
-            isPlaying -> "Now playing"
-            isLastPlayed -> "Continue"
-            else -> "Recently played"
-        },
+        "",
         textRes = when {
             isPlaying -> R.string.pc_hero_now_playing
             isLastPlayed -> R.string.pc_hero_continue
@@ -282,20 +282,20 @@ data class DiscoverItem(
     val reason: DiscoverReason = DiscoverReason.YouMayAlsoLike,
 ) : HeroCarouselItem {
     override fun label(isPlaying: Boolean): HeroLabel {
-        if (isPlaying) return HeroLabel("Now playing", textRes = R.string.pc_hero_now_playing)
+        if (isPlaying) return HeroLabel("", textRes = R.string.pc_hero_now_playing)
         val seed = item.seed
         val seedCover = seed.song.thumbnailUrl
         return when (reason) {
-            DiscoverReason.YouMayAlsoLike -> HeroLabel("You may also like", textRes = R.string.pc_hero_you_may_like)
-            DiscoverReason.BecauseYouLike -> HeroLabel("Because you like", seedCover, seed.song.title, textRes = R.string.pc_hero_because_like)
+            DiscoverReason.YouMayAlsoLike -> HeroLabel("", textRes = R.string.pc_hero_you_may_like)
+            DiscoverReason.BecauseYouLike -> HeroLabel("", seedCover, seed.song.title, textRes = R.string.pc_hero_because_like)
             DiscoverReason.MoreFrom -> HeroLabel(
-                "More from",
+                "",
                 seedCover,
                 sharedArtist(item) ?: seed.artists.firstOrNull()?.name ?: seed.song.title,
                 textRes = R.string.pc_hero_more_from,
             )
-            DiscoverReason.BecauseYouPlayed -> HeroLabel("Because you played", seedCover, seed.song.title, textRes = R.string.pc_hero_because_played)
-            DiscoverReason.InspiredBy -> HeroLabel("Inspired by", seedCover, seed.song.title, textRes = R.string.pc_hero_inspired_by)
+            DiscoverReason.BecauseYouPlayed -> HeroLabel("", seedCover, seed.song.title, textRes = R.string.pc_hero_because_played)
+            DiscoverReason.InspiredBy -> HeroLabel("", seedCover, seed.song.title, textRes = R.string.pc_hero_inspired_by)
         }
     }
     override val mainText: String = item.recommendation.title
@@ -331,7 +331,7 @@ data class RelatedPickItem(
     val recommendation: CatalogItem,
     val reason: HeroLabel,
 ) : HeroCarouselItem {
-    override fun label(isPlaying: Boolean): HeroLabel = if (isPlaying) HeroLabel("Now playing", textRes = R.string.pc_hero_now_playing) else reason
+    override fun label(isPlaying: Boolean): HeroLabel = if (isPlaying) HeroLabel("", textRes = R.string.pc_hero_now_playing) else reason
     override val mainText: String = recommendation.title
     override val subText: String = (recommendation as? SongItem)?.artists?.joinToString(", ") { it.name } ?: ""
     override val thumbnailUrl: String? = recommendation.thumbnail
@@ -346,9 +346,9 @@ data class RelatedPickItem(
 }
 
 /** one of your own songs brought back with a reason of its own: "On repeat", "Back in rotation" */
-data class ListeningPickItem(val item: MediaMetadata, val reason: String, @StringRes val reasonRes: Int = 0) : HeroCarouselItem {
+data class ListeningPickItem(val item: MediaMetadata, @StringRes val reasonRes: Int) : HeroCarouselItem {
     override fun label(isPlaying: Boolean): HeroLabel =
-        HeroLabel(if (isPlaying) "Now playing" else reason, textRes = if (isPlaying) R.string.pc_hero_now_playing else reasonRes)
+        HeroLabel("", textRes = if (isPlaying) R.string.pc_hero_now_playing else reasonRes)
     override val mainText: String = item.title
     override val subText: String = item.artists.joinToString(", ") { it.name }
     override val thumbnailUrl: String? = item.thumbnailUrl
@@ -429,17 +429,17 @@ internal fun extraHeroPicks(
             val seed = row.title
             val reason = when (seed) {
                 is com.mochyy.mochymusic.db.entities.Artist ->
-                    HeroLabel("Because you listen to", seed.thumbnailUrl, seed.title, roundCover = true, textRes = R.string.pc_hero_because_listen)
-                is com.mochyy.mochymusic.db.entities.Album -> HeroLabel("Because you played", seed.thumbnailUrl, seed.title, textRes = R.string.pc_hero_because_played)
-                else -> HeroLabel("Similar to", seed.thumbnailUrl, seed.title, textRes = R.string.pc_hero_similar_to)
+                    HeroLabel("", seed.thumbnailUrl, seed.title, roundCover = true, textRes = R.string.pc_hero_because_listen)
+                is com.mochyy.mochymusic.db.entities.Album -> HeroLabel("", seed.thumbnailUrl, seed.title, textRes = R.string.pc_hero_because_played)
+                else -> HeroLabel("", seed.thumbnailUrl, seed.title, textRes = R.string.pc_hero_similar_to)
             }
             add(RelatedPickItem(pick, reason))
         }
     onRepeat?.firstOrNull { !it.thumbnailUrl.isNullOrEmpty() }?.let {
-        add(ListeningPickItem(it.toMediaMetadata(), "On repeat", R.string.pc_hero_on_repeat))
+        add(ListeningPickItem(it.toMediaMetadata(), R.string.pc_hero_on_repeat))
     }
     forgotten?.firstOrNull { !it.thumbnailUrl.isNullOrEmpty() }?.let {
-        add(ListeningPickItem(it.toMediaMetadata(), "Back in rotation", R.string.pc_hero_back_in_rotation))
+        add(ListeningPickItem(it.toMediaMetadata(), R.string.pc_hero_back_in_rotation))
     }
 }
 
@@ -453,8 +453,9 @@ private fun <T> interleave(a: List<T>, b: List<T>): List<T> = buildList(a.size +
 
 /** the "Gacha here! / Random plays" card (Figma 25:1508): roll a reel of covers for a random song */
 data object GachaItem : HeroCarouselItem {
-    override fun label(isPlaying: Boolean): HeroLabel = HeroLabel("Gacha here!", textRes = R.string.pc_hero_gacha_here)
-    override val mainText: String = "Random plays"
+    override fun label(isPlaying: Boolean): HeroLabel = HeroLabel("", textRes = R.string.pc_hero_gacha_here)
+    override val mainText: String = ""
+    override val mainTextRes: Int = R.string.pc_hero_random_plays
     override val subText: String = ""
     override val thumbnailUrl: String? = null
     override val mediaId: String? = null
@@ -471,7 +472,7 @@ class PlaylistPickItem(
     override val thumbnailUrl: String?,
     private val play: () -> Unit,
 ) : HeroCarouselItem {
-    override fun label(isPlaying: Boolean): HeroLabel = HeroLabel("From your playlists", textRes = R.string.pc_hero_from_playlists)
+    override fun label(isPlaying: Boolean): HeroLabel = HeroLabel("", textRes = R.string.pc_hero_from_playlists)
     override val mainText: String = name
     override val subText: String = ""
     override val mediaId: String? = null
@@ -497,7 +498,7 @@ data class StarterItem(
 
     override fun label(isPlaying: Boolean): HeroLabel =
         HeroLabel(
-            if (kind == Kind.Playlist) "From your import" else "Recommended from",
+            "",
             textRes = if (kind == Kind.Playlist) R.string.pc_hero_from_import else R.string.pc_hero_recommended_from,
         )
     override val mainText: String = title
@@ -520,8 +521,8 @@ data class StarterSongItem(
     val pickedArtistThumbnail: String?,
 ) : HeroCarouselItem {
     override fun label(isPlaying: Boolean): HeroLabel =
-        if (isPlaying) HeroLabel("Now playing", textRes = R.string.pc_hero_now_playing)
-        else HeroLabel("Recommended from", pickedArtistThumbnail, pickedArtist, roundCover = true, textRes = R.string.pc_hero_recommended_from)
+        if (isPlaying) HeroLabel("", textRes = R.string.pc_hero_now_playing)
+        else HeroLabel("", pickedArtistThumbnail, pickedArtist, roundCover = true, textRes = R.string.pc_hero_recommended_from)
     override val mainText: String = song.title
     override val subText: String = song.artists.joinToString(", ") { it.name }
     override val thumbnailUrl: String? = song.thumbnail
@@ -573,6 +574,8 @@ fun HeroCarousel(
     navController: NavController,
     heroScrollProgressProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
+    /** px home is pulled down past its top */
+    pulled: () -> Float = { 0f },
     isLoading: Boolean = false,
     /** keep the bones up whatever has loaded (Home's launch intro is still playing) */
     hold: Boolean = false,
@@ -608,6 +611,7 @@ fun HeroCarousel(
         progress = heroScrollProgressProvider,
         follow = 0.2f,
         softFrom = HeroStillFrom,
+        pulled = pulled,
         modifier = modifier
             .heroTuck()
             .fillMaxWidth()
@@ -927,9 +931,11 @@ private fun HeroPage(
                 .matchParentSize()
                 .pageTextDrift(pageOffset, peek)
         ) {
+            val title = (if (item.mainTextRes != 0) stringResource(item.mainTextRes) else item.mainText)
+                .let { if (item.subText.isNotEmpty()) "$it - ${item.subText}" else it }
             HeroText(
                 label = item.label(isThisPlaying),
-                title = if (item.subText.isNotEmpty()) "${item.mainText} - ${item.subText}" else item.mainText,
+                title = title,
                 pill = when {
                     item.opensPage -> HeroPillKind.View
                     isThisPlaying -> HeroPillKind.Pause
@@ -1118,9 +1124,9 @@ private fun BoxScope.HeroBlurBand(
                     navTransition.targetState != androidx.compose.animation.EnterExitState.Visible))
         }
     }
-    // one layer per band at the resolution the blur picks for its radius, with the mask inside the blur's effect, on high with android 13+ one pass grows the blur because a faded fixed blur bloomed
+    // one layer per band at the resolution the blur picks for its radius, with the mask inside the blur's effect, on medium and high with android 13+ one pass grows the blur because a faded fixed blur bloomed
     val smooth = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
-        LocalBlurQuality.current == com.mochyy.mochymusic.constants.BlurQuality.HIGH
+        LocalBlurQuality.current.growsBlur
     DownscaledBlur(
         radius = { BlurEffectCache.effectiveRadius(radius) },
         tileMode = Shader.TileMode.CLAMP,
@@ -1279,6 +1285,7 @@ internal fun HeroPill(
         modifier = Modifier
             .pressBounce(interaction)
             .height(33.dp)
+            .overlayEdge(RoundedCornerShape(50), deepest = 5.dp)
             .clip(RoundedCornerShape(50))
             .background(HeroPillFill)
             .clickable(interactionSource = interaction, indication = RemoteFocus, enabled = enabled) {
@@ -1885,12 +1892,11 @@ private fun GachaPage(
             val coverShape = RoundedCornerShape(unit * GachaCornerRadius)
             val count = candidates.size
 
-            // the wash, the glows and the win ring in their own layer so the per frame redraw doesn't re-record the reel, on android 13+ it's one shader pass and below that gradients are built once and only recoloured when colours move
+            // the wash, the glows and the win ring paint by themselves so their every frame redraw touches neither the reel nor the rest of the screen, on android 13+ it's one shader pass and below that gradients are built once and only recoloured when colours move
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer()
-                    .drawWithCache {
+                    .loopPaint {
                         val w = size.width
                         val h = size.height
                         val focusPx = focus.toPx()
@@ -1910,7 +1916,7 @@ private fun GachaPage(
                         val glow = UnitShader { colors -> android.graphics.RadialGradient(0f, 0f, 1f, colors, GlowStops, Shader.TileMode.CLAMP) }
                         val matrix = android.graphics.Matrix()
                         val values = FloatArray(9)
-                        onDrawBehind {
+                        val paint: DrawScope.() -> Unit = {
                             val lit = light.value
                             val dark = deep.value
                             val t = clock.floatValue
@@ -2000,6 +2006,7 @@ private fun GachaPage(
                                 }
                             }
                         }
+                        paint
                     }
             )
 

@@ -3,6 +3,7 @@
 package com.mochyy.mochymusic.constants
 
 import android.os.Build
+import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -12,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
+import com.mochyy.mochymusic.R
 import com.mochyy.mochymusic.module.catalog.IpVersion
 
 val IsFirstRunKey = booleanPreferencesKey("isFirstRun")
@@ -47,20 +49,24 @@ enum class DensityScale(val value: Float, val label: String) {
 
 val DefaultOpenTabKey = stringPreferencesKey("defaultOpenTab")
 val SlimNavBarKey = booleanPreferencesKey("slimNavBar")
+// a look's column of places on a tablet, out or folded up into the bar at the top
+val LookSidebarOpenKey = booleanPreferencesKey("lookSidebarOpen")
 val GridItemsSizeKey = stringPreferencesKey("gridItemSize")
 val SliderStyleKey = stringPreferencesKey("sliderStyle")
 val SquigglySliderKey = booleanPreferencesKey("squigglySlider")
 val SwipeToSongKey = booleanPreferencesKey("SwipeToSong")
 val SwipeToRemoveSongKey = booleanPreferencesKey("SwipeToRemoveSong")
-// what sliding a song does, per side (Settings > Customisation); the names are SongSwipeAction values
+// what sliding a song all the way does, per side (Settings > Customisation); the names are SongSwipeAction values
 val SwipeRightActionKey = stringPreferencesKey("swipeRightAction")
+// the button beside it, further in from the edge, only a tap does that one
+val SwipeRightSecondActionKey = stringPreferencesKey("swipeRightSecondAction")
 val SwipeLeftActionKey = stringPreferencesKey("swipeLeftAction")
 
 // the top layout of the home tab, picked in customisation settings
-enum class HomeStyle(val displayName: String) {
-    MOCHYY("Mochyy"),
-    LISTEN_NOW("Listen now"),
-    HOP_IN("Hop in"),
+enum class HomeStyle(@StringRes val labelRes: Int) {
+    MOCHYY(R.string.final_home_style_mochyy),
+    LISTEN_NOW(R.string.final_home_style_listen_now),
+    HOP_IN(R.string.home_hop_in),
 }
 
 val HomeStyleKey = stringPreferencesKey("homeStyle")
@@ -68,10 +74,10 @@ val HomeSectionOrderKey = stringPreferencesKey("homeSectionOrder")
 val HomeHiddenSectionsKey = stringPreferencesKey("homeHiddenSections")
 
 // how playlist and album headers are laid out at the top of the page
-enum class PlaylistStyle(val displayName: String) {
-    FLOW("Flow"),
-    CLASSIC("Classic"),
-    MINIMAL("Minimal"),
+enum class PlaylistStyle(@StringRes val labelRes: Int) {
+    FLOW(R.string.final_playlist_style_flow),
+    CLASSIC(R.string.ps_ipod_classic),
+    MINIMAL(R.string.final_playlist_style_minimal),
 }
 
 val PlaylistStyleKey = stringPreferencesKey("playlistStyle")
@@ -96,6 +102,10 @@ val LarpLevelKey = stringPreferencesKey("larpLevel")
 val PlayerSwipeDownAnywhereKey = booleanPreferencesKey("playerSwipeDownAnywhere")
 // pulling the mini player up carries the player on the finger and lets it go at the finger's speed; off, any pull up opens it on its own spring
 val PlayerSwipeUpFollowsKey = booleanPreferencesKey("playerSwipeUpFollows")
+// an album or playlist page swiped sideways shrinks and stays on the finger, then flies back into its cover
+val PageFollowsFingerKey = booleanPreferencesKey("pageFollowsFinger")
+// lists carry on past their ends and spring back, and the cover on top grows with the pull; off, android's own stretch
+val EdgeBounceKey = booleanPreferencesKey("edgeBounce")
 val DeveloperModeKey = booleanPreferencesKey("developerMode")
 
 enum class SliderStyle {
@@ -339,6 +349,8 @@ val CrossmixTempoMatchKey = stringPreferencesKey("crossmixTempoMatch")
 /** a CrossmixStyle name, or CrossmixStyleAuto for the planner's own pick */
 val CrossmixStyleKey = stringPreferencesKey("crossmixStyle")
 const val CrossmixStyleAuto = "AUTO"
+/** the crossmix pack that listens to songs, by module id; blank for the built-in listener */
+val CrossmixEngineKey = stringPreferencesKey("crossmixEngine")
 val CrossmixStuntsKey = booleanPreferencesKey("crossmixStunts")
 // every hand-over a real blend of both songs, never a drop right at the end and never a plain fade
 val CrossmixAlwaysMixKey = booleanPreferencesKey("crossmixAlwaysMix")
@@ -416,6 +428,8 @@ val MaxSongCacheSizeKey = intPreferencesKey("maxSongCacheSize")
 
 val PauseListenHistoryKey = booleanPreferencesKey("pauseListenHistory")
 val PauseSearchHistoryKey = booleanPreferencesKey("pauseSearchHistory")
+// the songs, albums and artists opened from search, as json
+val RecentFindsKey = stringPreferencesKey("recentFinds")
 val DisableScreenshotKey = booleanPreferencesKey("disableScreenshot")
 // security & privacy: other apps can't record what mochy plays, and modules may use plain http or local network / tailscale; off by default
 val BlockAudioCaptureKey = booleanPreferencesKey("blockAudioCapture")
@@ -773,24 +787,24 @@ enum class PlayerCoverStyle {
 }
 
 // whole player presets picked in the player selector, the flagship can be edited, the turntable has its disc label and the poster its visualizer, and the others are complete designs of their own that can each be turned sideways
-enum class PlayerStyle(val displayName: String, val selectorName: String) {
+enum class PlayerStyle(@StringRes val displayNameRes: Int, @StringRes val selectorNameRes: Int) {
     // the flagship as it is now: frosted cover fade, moving cover colours, the new buttons and bottom bar
-    FLAGSHIP("Flagship", "Flagship"),
+    FLAGSHIP(R.string.final_player_style_flagship, R.string.final_player_style_flagship),
     /** the flagship with a record player for its cover, whose arm is the seek bar */
-    TURNTABLE("Turntable", "Turntable"),
+    TURNTABLE(R.string.ps_cover_turntable, R.string.ps_cover_turntable),
     // the song's youtube video across the whole screen, turned sideways, with its lyrics in a pane
-    VIDEO("Full video", "Full video"),
+    VIDEO(R.string.video_mode, R.string.video_mode),
     // the ipod classic, click wheel and all, browsing the library from inside the player
-    IPOD("iPod", "iPod"),
-    POSTER("Poster", "Poster"),
-    TIMELINE("Timeline", "Timeline"),
-    LYRICS("Lyrics", "Lyrics stage"),
+    IPOD(R.string.final_player_style_ipod, R.string.final_player_style_ipod),
+    POSTER(R.string.final_player_style_poster, R.string.final_player_style_poster),
+    TIMELINE(R.string.final_player_style_timeline, R.string.final_player_style_timeline),
+    LYRICS(R.string.final_player_style_lyrics, R.string.final_player_style_lyrics_stage),
     // a big quiet clock for the nightstand, with the song a swipe away, that can stay up over the lock screen
-    BEDSIDE("Bedside clock", "Big clock"),
+    BEDSIDE(R.string.final_player_style_bedside_clock, R.string.final_player_style_big_clock),
     // the nightstand as two tiles side by side, the music on one and the lyrics or a clock on the other, each scrolled on its own
-    BEDSIDE_TILES("Bedside", "Bedside"),
+    BEDSIDE_TILES(R.string.final_player_style_bedside, R.string.final_player_style_bedside),
     // a look module's own player, drawn from its layout; kept last so the others keep their places, and only offered while such a module is on
-    MODULE("Module", "Module");
+    MODULE(R.string.final_player_style_module, R.string.final_player_style_module);
 
     val editable: Boolean get() = this == FLAGSHIP || this == TURNTABLE || this == POSTER || this == IPOD || isBedside
 
@@ -840,11 +854,11 @@ enum class PlayerStyle(val displayName: String, val selectorName: String) {
 val PlayerStyleKey = stringPreferencesKey("playerStyle")
 
 // lock screen players picked from the lock screen side of the selector pill; OFF keeps the phone's own lock screen
-enum class LockScreenStyle(val displayName: String, val selectorName: String) {
-    OFF("Off", "Off"),
-    FLAGSHIP("Flagship", "Flagship"),
-    TURNTABLE("Turntable", "Turntable"),
-    MODULE("Module", "Module");
+enum class LockScreenStyle(@StringRes val displayNameRes: Int, @StringRes val selectorNameRes: Int) {
+    OFF(R.string.link_transition_off, R.string.link_transition_off),
+    FLAGSHIP(R.string.final_player_style_flagship, R.string.final_player_style_flagship),
+    TURNTABLE(R.string.ps_cover_turntable, R.string.ps_cover_turntable),
+    MODULE(R.string.final_player_style_module, R.string.final_player_style_module);
 
     companion object {
         // built-in lock screen cards in the selector, Flagship and Turntable first and Off at the end
@@ -929,11 +943,11 @@ val PlayerMenuSlotsKey = stringPreferencesKey("playerMenuSlots")
 val PlayerSideButtonKey = stringPreferencesKey("playerSideButton")
 
 /** what sits at the bottom of the player, under the play buttons */
-enum class PlayerBottomBarStyle(val displayName: String) {
+enum class PlayerBottomBarStyle(@StringRes val displayNameRes: Int) {
     /** the lyrics and queue cards, one behind the other */
-    STACK("Stack"),
+    STACK(R.string.final_bottom_bar_stack),
     /** the phone's volume, with the lyrics and queue buttons under it */
-    VOLUME("Volume"),
+    VOLUME(R.string.volume),
 }
 
 val PlayerBottomBarStyleKey = stringPreferencesKey("playerBottomBarStyle")
@@ -981,6 +995,11 @@ val DefaultPlayerCoverStyle: PlayerCoverStyle
         PlayerCoverStyle.SQUARED
     }
 
+// the full cover's two ways: a square until the song's animated cover is up and then edge to edge, or edge to edge for every song
+enum class FullCoverMode { ADAPTIVE, ALWAYS_FULL }
+
+val FullCoverModeKey = stringPreferencesKey("fullCoverMode")
+
 val ShowBigDiscStylesKey = booleanPreferencesKey("showBigDiscStyles")
 
 val DiscRotatingAnimationKey = booleanPreferencesKey("discRotatingAnimation")
@@ -989,8 +1008,8 @@ val DiscRealisticModeKey = booleanPreferencesKey("discRealisticMode")
 
 val DiscNameKey = stringPreferencesKey("discName")
 
-/** how far the squared and edge to edge covers fill their box: 1 crops to fill it, 0 shows the whole picture */
-val PlayerCoverZoomKey = floatPreferencesKey("playerCoverZoom")
+// how far the full cover's top was pulled down in the editor, in dp
+val PlayerCoverDropKey = floatPreferencesKey("playerCoverDrop")
 
 enum class PlayerTextContent {
     MUSIC_NAME,
@@ -1094,22 +1113,21 @@ val LyricsMotionStyleKey = stringPreferencesKey("lyricsMotionStyle")
 
 // risesWords: words rise and lines cascade (style 1's motion), shaded: the agsl glow and wave run on top
 enum class LyricsMotionStyle(
-    val displayName: String,
-    val description: String,
+    @StringRes val labelRes: Int,
     val risesWords: Boolean,
     val shaded: Boolean,
 ) {
     /** Style 1: words rise into place as they're sung, held notes swell and glow, lines cascade. */
-    MOTION("Style 1", "Words rise as they're sung, long notes swell, lines cascade", risesWords = true, shaded = true),
+    MOTION(R.string.appearance_style_1, risesWords = true, shaded = true),
 
     /** Style 2: the original - a wave across the sung letters, the list scrolls as one piece. */
-    LEGACY("Style 2", "The original wave across the sung letters", risesWords = false, shaded = true),
+    LEGACY(R.string.appearance_style_2, risesWords = false, shaded = true),
 
     // style 1 without the shader, for phones that struggle with it
-    BORING("Boring", "Style 1's rise, without the glow", risesWords = true, shaded = false),
+    BORING(R.string.customise_style_boring, risesWords = true, shaded = false),
 
     // style 2 without the shader, just the colour sweeping along
-    PLAIN("Plain", "Style 2's sweep, without the glow or the wave", risesWords = false, shaded = false);
+    PLAIN(R.string.customise_style_plain, risesWords = false, shaded = false);
 
     // the same motion with the shader switched off, used when moving people off the old shader switch
     val withoutShader: LyricsMotionStyle get() = if (risesWords) BORING else PLAIN
@@ -1474,10 +1492,15 @@ val HideAudioQualityBadgeKey = booleanPreferencesKey("hideAudioQualityBadge")
 
 val DisableBlurKey = booleanPreferencesKey("disableBlur")
 
-// how much work the glass blur does, low is the lighter glass from before 8.1 that blurs only what's right under the bar with no grain and a lower resolution backdrop, high is the newer frosted glass
+// how much work the glass blur does, low is the lighter glass from before 8.1 that blurs only what's right under the bar with no grain and a lower resolution backdrop, high is the newer frosted glass, medium is high's look with less blur drawn at a lower resolution
 val BlurQualityKey = stringPreferencesKey("blurQuality")
 
-enum class BlurQuality { LOW, HIGH }
+enum class BlurQuality {
+    LOW, MEDIUM, HIGH;
+
+    /** blurs that grow along their way in one pass, where low fades a single even one in */
+    val growsBlur: Boolean get() = this != LOW
+}
 
 // the glass of the nav bar and the mini player; a look module can swap mochy's frost for a glass shader it brings itself
 val ChromeGlassStyleKey = stringPreferencesKey("chromeGlassStyle")
@@ -1495,6 +1518,10 @@ val BlurStrengthPxKey = floatPreferencesKey("blurStrengthPx")
 val ElementBlurKey = booleanPreferencesKey("elementBlur")
 // how fast animations run on top of android's own animation speed, 1 means just follow android
 val AnimationSpeedKey = floatPreferencesKey("animationSpeed")
+// the animation curves someone changed, as MotionCurves writes them; the ones left out are at their defaults
+val MotionCurvesKey = stringPreferencesKey("motionCurves")
+// how round the bars, sheets, fields and cards are; the slider sets it with the covers, but a look that rounds covers leaves it alone
+val AppRoundingKey = floatPreferencesKey("appRounding")
 // the phone's status bar over the open player, off hides it on every player style, the ipod too
 val PlayerStatusBarKey = booleanPreferencesKey("playerStatusBar")
 // out of the box the open player runs to the top of the screen with the status bar hidden
@@ -1530,6 +1557,10 @@ val DonateOpenPromptAtKey = longPreferencesKey("donateOpenPromptAt")
 // one-off lyrics cache clears (App.kt). raise LyricsCacheWipeGeneration to clear it again in a later release
 val LyricsCacheWipeKey = intPreferencesKey("lyricsCacheWipe")
 const val LyricsCacheWipeGeneration = 1
+
+// same, but only for the saved "no lyrics" answers. raise it when the lyrics sources got better so those songs are asked again
+val LyricsMissWipeKey = intPreferencesKey("lyricsMissWipe")
+const val LyricsMissWipeGeneration = 1
 val DiscordCanvasFpsKey = intPreferencesKey("discordPresenceCanvasFps")
 val DiscordCanvasSizeKey = intPreferencesKey("discordPresenceCanvasSize")
 
